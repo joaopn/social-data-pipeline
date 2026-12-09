@@ -38,6 +38,9 @@
   {%- elif outcome.verb == "db.setup" and outcome.exit_code == 0 %}
   {%- set added = outcome.command.split("--add=")[1] if outcome.command and "--add=" in outcome.command else "" %}
   <p class="row">The database is set up and not started yet. <a class="btn primary sm" href="/databases/setup/start{{ '?db=' ~ added if added else '' }}">Start it now</a></p>
+  {%- elif outcome.verb == "worker.add" and outcome.exit_code == 0 %}
+  {#- `worker add` prints the lines that start the worker on its machine: they are the output below, and nothing shows them again later. #}
+  <p class="notice">The worker is added. Run the lines of the output below on the GPU machine, with the shared folder mounted at the same path; copy them now, since no page shows them again. <a href="/workers">Workers</a> shows the worker once it checks in.</p>
   {%- endif %}
   {%- if outcome.output %}
   <h3>Output <small>(its end)</small></h3>

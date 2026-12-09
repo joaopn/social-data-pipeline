@@ -1,8 +1,8 @@
-"""The data of the Overview page, made from the answers of its read verbs: `db.status`, `source.list`, `run.list` and `db.restart_needed`; and its live figures (`read_live`, for `GET /overview/live`): the number of queries that wait for approval and each source's execution graph with the states of its steps, its origin and its size on disk.
+"""The data of the Overview page, made from the answers of its read verbs: `db.status`, `source.list`, `run.list`, `db.restart_needed` and `worker.list`; and its live figures (`read_live`, for `GET /overview/live`): the number of queries that wait for approval and each source's execution graph with the states of its steps, its origin and its size on disk.
 
 Each block is made on its own: a failed read, or an answer of a shape this module does not expect, becomes that block's sentence and leaves the other blocks as they are. Every text that came from the broker is passed through `cleaning.clean_log_text` (with line breaks made spaces) before it is shown, and is escaped by the template; a name becomes a link only when it is a plain name (`PLAIN_NAME`, the registry's pattern), and then its URL-encoded form is used.
 
-The page draws "Needs attention" (the notices, a failed read, Docker that cannot be asked), "Right now" (the runs alive, the state of the databases, the MCP servers and the scheduler) and one row per source (`grid`, which also makes the Sources page's rail): its name, and a one-line placeholder where its graph goes until the live figures replace the row. No state the reads do not give is drawn.
+The page draws "Needs attention" (the notices, a failed read, Docker that cannot be asked), "Right now" (the runs alive, the state of the databases, the MCP servers and the scheduler, the GPU workers when any was added: one without contact or at another SDP version is also a line of "Needs attention") and one row per source (`grid`, which also makes the Sources page's rail): its name, and a one-line placeholder where its graph goes until the live figures replace the row. No state the reads do not give is drawn.
 
 The live figures are asked after the page has loaded, so that a slow scheduler or a source with many files never slows the page: `read_live` runs in a worker of a bound of its own, asks the broker first whether it still knows the session (as `status` does), then the scheduler's `queue.counts`, `source.list`, `run.list` and, for at most `LIVE_SOURCES_MAX` sources and `LIVE_TOTAL_SECONDS` in all, `source.settings`, `source.progress`, `source.status` and `source.size` per source, each call with the time limit `LIVE_SECONDS`, each failure confined to its own line or row. A source's graph is drawn only from its settings (`graph.build`, through `management.graph_model` as the source's page draws it, smaller): when that read fails or its answer cannot be used, the row says so and its progress and loads are not asked. The steps' states and figures are the source page's: `source.progress` counts the finished files of the parse and lingua stages and of each classifier folder; it gives no total, so a step's figure is its count, against the files of the steps that feed it when those are counted (never a fraction of a total the read does not give). `source.status` gives the files each database profile loaded and failed (`pages.load_figure`). `source.size` gives the bytes on disk of the source's dumps, extracted, parsed and output folders, shown beside its name (`size_figure`, `bytes_text`: decimal units as `sdp source size` writes them, "≥ " before a total of which a folder could not be read whole), and the files of its dumps folder, the graph's first step. A stage's unfinished files (`.temp`) are "being written" only while a run that may write them is alive (`writing_of`); otherwise they were left by a run that ended.
 
@@ -17,7 +17,7 @@ from social_data_pipeline.webui import words
 from social_data_pipeline.webui.calls import SESSION_ENDING_CODES, call_broker
 from social_data_pipeline.webui.cleaning import clean_log_text
 
-READ_VERBS = ("db.status", "source.list", "run.list", "db.restart_needed")
+READ_VERBS = ("db.status", "source.list", "run.list", "db.restart_needed", "worker.list")
 # A literal copy of `actions.SERVICES` (this module is imported by `actions`; a test compares the two): the services a restart names, in the order they are restarted.
 RESTART_SERVICES = ("postgres", "mongo", "starrocks", "postgres-mcp", "mongo-mcp", "starrocks-mcp", "jobs")
 # A literal copy of `control.types.NAME_PATTERN` (the web UI does not import the registry; a test compares the two).
@@ -192,7 +192,14 @@ def restart_block(result):
     return {"services": rows, "restart": restart}
 
 
-_BLOCKS = {"db.status": databases_block, "source.list": sources_block, "run.list": runs_block, "db.restart_needed": restart_block}
+def workers_block(result):
+    """The GPU workers, as the Workers tab reads them (`pages.workers_block`). Raises ShapeError."""
+    from social_data_pipeline.webui import pages  # here, not at the top: `pages` imports this module
+
+    return pages.workers_block(result)
+
+
+_BLOCKS = {"db.status": databases_block, "source.list": sources_block, "run.list": runs_block, "db.restart_needed": restart_block, "worker.list": workers_block}
 
 
 def build(answers):

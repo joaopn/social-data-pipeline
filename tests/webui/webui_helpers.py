@@ -111,6 +111,18 @@ def db_verify(results=None, ok=True, warnings=()):
     return {"data": {"report": {"ok": ok, "exit_code": 0 if ok else 1, "results": results}, "warnings": list(warnings)}}
 
 
+def worker_list(*workers, sdp_version="3.1.0"):
+    """A `worker.list` answer, shaped as `sdp.get_worker_list` gives it and the broker wraps it (no worker by default)."""
+    return {"data": {"sdp_version": sdp_version, "stale_seconds": 60, "workers": list(workers)}}
+
+
+def a_worker(**fields):
+    """One worker of `worker_list`: in contact, the same version, its image built, no run in hand."""
+    worker = {"name": "gpu-01", "shared_folder": "/mnt/shared/sdp", "added": "2026-12-09T10:00:00Z", "folder_present": True, "heartbeat_age": 3, "heartbeat_problem": None, "alive": True, "sdp_version": "3.1.0", "version_matches": True, "image": "built", "image_tag": "sdp-gpu:3.1.0", "run": None}
+    worker.update(fields)
+    return worker
+
+
 def a_run(**fields):
     run = {"id": "r20261121T101500-0a1b2c", "kind": "web", "profile": "parse", "source": "demo", "flags": {}, "started_by": "web-1", "state": "running", "started": "2026-11-21T10:15:00Z", "ended": None, "exit_code": None}
     run.update(fields)
@@ -143,6 +155,7 @@ class StandInBroker:
             "source.status": lambda fields: source_status(fields["name"]), "source.progress": lambda fields: source_progress(fields["name"]), "source.size": lambda fields: source_size(fields["name"]), "source.settings": lambda fields: source_settings(fields["name"]), "source.error_logs": lambda fields: error_logs(fields["profile"], name=fields["name"]),
             "db.restart_needed": restart_needed(), "db.llm_settings": llm_settings(),
             "source.classifiers": source_classifiers(),
+            "worker.list": worker_list(),
             "run.logs": lambda fields: {"data": {"id": fields["run_id"], "kind": "web", "state": "finished", "text": "", "next_offset": fields.get("offset", 0), "complete": True}},
         }
         for verb in ("db.stop", "run.cancel", "db.start", "db.reset", "db.unsetup", "db.unsetup_mcp", "db.unsetup_jobs", "source.remove"):

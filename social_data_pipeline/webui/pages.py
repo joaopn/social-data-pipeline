@@ -283,6 +283,42 @@ def run_facts_block(result, run_id):
     return {"docker_available": data["docker_available"], "run": run_row(found) if found is not None else None}
 
 
+# What the Workers tab says of a worker's GPU image (`worker.protocol.IMAGE_STATES`).
+IMAGE_WORDS = {"built": "built", "building": "being built", "missing": "not built yet: the worker builds it when it takes its first classifier run"}
+
+
+def workers_block(result):
+    """`sdp_version` (this deployment's), `stale_seconds` and `rows` (one per GPU worker, in the answer's order) from a `worker.list` answer (`sdp.get_worker_list`, wrapped as `{"data": ...}`). A row: `name`, `raw_name` (the name for a form, None when it is not a plain name), `shared_folder`, `folder_present`, `contact` (`ok`: checked in within `stale_seconds`; `silent`: longer ago; `never`; `unreadable`: its heartbeat cannot be read) and `contact_text`, `version` (the worker's, None without a heartbeat) and `version_differs`, `image` (what is said of its GPU image) and `image_tag`, `run` (the run id it last reported in hand, None for none) and `run_id` (that id when it has a run id's form), `attention` (no contact, or another SDP version). Raises ShapeError."""
+    data = _dict(_data(result))
+    stale = data.get("stale_seconds")
+    _need(isinstance(stale, int) and not isinstance(stale, bool))
+    rows = []
+    for worker in _list(data.get("workers")):
+        _dict(worker)
+        name, age, matches = _string(worker.get("name")), worker.get("heartbeat_age"), worker.get("version_matches")
+        _need(age is None or (isinstance(age, int) and not isinstance(age, bool) and age >= 0))
+        _need(matches is None or isinstance(matches, bool))
+        if age is None:
+            problem = worker.get("heartbeat_problem")
+            contact = "never" if problem == "never checked in" else "unreadable"
+            contact_text = "never checked in" if contact == "never" else "its heartbeat cannot be read: " + value_text(problem)
+        elif worker.get("alive") is True:
+            contact, contact_text = "ok", f"checked in {age} s ago"
+        else:
+            contact, contact_text = "silent", f"silent, last checked in {age} s ago (more than {stale} s)"
+        image, run = worker.get("image"), worker.get("run")
+        rows.append({
+            "name": text(name), "raw_name": name if actions.is_plain_name(name) else None,
+            "shared_folder": value_text(worker.get("shared_folder")), "folder_present": worker.get("folder_present") is not False,
+            "contact": contact, "contact_text": contact_text,
+            "version": None if age is None else value_text(worker.get("sdp_version")), "version_differs": matches is False,
+            "image": None if age is None else IMAGE_WORDS.get(image, value_text(image)), "image_tag": value_text(worker.get("image_tag")),
+            "run": None if run is None else value_text(run), "run_id": run if actions.is_run_id(run) else None,
+            "attention": contact != "ok" or matches is False,
+        })
+    return {"sdp_version": value_text(data.get("sdp_version")), "stale_seconds": stale, "rows": rows}
+
+
 def hello_block(result):
     """`protocol` and `password_set` (as text) from the broker's `hello`. Raises ShapeError."""
     _dict(result)

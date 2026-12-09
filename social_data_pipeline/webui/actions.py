@@ -222,6 +222,8 @@ def _run_start_command(fields):
         parts.append("--skip-lingua-files")
     if "classifier" in fields:
         parts.append("--classifier=" + _q(fields["classifier"]))
+    if "worker" in fields:
+        parts.append("--worker=" + _q(fields["worker"]))
     return _command(*parts)
 
 
@@ -243,7 +245,7 @@ def _check_setup_jobs(fields):
 
 
 def _check_run_start(fields):
-    """The cross-field rules of `run.start`, the registry's: no file filter with the StarRocks profiles, `skip_lingua_files` only with `parse`, a classifier only with `ml`, `lingua` and `sr_ml`."""
+    """The cross-field rules of `run.start`, the registry's: no file filter with the StarRocks profiles, `skip_lingua_files` only with `parse`, a classifier only with `ml`, `lingua` and `sr_ml`, a GPU worker only with `ml` and never with `build` (the worker builds its GPU image itself)."""
     profile = fields["profile"]
     if "filter" in fields and profile in NO_FILTER_PROFILES:
         raise Refused("filter")
@@ -251,6 +253,10 @@ def _check_run_start(fields):
         raise Refused("skip_lingua_files")
     if "classifier" in fields and profile not in CLASSIFIER_PROFILES:
         raise Refused("classifier")
+    if "worker" in fields and profile != "ml":
+        raise Refused("worker")
+    if "worker" in fields and fields.get("build") is True:
+        raise Refused("build")
 
 
 _SOURCE = Input("source", "Source", required=True)
@@ -647,6 +653,26 @@ def _chat_prompt_command(fields):
     return _command("chat", "prompt", "--instructions-file=<a file holding the instructions>", "--queue-file=<a file holding the queue instructions>")
 
 
+# What `worker add` does (`sdp.py` `do_worker_add`, `worker.dispatch.shared_folder_refusal`, `start_lines`, `worker.protocol.make_worker_folders`), clause by clause.
+WORKER_ADD_SENTENCE = (
+    "It checks the shared folder as this machine sees it: an absolute path holding no ':', ',', quote or control character, to an existing folder the broker's user can write; it refuses a worker name already added here, and a folder .sdp-workers/<name> that exists already in the shared folder (another deployment may use that name there). "
+    "Then it makes that folder with its subfolders tasks, cancel and runs, records the worker (its name, the shared folder and the time) in .sdp/workers.json, and prints the lines to run on the GPU machine, which the outcome page shows: a mkdir of the Hugging Face cache there, then the docker run line that starts the worker (on a deployment that is not a release checkout, a docker build of the worker image comes before it). "
+    "It reaches no other machine and starts nothing: the worker checks in once its container runs on the GPU machine, with the shared folder mounted at the same path."
+)
+
+
+def worker_remove_sentence(fields):
+    """What `worker remove` destroys (`sdp.py` `do_worker_remove`), clause by clause: (the sentence, the name of what is destroyed)."""
+    name = fields["name"]
+    sentence = (
+        f"It is refused, with nothing removed, while a run of this deployment on {name} is starting or running, and while {name} checked in within the last minute naming a run in hand (such as one followed in a terminal). "
+        f"Otherwise it removes the worker's folder .sdp-workers/{name} in the shared folder, when it is there, with everything in it (its heartbeat, tasks, cancel files, and each run's state, log and copy of the configuration), then its record in .sdp/workers.json; the records and logs of its runs in Runs are kept. "
+        "When that path is a link or not a folder nothing is removed, and when the folder cannot be removed whole part of it may be gone: in both cases the record is kept, and the action can be taken again once the folder is removed by hand. "
+        f"It does not reach the GPU machine: the worker's container there is neither stopped nor removed (docker rm -f sdp-worker-{name} on that machine does it, as the output says)."
+    )
+    return sentence, f"the worker {name}"
+
+
 def _table(*actions):
     by_name = {}
     for action in actions:
@@ -676,6 +702,7 @@ TABLE = _table(
     Action("db.settings", "read", "The current answers of the database setup", form="python sdp.py db settings"),
     Action("source.settings", "read", "The current answers of a source's setup", {"name": _SOURCE}, form="python sdp.py source settings <name>"),
     Action("source.classifiers", "read", "The GPU classifiers the base configuration defines", form="python sdp.py source classifiers"),
+    Action("worker.list", "read", "List the GPU workers", form="python sdp.py worker list"),
     Action("chat.settings", "read", "The chat's settings for the whole deployment (the read-only query limit, generated chat titles, the starting prompt of new chats, the installed and the tested Claude Code version)", form="python sdp.py chat settings"),
     # ── write ──
     Action(
@@ -687,9 +714,10 @@ TABLE = _table(
             "filter": Input("filter", "Only the files whose id matches"),
             "skip_lingua_files": Input("bool", "Also skip files that already have a lingua output"),
             "classifier": Input("name", "Only this classifier"),
+            "worker": Input("name", "Run on the GPU worker"),
             "admin_password": Input("secret", "Database admin password"),
         },
-        form="python sdp.py run <profile> --source=<name> [--build] [--filter=<pattern>] [--skip-lingua-files] [--classifier=<name>]",
+        form="python sdp.py run <profile> --source=<name> [--build] [--filter=<pattern>] [--skip-lingua-files] [--classifier=<name>] [--worker=<name>]",
         command=_run_start_command, terminal_asks=_ASKS_PASSWORD, check=_check_run_start,
     ),
     Action("db.stop", "write", "Stop database services", {"service": Input("enum", "Service", choices=SERVICES, absent=_ALL_SERVICES)}, form="python sdp.py db stop [<service>]", command=_service_command("stop"), note=_REFUSED_WHILE_A_RUN_LIVES, also=_stop_also),
@@ -794,6 +822,17 @@ TABLE = _table(
         form="python sdp.py chat prompt [--instructions-file=<path>] [--queue-file=<path>] [--reset]", command=_chat_prompt_command, check=_check_chat_prompt,
         also=lambda fields: CHAT_PROMPT_SENTENCE,
     ),
+    Action(
+        "worker.add", "step_up", "Add a GPU worker",
+        {"name": Input("name", "Worker name", required=True), "shared_folder": Input("path", "Shared folder", required=True)},
+        form="python sdp.py worker add <name> --shared-folder=<path>", command=lambda fields: _command("worker", "add", _q(fields["name"]), "--shared-folder=" + _q(fields["shared_folder"])),
+        also=lambda fields: WORKER_ADD_SENTENCE,
+    ),
+    Action(
+        "worker.remove", "step_up", "Remove a GPU worker", {"name": Input("name", "Worker", required=True)},
+        form="python sdp.py worker remove <name>", command=lambda fields: _command("worker", "remove", _q(fields["name"])),
+        destroys=worker_remove_sentence,
+    ),
     Action("session.check_password", "step_up", "Check the management password again", form="(no command: asked before the Queue's auto-accept is switched on or its limit raised)", op=True),
     # ── the scheduler's control socket ──
     Action("queue.counts", "read", "The numbers of the Queue's tabs", form="(the scheduler's page: the tabs)", door="counts"),
@@ -838,7 +877,7 @@ SOURCE_VERBS = ("source.status", "source.progress", "source.size", "source.error
 
 
 def run_form_inputs(profile):
-    """The inputs of `run.start` the form of one profile offers besides the profile and the source: build always; the file filter except for `sr_ingest` and `sr_ml`; skipping the files with a lingua output for `parse`; one classifier for `ml`, `lingua` and `sr_ml`; the database admin password for the profiles that use a database."""
+    """The inputs of `run.start` the form of one profile offers besides the profile and the source: build always; the file filter except for `sr_ingest` and `sr_ml`; skipping the files with a lingua output for `parse`; one classifier for `ml`, `lingua` and `sr_ml`; the GPU worker to run on for `ml` (offered only when workers were added); the database admin password for the profiles that use a database."""
     inputs = ["build"]
     if profile not in NO_FILTER_PROFILES:
         inputs.append("filter")
@@ -846,6 +885,8 @@ def run_form_inputs(profile):
         inputs.append("skip_lingua_files")
     if profile in CLASSIFIER_PROFILES:
         inputs.append("classifier")
+    if profile == "ml":
+        inputs.append("worker")
     if profile in DATABASE_PROFILES:
         inputs.append("admin_password")
     return inputs

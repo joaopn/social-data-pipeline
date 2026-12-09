@@ -1,4 +1,4 @@
-{#- The Sources tab, as the mock-up draws it: the rail of sources on the left, the chosen source on the right (its header with "Remove…", the chip tabs Graph, Configuration and Errors as links `?tab=`, every tab rendered and the others hidden). The Graph tab is the execution graph (`_graph.html`) with the selected step's details, then the files per stage, the loads and the run forms. `/sources` shows the first source with a plain name, or an empty state. -#}
+{#- The Sources tab, as the mock-up draws it: the rail of sources on the left, the chosen source on the right (its header with "Remove…", the chip tabs Graph, Configuration and Errors as links `?tab=`, every tab rendered and the others hidden). The Graph tab is the execution graph (`_graph.html`) with the selected step's details, then the files per stage, the loads and the run forms (the `ml` form with "Run on" its GPU workers when any was added, `workers`). `/sources` shows the first source with a plain name, or an empty state. -#}
 {% extends "frame.html" %}
 {% import "_forms.html" as forms with context %}
 
@@ -144,8 +144,22 @@
   <div class="runform" id="run-{{ form.profile }}">
   {%- call forms.action("run.start", "Run " ~ form.profile, {"profile": form.profile, "source": source_name}) %}
   <h3 class="mono">{{ form.profile }}</h3>
+  {#- The ml form's "Run on" (`run.start`'s worker), offered when GPU workers were added: a worker builds its GPU image itself, so the rebuild box goes while one is chosen (manage.css), and the table refuses the two together. #}
+  {%- set offer_workers = "worker" in form.inputs and workers.ok and workers.rows %}
+  {%- if offer_workers %}
+  <label class="f">Run on
+    <select name="worker">
+      <option value="" selected>this machine</option>
+      {%- for worker in workers.rows if worker.raw_name %}
+      <option value="{{ worker.raw_name }}">the GPU worker {{ worker.name }} ({{ "in contact" if worker.contact == "ok" else worker.contact_text }})</option>
+      {%- endfor %}
+    </select>
+  </label>
+  {%- elif "worker" in form.inputs and not workers.ok %}
+  <p class="muted small">The GPU workers could not be read, so this form runs on this machine: {{ workers.sentence }}</p>
+  {%- endif %}
   {%- if "build" in form.inputs %}
-  <label><input type="checkbox" name="build" value="yes"> Rebuild the image first</label>
+  <label class="build-box"><input type="checkbox" name="build" value="yes"> Rebuild the image first{% if offer_workers %} <span class="muted small">(this machine only: a GPU worker builds its own)</span>{% endif %}</label>
   {%- endif %}
   {%- if "filter" in form.inputs %}
   <label class="f">Only the files whose id matches <span class="muted">(optional, e.g. RS_2024-*)</span>

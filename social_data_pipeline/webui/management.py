@@ -4,6 +4,7 @@ Pages, each read in one worker of the pages' bound, each block failing on its ow
 
 - `GET /sources` and `GET /sources/<name>` (a plain name, else not found): the rail of sources (`source.list`) and one source, the one named or the first with a plain name: its ingestion state (`source.status`), the finished files per stage (`source.progress`), the runs (`run.list`, for the stages that run now), the error logs (`source.error_logs`, once per profile of the source among `postgres_ingest`, `postgres_ml`, `mongo_ingest`; one too large to send is answered with the terminal command to use instead), its settings (`source.settings`, from which `graph` builds its execution graph) and the files of its folders (`source.size`, with the Overview's short time limit: only the dumps folder's file count is shown), the graph's steps with their states drawn from those reads (`graph_model`; `?step=` the step whose details are shown under it), one small form per profile the source has, and "Remove…". `?tab=` picks the tab shown (Graph, Configuration, Errors; `pipeline`, the old name of the first, is the graph); every tab is rendered, the others hidden, so each read still fails in one place only.
 - `GET /databases` and `GET /databases/<database>` (one of the three, else not found): `db.status` and `db.verify` per database (`?tab=`: Servers, MCP servers, Queue setup, Verify); the forms to start and stop services, to reset and remove a database, to remove the MCP servers' and the scheduler's configuration, and to keep or forget the database admin password for the session.
+- `GET /workers`: the GPU workers (`worker.list`), each with its contact, SDP version, GPU image and the run in hand (a link when `run.list` lists it as a recorded run), Remove… (`worker.remove`), and the form that adds one (`worker.add`, whose outcome shows the lines to run on the GPU machine). The `ml` form of a source's page offers "Run on" its workers (`run.start`'s `worker`), and while a recorded run of `ml` on a worker is alive the source's classifier steps carry the worker's name.
 - `GET /runs`: `run.list`. `GET /runs/<run id>` (either form of a run id, else not found; `?offset=` where a view starts): the run's facts, a cancel form while it is alive, and the output view.
 - `GET /system`: the broker's `hello`, the newest 200 lines of the audit log, the table of actions (`?tab=`: Broker and verbs, Audit log).
 
@@ -58,7 +59,7 @@ SYSTEM_TABS = ("broker", "audit")
 # A graph step's state: its icon and word (`graph_model`).
 STEP_STATES = {"done": ("✓", "done"), "run": ("▶", "running"), "fail": ("✕", "failed"), "queued": ("…", "waiting"), "idle": ("○", "not run")}
 # The Management page each action belongs to.
-ACTIVE = {"run.start": "sources", "source.remove": "sources", "run.cancel": "runs", "source.add": "sources", "source.configure": "sources", "source.add_classifiers": "sources", "chat.query_limit": "chat:list", "chat.auto_title": "chat:list", "chat.claude_code": "chat:list"}
+ACTIVE = {"run.start": "sources", "source.remove": "sources", "run.cancel": "runs", "source.add": "sources", "source.configure": "sources", "source.add_classifiers": "sources", "chat.query_limit": "chat:list", "chat.auto_title": "chat:list", "chat.claude_code": "chat:list", "worker.add": "workers", "worker.remove": "workers"}
 
 log = logging.getLogger("social_data_pipeline.webui")
 
@@ -200,7 +201,7 @@ def install(api, ctx, queue_hooks):
     # ── sources ──
 
     def source_plan(chosen):
-        """The reads of a Sources page: the list (the rail), then for the source `chosen(list answer)` names (None: none) its state, finished files, the runs, its settings, its folders' files (in the Overview's time limit: a huge tree costs a missing count, never a slow page) and its error logs, stopping once the session has ended."""
+        """The reads of a Sources page: the list (the rail), then for the source `chosen(list answer)` names (None: none) its state, finished files, the runs, its settings, its folders' files (in the Overview's time limit: a huge tree costs a missing count, never a slow page), the GPU workers (the `ml` form's "Run on") and its error logs, stopping once the session has ended."""
 
         def plan(ask):
             answers = {"list": ask("source.list", {})}
@@ -210,7 +211,7 @@ def install(api, ctx, queue_hooks):
             if name is None:
                 return answers
             answers["name"] = ("ok", name)
-            for key, verb, fields, timeout in (("status", "source.status", {"name": name}, None), ("progress", "source.progress", {"name": name}, None), ("runs", "run.list", {}, None), ("settings", "source.settings", {"name": name}, None), ("size", "source.size", {"name": name}, overview.LIVE_SECONDS)):
+            for key, verb, fields, timeout in (("status", "source.status", {"name": name}, None), ("progress", "source.progress", {"name": name}, None), ("runs", "run.list", {}, None), ("settings", "source.settings", {"name": name}, None), ("size", "source.size", {"name": name}, overview.LIVE_SECONDS), ("workers", "worker.list", {}, None)):
                 answers[key] = ask(verb, fields, timeout)
                 if answers[key][0] == "error" and session_ends(answers[key][1]):
                     return answers
@@ -235,7 +236,7 @@ def install(api, ctx, queue_hooks):
             runs = pages.build(answers, {"runs": pages.runs_block})["runs"]
             alive = {"ok": runs["ok"], "docker_available": runs["ok"] and runs["docker_available"], "rows": [row for row in runs["rows"] if row["alive"]] if runs["ok"] else []}
             writing = overview.writing_of(alive, name)
-            makers = {"status": pages.source_status_block, "progress": partial(pages.source_progress_block, writing=writing), "settings": partial(_graph_block, name=name)}
+            makers = {"status": pages.source_status_block, "progress": partial(pages.source_progress_block, writing=writing), "settings": partial(_graph_block, name=name), "workers": pages.workers_block}
             profiles = [key.split(":", 1)[1] for key in answers if key.startswith("errors:")]
             makers.update({"errors:" + profile: partial(pages.error_logs_block, profile=profile) for profile in profiles})
             blocks = pages.build(answers, makers)
@@ -247,7 +248,7 @@ def install(api, ctx, queue_hooks):
             failed = sum(len(state_file["failed"]) for entry in error_logs if entry["block"]["ok"] for state_file in entry["block"]["files"])
             model.update({
                 "source_name": name, "source_status": status, "progress": blocks["progress"], "error_logs": error_logs, "failed_files": failed, "run_forms": forms,
-                "db_password_kept": session.work.db_password_kept, "database_profiles": actions.DATABASE_PROFILES,
+                "db_password_kept": session.work.db_password_kept, "database_profiles": actions.DATABASE_PROFILES, "workers": blocks["workers"],
                 "rail": overview.grid(listed, alive),
                 "graph": graph_model(name, blocks["settings"], status, answers.get("progress"), answers.get("size"), alive, writing, profiles, request.query_params.get("step")),
             })
@@ -299,6 +300,20 @@ def install(api, ctx, queue_hooks):
         if name not in actions.DATABASES:
             return _not_found()
         return await page(request, "databases", f"Database {name}", "databases.html", plan_of(("status", "db.status", {}), ("verify", "db.verify", {})), databases_build(name, request))
+
+    # ── workers ──
+
+    @api.get("/workers")
+    async def workers_page(request: Request):
+        def build(session, answers):
+            blocks = pages.build(answers, {"workers": pages.workers_block, "runs": pages.runs_block})
+            runs = blocks["runs"]
+            # The runs of this deployment's record: a worker's run in hand is a link only when it is one of them (a run followed in a terminal is recorded nowhere here).
+            recorded = {row["raw_id"]: row for row in runs["rows"] if row["raw_id"] and row["kind"] != "terminal"} if runs["ok"] else {}
+            rows = [dict(row, recorded=recorded.get(row["run_id"])) for row in blocks["workers"]["rows"]] if blocks["workers"]["ok"] else []
+            return {"workers": blocks["workers"], "rows": rows, "runs": runs, "add_inputs": actions.TABLE["worker.add"].inputs}
+
+        return await page(request, "workers", "Workers", "workers.html", plan_of(("workers", "worker.list", {}), ("runs", "run.list", {"limit": RUN_PAGE_LIST_LIMIT})), build)
 
     # ── runs ──
 
@@ -629,8 +644,8 @@ def _dumps_files(size_answer):
 
 
 def graph_model(name, block, status, progress_answer, size_answer, alive, writing, error_profiles, step, compact=False):
-    """The Graph tab of a source, or with `compact` the Overview's smaller graph of it (`graph.COMPACT`): `block` (its settings' block: drawn only when it is ok and usable), `layout` (`graph.layout`, None when not drawn), `states` (per node id: `state`, a key of STEP_STATES; `icon`, `word`, `figure` (the short figure drawn at the node's right), `fraction` (of the bar, None for none), `line` (the figures as a sentence), `note` (None or {"text", "warn"}: the stage's unfinished files), `title`, `href` (the page with the node selected)) and `selected` (the details of the node `step` names, or None). The states come from the page's reads (the Overview's from its live figures, `overview.read_live`): a run of the profile on this source alive is `run`; failed files, a folder that could not be read or state files of another shape are `fail`; fewer files than the steps feeding it hold is `queued`; some files is `done`; none is `idle`. A step's files are the finished files of `source.progress` (one figure per classifier), a load's the files its state files say were loaded (`pages.load_figure`), the source's files the files in its dumps folder (`source.size`); the steps feeding a node are its solid edges, and their files summed are its total. A run of `ml` marks the step of the classifier it was started for (its `classifier` flag), or every classifier's step when it names none."""
-    model = {"block": block, "layout": None, "states": {}, "selected": None}
+    """The Graph tab of a source, or with `compact` the Overview's smaller graph of it (`graph.COMPACT`): `block` (its settings' block: drawn only when it is ok and usable), `layout` (`graph.layout`, None when not drawn), `states` (per node id: `state`, a key of STEP_STATES; `icon`, `word`, `figure` (the short figure drawn at the node's right), `fraction` (of the bar, None for none), `line` (the figures as a sentence), `note` (None or {"text", "warn"}: the stage's unfinished files), `title`, `href` (the page with the node selected), `worker` (the GPU worker a running classifier step is on, else None)), `workers` (the names of those workers) and `selected` (the details of the node `step` names, or None). The states come from the page's reads (the Overview's from its live figures, `overview.read_live`): a run of the profile on this source alive is `run`; failed files, a folder that could not be read or state files of another shape are `fail`; fewer files than the steps feeding it hold is `queued`; some files is `done`; none is `idle`. A step's files are the finished files of `source.progress` (one figure per classifier), a load's the files its state files say were loaded (`pages.load_figure`), the source's files the files in its dumps folder (`source.size`); the steps feeding a node are its solid edges, and their files summed are its total. A run of `ml` marks the step of the classifier it was started for (its `classifier` flag), or every classifier's step when it names none; a run sent to a GPU worker (its `worker` flag) names that worker on those steps."""
+    model = {"block": block, "layout": None, "states": {}, "selected": None, "workers": []}
     if not block["ok"] or "unusable" in block:
         return model
     built = block["graph"]
@@ -674,6 +689,8 @@ def graph_model(name, block, status, progress_answer, size_answer, alive, writin
         run = running.get(profile) if profile else None
         if run and node["classifier"] and dict(run["flags"]).get("classifier") not in (None, node["classifier"]):
             run = None
+        worker = dict(run["flags"]).get("worker") if run and profile == "ml" else None
+        worker = worker if worker and worker != "-" else None
         if run:
             state = "run"
         elif broken or failed:
@@ -698,9 +715,11 @@ def graph_model(name, block, status, progress_answer, size_answer, alive, writin
         states[node["id"]] = {
             "state": state, "icon": icon, "word": word, "count": count, "figure": figure, "line": line, "note": note, "title": title,
             "fraction": min(count / total, 1) if count is not None and total else None, "run_href": run["href"] if run else None,
+            # The GPU worker a running classifier step is on (its run's `worker` flag), else None.
+            "worker": worker,
             "href": f"/sources/{name}?tab=graph&step={node['id']}",
         }
-    model.update(layout=graph.layout(built, **(graph.COMPACT if compact else {})), states=states)
+    model.update(layout=graph.layout(built, **(graph.COMPACT if compact else {})), states=states, workers=sorted({state["worker"] for state in states.values() if state["worker"]}))
     chosen = next((node for node in built["nodes"] if node["id"] == step), None)
     if chosen is not None:
         profile = chosen["profile"]

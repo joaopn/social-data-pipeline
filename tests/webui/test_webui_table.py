@@ -65,6 +65,7 @@ def test_every_entry_is_a_verb_of_the_registry_with_its_class_and_inputs():
         "db.index_targets", "db.create_indexes",
         "source.configure", "source.add_classifiers", "source.settings", "source.classifiers",
         "chat.settings", "chat.query_limit", "chat.auto_title", "chat.prompt", "chat.claude_code",
+        "worker.list", "worker.add", "worker.remove",
     }
     for action in verb_entries:
         verb = verbs.VERBS[action.name]
@@ -227,6 +228,9 @@ COMMAND_CASES = [
     ("run.start", {"profile": "ml", "source": "Reddit_2024.v2-x", "classifier": "toxic.roberta-v1", "admin_password": actions.Hidden(SECRET)}),
     ("run.start", {"profile": "lingua", "source": "0", "filter": "[!a]*?.x", "classifier": "lead.v-1"}),
     ("run.start", {"profile": "sr_ml", "source": "x", "build": True, "admin_password": actions.Hidden(SECRET)}),
+    ("run.start", {"profile": "ml", "source": "demo", "worker": "gpu-01"}),
+    ("worker.add", {"name": "gpu-01", "shared_folder": "/mnt/shared folder/sdp"}),
+    ("worker.remove", {"name": "gpu_2"}),
     ("db.stop", {}),
     ("db.stop", {"service": "postgres-mcp"}),
     ("run.cancel", {"run_id": RUN_ID}),
@@ -294,6 +298,8 @@ STEP_UP_IN_THE_DOCS = {
     "source.configure": "reconfiguring a source",
     "source.add_classifiers": "adding classifiers to a source",
     "chat.query_limit": "changing the read-only query limit for chats",
+    "worker.add": "adding or removing a GPU worker",
+    "worker.remove": "adding or removing a GPU worker",
 }
 
 
@@ -305,7 +311,7 @@ def test_the_docs_name_every_action_that_needs_the_management_password_and_no_ot
     # `session.check_password` is no action of its own: the Queue asks it before switching auto-accept on or raising its limit, which the guide names apart.
     assert set(STEP_UP_IN_THE_DOCS) == {action.name for action in actions.TABLE.values() if action.cls == "step_up"} - {"session.check_password"}
     assert "Switching auto-accept on for a target, or raising its limit, needs the management password again" in (root / "docs/user-guide/webui.md").read_text()
-    phrase = "a database start, a database reset, removing a database, the MCP servers' configuration or the scheduler's configuration, setting up a database, setting up the MCP servers or setting up the scheduler, removing a source, adding a source, reconfiguring a source, adding classifiers to a source, creating indexes, changing the read-only query limit for chats, and keeping the database admin password for the session"
+    phrase = "a database start, a database reset, removing a database, the MCP servers' configuration or the scheduler's configuration, setting up a database, setting up the MCP servers or setting up the scheduler, removing a source, adding a source, reconfiguring a source, adding classifiers to a source, creating indexes, changing the read-only query limit for chats, adding or removing a GPU worker, and keeping the database admin password for the session"
     assert all(named in phrase for named in STEP_UP_IN_THE_DOCS.values())
     for path in ("docs/user-guide/webui.md",):
         text = (root / path).read_text()

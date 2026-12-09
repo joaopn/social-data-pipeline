@@ -1,0 +1,17 @@
+{#- One source's row of the Overview: its name (a link to its page when the name is plain), its size on disk, the line of its origin, and its compact execution graph (`_graph.html`), or one line in the graph's place: the placeholder of the first drawing, or why no graph is drawn. `r` is a row of `overview.grid` (the first drawing) or of `overview.read_live` (the live figures, sent with `oob`: in place of the row the page drew, by its id). -#}
+{% macro row(r, oob=False) -%}
+<div class="srcrow"{% if r.key %} id="r-{{ r.key }}"{% endif %}{% if oob %} hx-swap-oob="true"{% endif %}>
+  <div class="srcinfo"><b>{% if r.href %}<a href="{{ r.href }}">{{ r.name }}</a>{% else %}{{ r.name }}{% endif %}</b>{% if r.get("size") %} <span class="small muted src-size" title="{{ r.size.title }}">{{ r.size.text }}</span>{% endif %}
+    {%- if r.get("origin") %}<div class="small muted">{{ r.origin }}</div>{% endif %}
+    {%- if r.get("failed") %}<div class="small muted">{{ r.failed }}</div>{% endif %}</div>
+  {%- if r.get("graph") %}
+  {%- with graph = r.graph, source_name = r.name, compact = true %}{% include "_graph.html" %}{% endwith %}
+  {%- elif oob %}
+  <p class="small muted">{{ r.unusable }}</p>
+  {%- elif r.key %}
+  <p class="small muted">Reading its settings and figures…</p>
+  {%- else %}
+  <p class="small muted">No graph: the name is not a plain name, so its figures are not read.</p>
+  {%- endif %}
+</div>
+{%- endmacro %}

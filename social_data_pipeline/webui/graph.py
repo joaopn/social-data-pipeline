@@ -1,4 +1,4 @@
-"""A source's execution graph, made from its settings alone: `build(settings)` gives its steps (nodes) and what each reads from (edges), `layout(graph)` the boxes and curves to draw them. Pure functions, no I/O; the Sources page draws the result (`templates/_graph.html`) with each step's state from the page's own reads.
+"""A source's execution graph, made from its settings alone: `build(settings)` gives its steps (nodes) and what each reads from (edges), `layout(graph)` the boxes and curves to draw them. Pure functions, no I/O; the Sources page and, smaller (`COMPACT`), the Overview draw the result (`templates/_graph.html`) with each step's state from their own reads.
 
 `settings` is shaped as the answer of `source.settings` (`setup.source_change.settings_read`): `profiles` (the source's profiles, one per file of its settings folder) and `answers`, of which `ml_classifiers` (the classifiers' names), `sr_prefer_lingua` and `pg_prefer_lingua` are read here. A missing `*_prefer_lingua` is what setup writes by default: true when the source has lingua.
 
@@ -21,6 +21,8 @@ ROW_GAP = 12
 # The column headings' band above the nodes, and the margin around the drawing.
 HEAD = 34
 PAD = 4
+# The Overview's smaller graphs: `layout(graph, **COMPACT)`, a node one line high (name, state and figure, the bar under them) and no headings' band.
+COMPACT = {"node_width": 150, "node_height": 38, "column_gap": 26, "row_gap": 8, "head": 0}
 
 
 def build(settings):
@@ -67,19 +69,19 @@ def build(settings):
     return {"nodes": nodes, "edges": edges}
 
 
-def layout(graph):
-    """Where to draw `graph` (from `build`): {"width", "height", "columns", "nodes", "edges"}. Only the columns that hold a node are drawn, side by side from the left; `columns` are their headings (`label`, `x`, `width`). The nodes of a column are stacked and centred on the drawing's height; each node is the node with `x`, `y`, `width`, `height`. Each edge is the edge with `d`: a cubic curve from the middle of its source's right side to the middle of its target's left side."""
+def layout(graph, node_width=NODE_WIDTH, node_height=NODE_HEIGHT, column_gap=COLUMN_GAP, row_gap=ROW_GAP, head=HEAD):
+    """Where to draw `graph` (from `build`): {"width", "height", "columns", "nodes", "edges"}, with nodes of the given size, the gaps between columns and between rows, and the band of the column headings above the nodes (`COMPACT` for the Overview's). Only the columns that hold a node are drawn, side by side from the left; `columns` are their headings (`label`, `x`, `width`). The nodes of a column are stacked and centred on the drawing's height; each node is the node with `x`, `y`, `width`, `height`. Each edge is the edge with `d`: a cubic curve from the middle of its source's right side to the middle of its target's left side."""
     used = sorted({node["column"] for node in graph["nodes"]})
     place = {column: index for index, column in enumerate(used)}
     stacks = {column: [node for node in graph["nodes"] if node["column"] == column] for column in used}
     rows = max((len(stack) for stack in stacks.values()), default=0)
-    body = rows * NODE_HEIGHT + max(rows - 1, 0) * ROW_GAP
+    body = rows * node_height + max(rows - 1, 0) * row_gap
     boxes, nodes = {}, []
     for column, stack in stacks.items():
-        x = PAD + place[column] * (NODE_WIDTH + COLUMN_GAP)
-        top = HEAD + PAD + (body - (len(stack) * NODE_HEIGHT + (len(stack) - 1) * ROW_GAP)) // 2
+        x = PAD + place[column] * (node_width + column_gap)
+        top = head + PAD + (body - (len(stack) * node_height + (len(stack) - 1) * row_gap)) // 2
         for row, node in enumerate(stack):
-            box = {"x": x, "y": top + row * (NODE_HEIGHT + ROW_GAP), "width": NODE_WIDTH, "height": NODE_HEIGHT}
+            box = {"x": x, "y": top + row * (node_height + row_gap), "width": node_width, "height": node_height}
             boxes[node["id"]] = box
             nodes.append({**node, **box})
     edges = []
@@ -89,6 +91,6 @@ def layout(graph):
         x2, y2 = end["x"], end["y"] + end["height"] // 2
         bend = (x2 - x1) // 2
         edges.append({**item, "d": f"M{x1},{y1} C{x1 + bend},{y1} {x2 - bend},{y2} {x2},{y2}"})
-    columns = [{"label": COLUMNS[column], "x": PAD + place[column] * (NODE_WIDTH + COLUMN_GAP), "width": NODE_WIDTH} for column in used]
-    width = PAD * 2 + len(used) * NODE_WIDTH + max(len(used) - 1, 0) * COLUMN_GAP
-    return {"width": width, "height": HEAD + PAD * 2 + body, "columns": columns, "nodes": nodes, "edges": edges}
+    columns = [{"label": COLUMNS[column], "x": PAD + place[column] * (node_width + column_gap), "width": node_width} for column in used]
+    width = PAD * 2 + len(used) * node_width + max(len(used) - 1, 0) * column_gap
+    return {"width": width, "height": head + PAD * 2 + body, "columns": columns, "nodes": nodes, "edges": edges}

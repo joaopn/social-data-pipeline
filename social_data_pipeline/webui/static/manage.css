@@ -16,26 +16,16 @@
 /* The kept live figures' lines, held by one element that asks the fresh ones (`_overview_live.html`): it draws no box, so the lines look as the fresh ones do; empty, it leaves the line before it the last one drawn. */
 .live-chain { display: contents; }
 .att:has(+ .live-chain:empty:last-child) { border-bottom: 0; }
-.grid-card { padding: 6px 8px; overflow-x: auto; }
-.matrix th.prof { text-transform: none; letter-spacing: 0; font-weight: 500; }
-.matrix td { padding: 10px 10px; }
-.matrix td.cellc { padding: 6px 4px; }
-.matrix td.src { min-width: 150px; }
-.matrix td.src .src-size { white-space: nowrap; }
-.matrix tbody tr:hover td { background: none; }
-.stage .cnt:empty { display: none; }
-.stage.setup .top > span:first-child { color: var(--ink-2); }
-.stage.done .top > span:first-child { color: var(--good); }
-.stage .top .sep { color: var(--muted); }
-.stage .top .x { color: var(--crit); }
-.stage .sub { font-size: 11px; white-space: normal; }
+/* The Overview's sources, one row each: the name, size and origin at the left, the compact graph at the right. */
+.srcs { padding: 4px 6px; }
+.srcrow { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 10px; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.srcrow:last-child { border-bottom: 0; }
+.srcrow .srcinfo { min-width: 0; overflow-wrap: anywhere; }
+.srcrow .src-size { white-space: nowrap; }
+.srcrow .graph { padding: 0; }
+@media (max-width: 900px) { .srcrow { grid-template-columns: minmax(0, 1fr); } }
 /* Unfinished files that no alive run writes (or whose run cannot be told): a muted warning, never an error. */
 .unfinished { color: var(--warn); opacity: .85; }
-/* A run is alive: the bar moves, because no read tells how far it is. */
-.stage.run .bar { position: relative; }
-.stage.run .bar::after { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 30%; border-radius: 2px; background: var(--accent); animation: sweep 1.6s ease-in-out infinite; }
-@keyframes sweep { 0% { left: 0; } 50% { left: 70%; } 100% { left: 0; } }
-@media (prefers-reduced-motion: reduce) { .stage.run .bar::after { animation: none; width: 100%; } }
 
 /* Sources: the rail of sources and the chosen source */
 .srcwin { display: grid; grid-template-columns: 236px minmax(0, 1fr); flex: 1; min-height: 0; }
@@ -126,7 +116,6 @@ table.detail td, table.detail th { font-size: 12px; }
 /* Spacing the kit's base rules would make smaller: a section after the cards, a subtitle under its heading. */
 .main > .mt-l, .pane > .mt-l, .main > section > .mt-l { margin-top: 20px; }
 h2 + p.small, .main h2 + .muted.small { margin-top: 4px; }
-.matrix td.src a { color: var(--ink); }
 /* The forms that start or stop any service and keep the session's password: one line each, their notes under them. */
 .svc .forms { flex-direction: column; gap: 10px; }
 .svc .action-form { flex-direction: row; flex-wrap: wrap; align-items: flex-end; gap: 6px 12px; border: 0; padding: 0; background: none; min-width: 0; }

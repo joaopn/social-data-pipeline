@@ -62,9 +62,9 @@ Once a run is started, the outcome links to its run page, which follows the run'
 
 ## Keep an eye on it
 
-The **Overview** is the first page of the Management window. **Needs attention** lists what wants you, such as ports open beyond this machine, services to restart and queries waiting for your approval. **Right now** shows the runs alive and the state of the databases. The table has one row per source and one column per profile, with what each profile has done; a cell opens the source at that profile's run form.
+The **Overview** is the first page of the Management window. **Needs attention** lists what wants you, such as ports open beyond this machine, services to restart and queries waiting for your approval. **Right now** shows the runs alive and the state of the databases. Under them each source has a row with its execution graph, small: every step it has, with its state and its files; a source or a step opens the source's Graph tab.
 
-![The Overview: Needs attention with a ports notice and three queries waiting, Right now with a run and the databases, and the table of sources and profiles](../assets/webui/overview.png)
+![The Overview: Needs attention with a ports notice and three queries waiting, Right now with a run and the databases, and each source's execution graph](../assets/webui/overview.png)
 
 ## Let agents query, through the queue
 

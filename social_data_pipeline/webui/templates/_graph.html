@@ -1,16 +1,10 @@
-{#- A source's execution graph (`management.graph_model`): an SVG whose geometry is attributes computed in Python (`graph.layout`) and whose look is classes (manage.css), the column headings, the edges under the nodes, each node a link to the page with it selected; then the legend and the selected step's details. Takes `graph` and `source_name`. -#}
+{#- A source's execution graph (`management.graph_model`): an SVG whose geometry is attributes computed in Python (`graph.layout`) and whose look is classes (manage.css), the column headings, the edges under the nodes, each node a link to the source's page with it selected; then the legend and the selected step's details. Takes `graph` and `source_name`, and `compact` (the Overview's graph of a source, laid out with `graph.COMPACT`): the SVG alone, without headings, each node one line (state, name, figure) over its bar, without description or chips. -#}
+{%- set compact = compact | default(false) %}
 {%- set g = graph.layout %}
 {%- set states = graph.states %}
-<div class="card gcard">
-  <div class="row"><h3>Execution graph</h3><span class="muted small">Every step this source has, from its settings. Click a step for its details.</span></div>
-  {%- if not graph.block.ok %}
-  <div class="mt">{% with block = graph.block %}{% include "_failure.html" %}{% endwith %}</div>
-  {%- elif "unusable" in graph.block %}
-  <p class="notice notice-warn mt">{{ graph.block.unusable }}</p>
-  {%- else %}
-  <div class="graph mt">
-  <svg class="gsvg" width="{{ g.width }}" height="{{ g.height }}" viewBox="0 0 {{ g.width }} {{ g.height }}" role="group" aria-label="Execution graph of {{ source_name }}">
-    {%- for c in g.columns %}
+{%- macro drawing() %}
+  <svg class="gsvg{{ ' compact' if compact }}" width="{{ g.width }}" height="{{ g.height }}" viewBox="0 0 {{ g.width }} {{ g.height }}" role="group" aria-label="Execution graph of {{ source_name }}">
+    {%- for c in (g.columns if not compact else []) %}
     <text class="gch" x="{{ c.x + 2 }}" y="14">{{ c.label | upper }}</text>
     <line class="gchl" x1="{{ c.x }}" y1="22.5" x2="{{ c.x + c.width }}" y2="22.5"/>
     {%- endfor %}
@@ -18,27 +12,45 @@
     {%- set a, b = states[e.source].state, states[e.target].state %}
     <path class="gedge{{ ' dash' if e.dashed }}{{ ' hot' if b == 'run' else ' ok' if a == 'done' and b == 'done' else '' }}" d="{{ e.d }}"/>
     {%- endfor %}
+    {%- set pad, line, figure_y, bar_y = (9, 16, 16, 26) if compact else (12, 21, 61, 72) %}
     {%- for n in g.nodes %}
     {%- set s = states[n.id] %}
-    {%- set shown = n.label if n.label | length <= 16 else n.label[:15] ~ "…" %}
+    {#- A compact node holds the name and the figure on one line: the name is cut to the room the figure leaves. -#}
+    {%- set room = (((n.width - 2 * pad - 22 - (s.figure | length) * 6.6) / 7.6) | int) if compact else 16 %}
+    {%- set shown = n.label if n.label | length <= room else n.label[:room - 1] ~ "…" %}
     <a class="gn {{ s.state }} {{ n.kind }}{{ ' sel' if graph.selected and graph.selected.id == n.id }}" href="{{ s.href }}"{% if graph.selected and graph.selected.id == n.id %} aria-current="true"{% endif %}>
       <title>{{ n.label }}: {{ s.word }}{% if s.figure %} · {{ s.figure }}{% endif %}{% if s.note %} · {{ s.note.text }}{% endif %}</title>
-      <rect class="gbox" x="{{ n.x + 0.5 }}" y="{{ n.y + 0.5 }}" width="{{ n.width - 1 }}" height="{{ n.height - 1 }}" rx="9"/>
-      <text class="gicon" x="{{ n.x + 12 }}" y="{{ n.y + 21 }}">{{ s.icon }}</text>
-      <text class="gname" x="{{ n.x + 28 }}" y="{{ n.y + 21 }}">{{ shown }}</text>
+      <rect class="gbox" x="{{ n.x + 0.5 }}" y="{{ n.y + 0.5 }}" width="{{ n.width - 1 }}" height="{{ n.height - 1 }}" rx="{{ 7 if compact else 9 }}"/>
+      <text class="gicon" x="{{ n.x + pad }}" y="{{ n.y + line }}">{{ s.icon }}</text>
+      <text class="gname" x="{{ n.x + pad + 16 }}" y="{{ n.y + line }}">{{ shown }}</text>
+      {%- if not compact %}
       <text class="gsub" x="{{ n.x + 12 }}" y="{{ n.y + 40 }}">{{ n.description }}</text>
       <rect class="gchip {{ n.kind }}" x="{{ n.x + 12 }}" y="{{ n.y + 49 }}" width="{{ 38 if n.kind == 'files' else 32 }}" height="16" rx="4"/>
       <text class="gchipt" x="{{ n.x + (31 if n.kind == 'files' else 28) }}" y="{{ n.y + 61 }}">{{ {"files": "files", "cpu": "CPU", "gpu": "GPU", "db": "DB"}[n.kind] }}</text>
+      {%- endif %}
       {%- if s.figure %}
-      <text class="gfig" x="{{ n.x + n.width - 12 }}" y="{{ n.y + 61 }}">{{ s.figure }}</text>
+      <text class="gfig" x="{{ n.x + n.width - pad }}" y="{{ n.y + figure_y }}">{{ s.figure }}</text>
       {%- endif %}
       {%- if s.fraction is not none %}
-      <rect class="gtrack" x="{{ n.x + 12 }}" y="{{ n.y + 72 }}" width="{{ n.width - 24 }}" height="4" rx="2"/>
-      <rect class="gfill" x="{{ n.x + 12 }}" y="{{ n.y + 72 }}" width="{{ ((n.width - 24) * s.fraction) | round(1) }}" height="4" rx="2"/>
+      <rect class="gtrack" x="{{ n.x + pad }}" y="{{ n.y + bar_y }}" width="{{ n.width - 2 * pad }}" height="4" rx="2"/>
+      <rect class="gfill" x="{{ n.x + pad }}" y="{{ n.y + bar_y }}" width="{{ ((n.width - 2 * pad) * s.fraction) | round(1) }}" height="4" rx="2"/>
       {%- endif %}
     </a>
     {%- endfor %}
   </svg>
+{%- endmacro %}
+{%- if compact %}
+<div class="graph">{{ drawing() }}
+</div>
+{%- else %}
+<div class="card gcard">
+  <div class="row"><h3>Execution graph</h3><span class="muted small">Every step this source has, from its settings. Click a step for its details.</span></div>
+  {%- if not graph.block.ok %}
+  <div class="mt">{% with block = graph.block %}{% include "_failure.html" %}{% endwith %}</div>
+  {%- elif "unusable" in graph.block %}
+  <p class="notice notice-warn mt">{{ graph.block.unusable }}</p>
+  {%- else %}
+  <div class="graph mt">{{ drawing() }}
   </div>
   {%- endif %}
 </div>
@@ -69,4 +81,5 @@
   <div class="cli mt"><span>{{ d.command }}</span></div>
   {%- endif %}
 </section>
+{%- endif %}
 {%- endif %}

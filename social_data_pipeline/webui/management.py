@@ -608,12 +608,12 @@ def run_chain(ask, outcome, chain, password, text_max_bytes):
 
 
 def _graph_block(result, name):
-    """The block of a source's settings: {"graph"} (`graph.build` of its `source.settings` answer, the answer checked as the Reconfigure wizard checks it), or {"unusable"}: why the graph cannot be drawn. Raises for an answer of another shape (`pages.build` makes that the block's sentence)."""
+    """The block of a source's settings: {"graph", "settings"} (`graph.build` of its `source.settings` answer, and the answer checked as the Reconfigure wizard checks it), or {"unusable"}: why the graph cannot be drawn. Raises for an answer of another shape (`pages.build` makes that the block's sentence)."""
     try:
         settings = checked_settings(result.get("data") if isinstance(result, dict) else None, name)
     except NotUsable as refused:
         return {"unusable": "The graph cannot be drawn: " + refused.line}
-    return {"graph": graph.build(settings)}
+    return {"graph": graph.build(settings), "settings": settings}
 
 
 def _dumps_files(size_answer):
@@ -628,8 +628,8 @@ def _dumps_files(size_answer):
     return stage["files"]
 
 
-def graph_model(name, block, status, progress_answer, size_answer, alive, writing, error_profiles, step):
-    """The Graph tab of a source: `block` (its settings' block: drawn only when it is ok and usable), `layout` (`graph.layout`, None when not drawn), `states` (per node id: `state`, a key of STEP_STATES; `icon`, `word`, `figure` (the short figure drawn at the node's right), `fraction` (of the bar, None for none), `line` (the figures as a sentence), `note` (None or {"text", "warn"}: the stage's unfinished files), `title`, `href` (the page with the node selected)) and `selected` (the details of the node `step` names, or None). The states come from the page's reads, as the Overview's cells do: a run of the profile on this source alive is `run`; failed files, a folder that could not be read or state files of another shape are `fail`; fewer files than the steps feeding it hold is `queued`; some files is `done`; none is `idle`. A step's files are the finished files of `source.progress` (one figure per classifier), a load's the files its state files say were loaded (`pages.load_figure`), the source's files the files in its dumps folder (`source.size`); the steps feeding a node are its solid edges, and their files summed are its total. A run of `ml` marks the step of the classifier it was started for (its `classifier` flag), or every classifier's step when it names none."""
+def graph_model(name, block, status, progress_answer, size_answer, alive, writing, error_profiles, step, compact=False):
+    """The Graph tab of a source, or with `compact` the Overview's smaller graph of it (`graph.COMPACT`): `block` (its settings' block: drawn only when it is ok and usable), `layout` (`graph.layout`, None when not drawn), `states` (per node id: `state`, a key of STEP_STATES; `icon`, `word`, `figure` (the short figure drawn at the node's right), `fraction` (of the bar, None for none), `line` (the figures as a sentence), `note` (None or {"text", "warn"}: the stage's unfinished files), `title`, `href` (the page with the node selected)) and `selected` (the details of the node `step` names, or None). The states come from the page's reads (the Overview's from its live figures, `overview.read_live`): a run of the profile on this source alive is `run`; failed files, a folder that could not be read or state files of another shape are `fail`; fewer files than the steps feeding it hold is `queued`; some files is `done`; none is `idle`. A step's files are the finished files of `source.progress` (one figure per classifier), a load's the files its state files say were loaded (`pages.load_figure`), the source's files the files in its dumps folder (`source.size`); the steps feeding a node are its solid edges, and their files summed are its total. A run of `ml` marks the step of the classifier it was started for (its `classifier` flag), or every classifier's step when it names none."""
     model = {"block": block, "layout": None, "states": {}, "selected": None}
     if not block["ok"] or "unusable" in block:
         return model
@@ -684,7 +684,7 @@ def graph_model(name, block, status, progress_answer, size_answer, alive, writin
             state = "done" if count else "idle"
         before = "steps before" if len(parents) > 1 else "step before"
         if node["id"] == "dumps":
-            figure = f"{count} files" if count is not None else ""
+            figure = (f"{count} file" if count == 1 else f"{count} files") if count is not None else ""
             line = f"{count} files in the folder" if count is not None else "the files were not counted"
         elif node["kind"] == "db":
             figure = f"{count}/{total}" if count is not None and total else str(count) if count is not None else ""
@@ -700,7 +700,7 @@ def graph_model(name, block, status, progress_answer, size_answer, alive, writin
             "fraction": min(count / total, 1) if count is not None and total else None, "run_href": run["href"] if run else None,
             "href": f"/sources/{name}?tab=graph&step={node['id']}",
         }
-    model.update(layout=graph.layout(built), states=states)
+    model.update(layout=graph.layout(built, **(graph.COMPACT if compact else {})), states=states)
     chosen = next((node for node in built["nodes"] if node["id"] == step), None)
     if chosen is not None:
         profile = chosen["profile"]

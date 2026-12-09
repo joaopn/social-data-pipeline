@@ -22,7 +22,7 @@ pytest.importorskip("fastapi")
 pytest.importorskip("starlette.testclient")
 
 from markupsafe import escape
-from webui_helpers import ORIGIN, a_job, a_run, db_status, form_token, log_in, main_html, run_list, session_cookie, source_list, source_progress, source_size, source_status, with_cookie
+from webui_helpers import ORIGIN, a_job, a_run, db_status, form_token, log_in, main_html, run_list, session_cookie, source_list, source_progress, source_settings, source_size, source_status, with_cookie
 
 from social_data_pipeline.control import client as broker_client
 from social_data_pipeline.control import verbs
@@ -133,8 +133,8 @@ def test_a_plain_name_is_a_link_of_its_url_encoded_form(client, broker):
     names = ["demo", "Reddit_2024.v2-x", "0"]
     broker.answers["source.list"] = source_list(*({"name": name, "profiles": []} for name in names))
     page = client.get("/overview").text
-    # Each source's name and its grid cells link to its page; a cell of a profile it has adds the anchor of that profile's run form.
-    hrefs = list(dict.fromkeys(href.split("#")[0] for href in re.findall(r'href="(/sources/[^"]*)"', page)))
+    # Each source's name links to its page.
+    hrefs = list(dict.fromkeys(re.findall(r'href="(/sources/[^"]*)"', page)))
     assert hrefs == [f"/sources/{name}" for name in names]
     assert overview.link("/sources/", "Reddit_2024.v2-x") == "/sources/Reddit_2024.v2-x"
     assert [client.get(href).status_code for href in hrefs] == [200, 200, 200]
@@ -156,7 +156,7 @@ def test_each_read_failing_alone_leaves_the_other_blocks(client, broker, failing
     labels = {"db.status": "Databases", "source.list": "Sources", "run.list": "Runs", "db.restart_needed": "Restart check"}
     assert response.text.count(words.CODE_SENTENCES["timeout"]) == 1
     assert f"<b>{labels[failing]}:</b> {words.CODE_SENTENCES['timeout']}" in blocks["Needs attention"]
-    kept = {"db.status": ("Right now", "PostgreSQL running · MongoDB stopped"), "source.list": ("Sources and pipeline profiles", '<table class="t matrix">'), "run.list": ("Right now", "r20261121T101500-0a1b2c")}
+    kept = {"db.status": ("Right now", "PostgreSQL running · MongoDB stopped"), "source.list": ("Sources and their execution graphs", '<div class="card mt srcs">'), "run.list": ("Right now", "r20261121T101500-0a1b2c")}
     for verb, (title, text) in kept.items():
         assert (text in blocks[title]) == (verb != failing), verb
 
@@ -282,33 +282,33 @@ def test_the_grid_has_a_column_for_every_profile_and_no_other():
     assert sorted(overview.GRID_PROFILES) == sorted(actions.VALID_PROFILES) and len(set(overview.GRID_PROFILES)) == len(overview.GRID_PROFILES)
 
 
-def live_cells(part, key):
-    """The cells of one source that a live part sends out of band: {profile: (state, the text shown, the look of its note: `unfinished`, `muted` or None)}."""
-    found = {}
-    for match in re.finditer(r'<a class="stage (\w+)" id="c-' + key + r'-(\w+)" hx-swap-oob="true" title="[^"]*" href="[^"]*">(.*?)</a>', part):
-        note = re.search(r'<span class="sub (\w+)">', match[3])
-        found[match[2]] = (match[1], " ".join(html.unescape(re.sub(r"<[^>]+>", " ", match[3])).split()), note[1] if note else None)
-    return found
+def live_row(part, key):
+    """One source's row that a live part sends out of band: ({step: (state, figure or None)} of its graph, the row's text without its graph)."""
+    row = part.split(f'<div class="srcrow" id="r-{key}" hx-swap-oob="true">')[1].split('<div class="srcrow"')[0]
+    steps = {}
+    for node in re.findall(r'<a class="gn .*?</a>', row, re.S):
+        state, step = re.match(r'<a class="gn (\w+) \w+" href="/sources/[^"?]+\?tab=graph&amp;step=([\w.]+)">', node).groups()
+        figure = re.search(r'<text class="gfig"[^>]*>([^<]*)</text>', node)
+        steps[step] = (state, html.unescape(figure[1]) if figure else None)
+    return steps, " ".join(html.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"<svg.*</svg>", "", row, flags=re.S))).split())
 
 
-def test_the_live_figures_fill_the_queue_line_and_each_cell_from_table_calls_only(client, broker, door, monkeypatch):
-    """Bug class: a cell that claims a state or a count the reads do not give (a profile not configured shown with files, a running profile not shown running, a load without its failures), "set up" where the reads say what the stage produced, a wrong number of waiting queries, one source's failed read taking the other sources' figures or the queue's line with it, a source's size on disk missing from its name cell, a failed size read taking the row's other figures, a call outside the table or without the short time limit, every source asked however many there are."""
-    broker.answers["source.list"] = source_list({"name": "demo", "profiles": ["parse", "lingua", "ml", "sr_ingest", "mongo_ingest"]}, {"name": "b.2", "profiles": ["parse", "sr_ingest"]}, {"name": "third", "profiles": ["parse"]})
+def test_the_live_figures_fill_the_queue_line_and_each_sources_graph_from_table_calls_only(client, broker, door, monkeypatch):
+    """Bug class: a step that claims a state or a figure the reads do not give (a running profile not shown running, a load without its failures, a figure where nothing was counted), a graph that differs from the source page's, a wrong number of waiting queries, one source's failed read taking the other sources' graphs or the queue's line with it, a source's size on disk missing from its row, a call outside the table or without the short time limit, every source asked however many there are."""
+    profiles = ["parse", "lingua", "ml", "sr_ingest", "mongo_ingest"]
+    broker.answers["source.list"] = source_list({"name": "demo", "profiles": profiles}, {"name": "b.2", "profiles": ["parse", "sr_ingest"]}, {"name": "third", "profiles": ["parse"]})
+    broker.answers["source.settings"] = lambda fields: source_settings(fields["name"], profiles=profiles, ml_classifiers=["toxic_roberta", "go_emotions"]) if fields["name"] == "demo" else source_settings(fields["name"], profiles=["parse", "sr_ingest"])
     broker.answers["run.list"] = run_list(a_run(profile="lingua", source="demo"))
     stage = {"not_readable": None, "path": "x", "data_types": [{"data_type": "submissions", "exists": True, "not_readable": None, "finished": 3, "being_written": 1, "newest": None}, {"data_type": "comments", "exists": True, "not_readable": None, "finished": 4, "being_written": 0, "newest": None}]}
-    stages = [{**stage, "stage": "parse", "kind": "parse"}, {**stage, "stage": "lingua", "kind": "lingua"}, {**stage, "stage": "a_cls", "kind": "classifier"}, {**stage, "stage": "b_cls", "kind": "classifier", "data_types": [{**stage["data_types"][0], "finished": 1}]}]
+    stages = [{**stage, "stage": "parse", "kind": "parse"}, {**stage, "stage": "lingua", "kind": "lingua"}, {**stage, "stage": "toxic_roberta", "kind": "classifier"}, {**stage, "stage": "go_emotions", "kind": "classifier", "data_types": [{**stage["data_types"][0], "finished": 1}]}]
     broker.answers["source.progress"] = lambda fields: broker_client.BrokerError("timeout", "x") if fields["name"] == "b.2" else source_progress(fields["name"], stages=stages)
-    loads = [{"db_type": "sr_ingest", "has_state_files": True, "entries": [{"label": "comments", "count": 40, "latest": "RC_2024-02", "in_progress": None, "failed_count": 2, "last_updated": None}, {"label": "submissions", "count": 8, "latest": "RS_2024-02", "in_progress": None, "failed_count": 0, "last_updated": None}]}]
-    broker.answers["source.status"] = lambda fields: source_status(fields["name"], profiles=["parse", "sr_ingest"], ingestion=loads if fields["name"] == "demo" else [{**loads[0], "entries": [{**loads[0]["entries"][1]}]}])
+    loads = [{"db_type": "sr_ingest", "has_state_files": True, "entries": [{"label": "comments", "count": 5, "latest": "RC_2024-02", "in_progress": None, "failed_count": 2, "last_updated": None}, {"label": "submissions", "count": 2, "latest": "RS_2024-02", "in_progress": None, "failed_count": 0, "last_updated": None}]}]
+    broker.answers["source.status"] = lambda fields: source_status(fields["name"], profiles=profiles, ingestion=loads if fields["name"] == "demo" else [{**loads[0], "entries": [{**loads[0]["entries"][1], "count": 8}]}])
     broker.answers["source.size"] = lambda fields: broker_client.BrokerError("failed", "x") if fields["name"] == "b.2" else source_size(fields["name"], total_bytes=1_449_950_000, complete=False)
     page = client.get("/overview").text
-    demo, other = overview.cell_key("demo"), overview.cell_key("b.2")
-    assert f'</a></b> <span class="small muted src-size" id="s-{demo}"></span>' in page and f'id="s-{other}"></span>' in page
-    cells = dict(re.findall(r'<a class="stage (\w+)"(?: id="[^"]*")? title="(\w+) on demo: [^"]*" href="/sources/demo(?:#run-\w+)?"', page)[i][::-1] for i in range(8))
-    assert cells == {"parse": "setup", "lingua": "run", "ml": "setup", "sr_ingest": "setup", "sr_ml": "none", "mongo_ingest": "setup", "postgres_ingest": "none", "postgres_ml": "none"}
-    assert f'id="c-{demo}-parse"' in page and f'id="c-{demo}-sr_ml"' not in page
-    grid_text = html.unescape(re.sub(r"<[^>]+>", " ", main_html(page).split('id="grid-title"')[1]))
-    assert "set up" not in grid_text and "configured" in grid_text
+    demo, other, third = overview.cell_key("demo"), overview.cell_key("b.2"), overview.cell_key("third")
+    assert f'<div class="srcrow" id="r-{demo}">' in page and f'id="r-{other}"' in page and "gsvg" not in page
+    assert main_html(page).count("Reading its settings and figures…") == 3
 
     door.add("pending", a_job())
     door.add("pending", a_job("pg_0123abce"))
@@ -317,21 +317,20 @@ def test_the_live_figures_fill_the_queue_line_and_each_cell_from_table_calls_onl
     part = client.get("/overview/live", headers=HX)
     assert part.status_code == 200 and not part.text.startswith("<!doctype")
     assert "<b>Queue:</b> 2 queries wait for approval" in part.text and 'href="/queue"' in part.text
-    assert live_cells(part.text, demo) == {
-        "parse": ("done", "✓ 7 files 1 unfinished file, left by a run that ended", "unfinished"),
-        "lingua": ("run", "▶ running · ✓ 7 files 1 being written", "muted"),
-        "ml": ("done", "✓ 7 · 1 files 2 unfinished files, left by a run that ended", "unfinished"),
-        "sr_ingest": ("fail", "✓ 48 loaded · ✕ 2 failed", None),
-        "mongo_ingest": ("setup", "○ configured · nothing yet", None),
+    steps, text = live_row(part.text, demo)
+    assert steps == {
+        "dumps": ("done", "1 file"), "parse": ("done", "7/1"), "lingua": ("run", "7/7"), "ml.toxic_roberta": ("done", "7/7"), "ml.go_emotions": ("queued", "1/7"),
+        "sr_ingest": ("fail", "7/7"), "mongo_ingest": ("queued", "0/7"),
     }
-    assert live_cells(part.text, other) == {"sr_ingest": ("done", "✓ 8 loaded", None)}
-    assert f'id="m-{other}" hx-swap-oob="true">Finished files not read: {html.escape(words.CODE_SENTENCES["timeout"], quote=True)} · Size not read: ' in part.text and f'id="c-{other}-parse"' not in part.text
-    assert f'<span class="small muted src-size" id="s-{demo}" hx-swap-oob="true" title="{overview.SIZE_AT_LEAST}">≥ 1.4 GB</span>' in part.text
-    assert f'id="s-{other}"' not in part.text and f'id="m-{demo}"' not in part.text
-    assert "for the first 2 of 3 sources only" in part.text
+    assert text == "demo ≥ 1.4 GB Custom · submissions" and f'title="{overview.SIZE_AT_LEAST}">≥ 1.4 GB</span>' in part.text
+    steps, text = live_row(part.text, other)
+    assert steps == {"dumps": ("idle", None), "parse": ("idle", None), "sr_ingest": ("done", "8")}
+    assert text == f"b.2 Custom · submissions Finished files not read: {words.CODE_SENTENCES['timeout']} · Size not read: {words.sentence(broker_client.BrokerError('failed', 'x'))}"
+    assert live_row(part.text, third) == ({}, "third " + overview.LIVE_CUT.format(2, 3))
     asked = [(call[2], call[3]) for call in broker.calls if call[0] == "call"]
-    assert asked == [("audit.list", {"limit": 1}), ("source.list", {}), ("run.list", {}), ("source.progress", {"name": "demo"}), ("source.status", {"name": "demo"}), ("source.size", {"name": "demo"}), ("source.progress", {"name": "b.2"}), ("source.status", {"name": "b.2"}), ("source.size", {"name": "b.2"})]
-    assert {timeout for kind, verb, timeout in broker.timeouts[-8:]} == {overview.LIVE_SECONDS}
+    per_source = ["source.settings", "source.progress", "source.status", "source.size"]
+    assert asked == [("audit.list", {"limit": 1}), ("source.list", {}), ("run.list", {})] + [(verb, {"name": name}) for name in ("demo", "b.2") for verb in per_source]
+    assert {timeout for kind, verb, timeout in broker.timeouts[-10:]} == {overview.LIVE_SECONDS}
     assert door.ops() == ["counts"] and door.timeouts == [("counts", overview.LIVE_SECONDS)]
 
     door.jobs.clear()
@@ -339,12 +338,25 @@ def test_the_live_figures_fill_the_queue_line_and_each_cell_from_table_calls_onl
     assert "Queue:" not in client.get("/overview/live", headers=HX).text
     door.answers["counts"] = broker_client.BrokerUnreachable("no_reply")
     part = client.get("/overview/live", headers=HX).text
-    assert "<b>Queue:</b> The scheduler did not answer: " in part and f'id="c-{demo}-parse" hx-swap-oob="true"' in part
+    assert "<b>Queue:</b> The scheduler did not answer: " in part and f'id="r-{demo}" hx-swap-oob="true"' in part
 
     broker.answers["run.list"] = broker_client.BrokerError("timeout", "x")
     part = client.get("/overview/live", headers=HX).text
-    assert "the runs could not be read, so no cell says running" in part
-    assert live_cells(part, demo)["lingua"] == ("done", "✓ 7 files 1 unfinished file: whether a run still writes them cannot be told", "unfinished")
+    assert "the runs could not be read, so no step says running" in part
+    assert live_row(part, demo)[0]["lingua"] == ("done", "7/7")
+
+
+def test_a_source_whose_settings_cannot_be_read_says_so_in_its_row_only(client, broker):
+    """Bug class: a graph drawn without the source's settings (guessed steps), its progress and loads asked for nothing, or one source's failed read taking another source's graph or the page with it."""
+    broker.answers["source.list"] = source_list({"name": "demo", "profiles": ["parse"]}, {"name": "gone", "profiles": ["parse"]}, {"name": "odd", "profiles": ["parse"]})
+    broker.answers["source.settings"] = lambda fields: {"demo": source_settings("demo", profiles=["parse"]), "gone": broker_client.BrokerError("timeout", "x"), "odd": {"data": {**source_settings("odd")["data"], "not_readable": "bad yaml"}}}[fields["name"]]
+    broker.calls.clear()
+    part = client.get("/overview/live", headers=HX).text
+    assert set(live_row(part, overview.cell_key("demo"))[0]) == {"dumps", "parse"}
+    assert live_row(part, overview.cell_key("gone")) == ({}, f"gone 1.4 GB Settings not read: {words.CODE_SENTENCES['timeout']}")
+    assert live_row(part, overview.cell_key("odd"))[1] == "odd 1.4 GB The graph cannot be drawn: its platform.yaml cannot be read. Look at it in a terminal with python sdp.py source settings odd."
+    asked = [(call[2], call[3]["name"]) for call in broker.calls if call[0] == "call" and call[2].startswith("source.") and call[2] != "source.list"]
+    assert [verb for verb, name in asked if name != "demo"] == ["source.settings", "source.size"] * 2
 
 
 # ── k. what the Overview keeps per login ────────────────────────────────────
@@ -395,17 +407,17 @@ def test_kept_live_figures_are_answered_at_once_and_ask_the_fresh_ones(client, b
     assert 'hx-get="/overview/live" hx-trigger="load"' in page
     broker.calls.clear()
     plain = client.get("/overview/live", headers=HX)
-    assert plain.status_code == 200 and broker.verbs_called() and f'id="c-{key}-parse" hx-swap-oob="true"' in plain.text
+    assert plain.status_code == 200 and broker.verbs_called() and f'id="r-{key}" hx-swap-oob="true"' in plain.text
     assert 'hx-trigger="load"' not in plain.text and "hx-get" not in plain.text
 
     broker.calls.clear()
     asked = len(door.requests)
     kept = client.get("/overview/live?kept=1&quiet=1", headers=HX)
     assert kept.status_code == 200 and broker.calls == [] and len(door.requests) == asked
-    assert f'id="c-{key}-parse" hx-swap-oob="true"' in kept.text
+    assert f'id="r-{key}" hx-swap-oob="true"' in kept.text
     assert re.search(r'^<div class="live-chain" hx-get="/overview/live\?quiet=1" hx-trigger="load" hx-swap="outerHTML">.*Nothing needs attention\..*</div>', kept.text, re.S)
     only = client.get("/overview/live?kept=only", headers=HX)
-    assert broker.calls == [] and f'id="c-{key}-parse" hx-swap-oob="true"' in only.text and "hx-get" not in only.text
+    assert broker.calls == [] and f'id="r-{key}" hx-swap-oob="true"' in only.text and "hx-get" not in only.text
 
     from_kept = client.get("/overview").text
     assert 'hx-get="/overview/live?kept=only" hx-trigger="load"' in from_kept
@@ -418,7 +430,7 @@ def test_kept_live_without_kept_figures_is_the_plain_route(client, broker, clock
     key = overview.cell_key("demo")
     broker.calls.clear()
     part = client.get("/overview/live?kept=1", headers=HX)
-    assert part.status_code == 200 and broker.verbs_called() and f'id="c-{key}-parse" hx-swap-oob="true"' in part.text and "hx-get" not in part.text
+    assert part.status_code == 200 and broker.verbs_called() and f'id="r-{key}" hx-swap-oob="true"' in part.text and "hx-get" not in part.text
     assert client.get("/overview/live?kept=1", headers=HX).text.startswith('<div class="live-chain"')
     broker.answers["audit.list"] = broker_client.BrokerError("timeout", "x")
     clock.now += 60
@@ -516,15 +528,14 @@ def test_a_malformed_size_answer_is_a_shape_failure_of_its_row_only(client, brok
         overview.size_figure(answer)
     broker.answers["source.size"] = answer
     part = client.get("/overview/live", headers=HX)
-    key = overview.cell_key("demo")
-    assert part.status_code == 200 and f'id="s-{key}"' not in part.text
-    assert f'id="m-{key}" hx-swap-oob="true">Size not read: {escape(overview.SHAPE_SENTENCE)}</div>' in part.text
-    assert f'id="c-{key}-parse" hx-swap-oob="true"' in part.text
+    steps, text = live_row(part.text, overview.cell_key("demo"))
+    assert part.status_code == 200 and "src-size" not in part.text
+    assert text == f"demo Custom · submissions Size not read: {overview.SHAPE_SENTENCE}" and "parse" in steps
 
 
-def test_the_overview_legend_says_what_the_counts_are(client):
-    """Bug class: cells whose counts nobody can read: files or loads, finished or attempted, and what "configured" and "–" mean."""
-    note = re.search(r'<p class="muted small mt" id="grid-note">(.*?)</p>', client.get("/overview").text, re.S)[1]
-    text = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", note)).split())
-    for words_ in ("✓ N files : the finished files of a stage", "✓ N loaded , ✕ M failed : the files a database profile loaded and failed, from its state files", "running : a run of the profile on the source is alive", "configured · nothing yet", "– : not configured", 'being written" only while a run of the source is alive'):
+def test_the_overview_legend_says_what_the_states_and_figures_are(client):
+    """Bug class: graphs whose icons and figures nobody can read: what each state is, what a figure counts against, what the size beside a name is."""
+    legend = re.search(r'<div class="legend2 mt" id="graphs-legend">(.*?)</div>', client.get("/overview").text, re.S)[1]
+    text = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", legend)).split())
+    for words_ in ("✓ done", "▶ running", "✕ failed", "… waiting: fewer files than the steps before", "○ not run", "N/M: a step's files against those of the steps before", "its size on disk ( source size ; ≥: a folder not read whole)"):
         assert words_ in text, words_

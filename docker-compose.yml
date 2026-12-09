@@ -26,6 +26,8 @@
 #   # Postgres keeps running for queries
 #   docker compose --profile postgres down
 
+# Images: each built service names its image ghcr.io/joaopn/sdp-<image>:${SDP_IMAGE_TAG:-local}. `sdp` sets SDP_IMAGE_TAG to the release version at a clean checkout of a release tag (or outside a git checkout), so a missing image is pulled from the registry; otherwise, and with plain `docker compose`, the tag is `local`, which is never published, so Compose builds the image here. ml-gpu is always built here.
+
 name: sdp
 
 services:
@@ -35,6 +37,7 @@ services:
   # ==========================================================================
   parse:
     profiles: [parse]
+    image: ghcr.io/joaopn/sdp-core:${SDP_IMAGE_TAG:-local}
     build:
       context: .
       dockerfile: Dockerfile
@@ -57,6 +60,7 @@ services:
   # ==========================================================================
   lingua:
     profiles: [lingua]
+    image: ghcr.io/joaopn/sdp-core:${SDP_IMAGE_TAG:-local}
     build:
       context: .
       dockerfile: Dockerfile
@@ -107,6 +111,7 @@ services:
   # ==========================================================================
   postgres:
     profiles: [postgres]
+    image: ghcr.io/joaopn/sdp-postgres:${SDP_IMAGE_TAG:-local}
     build:
       context: .
       dockerfile: Dockerfile.postgres
@@ -154,6 +159,7 @@ services:
   # ==========================================================================
   postgres-ingest:
     profiles: [postgres_ingest]
+    image: ghcr.io/joaopn/sdp-core:${SDP_IMAGE_TAG:-local}
     build:
       context: .
       dockerfile: Dockerfile
@@ -181,6 +187,7 @@ services:
   # ==========================================================================
   postgres-ml:
     profiles: [postgres_ml]
+    image: ghcr.io/joaopn/sdp-core:${SDP_IMAGE_TAG:-local}
     build:
       context: .
       dockerfile: Dockerfile
@@ -304,6 +311,7 @@ services:
   # ==========================================================================
   sr-ingest:
     profiles: [sr_ingest]
+    image: ghcr.io/joaopn/sdp-starrocks-ingest:${SDP_IMAGE_TAG:-local}
     build:
       context: .
       dockerfile: Dockerfile.starrocks
@@ -326,6 +334,7 @@ services:
   # ==========================================================================
   sr-ml:
     profiles: [sr_ml]
+    image: ghcr.io/joaopn/sdp-starrocks-ingest:${SDP_IMAGE_TAG:-local}
     build:
       context: .
       dockerfile: Dockerfile.starrocks
@@ -374,6 +383,7 @@ services:
   # ==========================================================================
   mongo-mcp:
     profiles: [mongo_mcp]
+    image: ghcr.io/joaopn/sdp-mongo-mcp:${SDP_IMAGE_TAG:-local}
     build:
       context: .
       dockerfile: Dockerfile.mcp-mongo
@@ -399,6 +409,7 @@ services:
   # ==========================================================================
   starrocks-mcp:
     profiles: [starrocks_mcp]
+    image: ghcr.io/joaopn/sdp-starrocks-mcp:${SDP_IMAGE_TAG:-local}
     build:
       context: .
       dockerfile: Dockerfile.mcp-starrocks
@@ -422,11 +433,11 @@ services:
   # ==========================================================================
   # Profiles: chat_mongo_mcp, chat_starrocks_mcp - the chat's own copies of the MongoDB and StarRocks MCP servers, started and removed by `sdp chat start` / `sdp chat stop` only (never by `sdp db start`).
   # Same image, environment and read-only data mount as mongo-mcp / starrocks-mcp, no published port, and a query time limit the database enforces (CHAT_QUERY_TIMEOUT_SECONDS in .env, default 90 s).
-  # The image is the one compose builds for the shared service (named <project>-<service>); it is never pulled.
+  # The image is the shared service's (the same `image:` and SDP_IMAGE_TAG as mongo-mcp / starrocks-mcp); the copy never builds or pulls it.
   # ==========================================================================
   chat-mongo-mcp:
     profiles: [chat_mongo_mcp]
-    image: sdp-mongo-mcp
+    image: ghcr.io/joaopn/sdp-mongo-mcp:${SDP_IMAGE_TAG:-local}
     pull_policy: never
     restart: "no"
     environment:
@@ -443,7 +454,7 @@ services:
 
   chat-starrocks-mcp:
     profiles: [chat_starrocks_mcp]
-    image: sdp-starrocks-mcp
+    image: ghcr.io/joaopn/sdp-starrocks-mcp:${SDP_IMAGE_TAG:-local}
     pull_policy: never
     restart: "no"
     environment:
@@ -467,6 +478,7 @@ services:
   # ==========================================================================
   jobs:
     profiles: [jobs]
+    image: ghcr.io/joaopn/sdp-jobs:${SDP_IMAGE_TAG:-local}
     build:
       context: .
       dockerfile: Dockerfile.jobs
@@ -502,6 +514,7 @@ services:
   # ==========================================================================
   mongo-ingest:
     profiles: [mongo_ingest]
+    image: ghcr.io/joaopn/sdp-mongo-ingest:${SDP_IMAGE_TAG:-local}
     build:
       context: .
       dockerfile: Dockerfile.mongo

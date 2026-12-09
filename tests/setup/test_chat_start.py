@@ -50,7 +50,7 @@ class ChatDocker:
         self.envs = {}
         self.images = {host.GATEWAY_IMAGE, host.SANDBOX_IMAGE}
         # The query-limit label of the MCP images the chat's copies run, by image (an image not here is missing).
-        self.labels = {"sdp-mongo-mcp": "1", "sdp-starrocks-mcp": "1"}
+        self.labels = {"ghcr.io/joaopn/sdp-mongo-mcp:local": "1", "ghcr.io/joaopn/sdp-starrocks-mcp:local": "1"}
         self.security = ["name=seccomp,profile=builtin", "name=cgroupns"]
         self.containers = {}
         self.networks = {}
@@ -236,6 +236,8 @@ def root(tmp_path):
 def docker(monkeypatch, root):
     fake = ChatDocker(root)
     monkeypatch.setattr(host, "_docker", fake)
+    # These tests drive the local build path: a tmp folder is no git checkout, which `images.image_tag` would read as a release.
+    monkeypatch.setattr(host.images, "image_tag", lambda root: host.images.LOCAL_TAG)
     return fake
 
 
@@ -1127,7 +1129,7 @@ def test_start_attaches_the_copies_with_the_limit_and_postgres_on_its_shared_ser
     assert "SDP_CHAT_QUERY_SECONDS=45" in sandbox
     out = capsys.readouterr().out
     assert "Query time limit: 45 s on MongoDB and StarRocks" in out and "PostgreSQL ignores it (its MCP server keeps its own limit: 30 s in restricted mode, the default)" in out
-    assert ["docker", "image", "inspect", "--format", '{{index .Config.Labels "sdp.query-limit"}}', "sdp-mongo-mcp"] in docker.calls
+    assert ["docker", "image", "inspect", "--format", '{{index .Config.Labels "sdp.query-limit"}}', "ghcr.io/joaopn/sdp-mongo-mcp:local"] in docker.calls
     assert host.cmd_status(root) == 0 and "Databases the chat can read now: postgres, mongo, starrocks" in capsys.readouterr().out
     assert host.cmd_stop(root) == 0
     assert not set(COPY_IDS.values()) & set(docker.compose) and {MONGO_ID, POSTGRES_ID, STARROCKS_ID} <= set(docker.compose)
@@ -1153,13 +1155,13 @@ def test_an_mcp_image_without_the_query_limit_label_is_refused_naming_the_build(
     docker.add(MONGO_ID, "mongo-mcp")
     docker.add(STARROCKS_ID, "starrocks-mcp")
     if label is None:
-        del docker.labels["sdp-starrocks-mcp"]
+        del docker.labels["ghcr.io/joaopn/sdp-starrocks-mcp:local"]
     else:
-        docker.labels["sdp-starrocks-mcp"] = label
+        docker.labels["ghcr.io/joaopn/sdp-starrocks-mcp:local"] = label
     assert start(root) == 1
     assert docker.containers == {} and docker.networks == {} and not set(COPY_IDS.values()) & set(docker.compose)
     assert [call[-1] for call in docker.calls if call[1] == "compose"] == ["chat-mongo-mcp"]
     assert not (root / CHAT / "gateway" / "config.json").exists()
     out = capsys.readouterr().out
-    assert f"the image sdp-starrocks-mcp of the MCP server of starrocks {said}" in out
+    assert f"the image ghcr.io/joaopn/sdp-starrocks-mcp:local of the MCP server of starrocks {said}" in out
     assert "docker compose --profile starrocks --profile starrocks_mcp build starrocks-mcp, then run python sdp.py chat start again" in out and "What this start made was removed." in out

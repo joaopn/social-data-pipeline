@@ -53,16 +53,17 @@ pytest --override-ini="pythonpath=." --ignore=tests/e2e --ignore=tests/benchmark
 
 ## CI
 
-Four GitHub Actions workflows:
+Five GitHub Actions workflows:
 
 | Workflow | File | Runs on | What it runs |
 |---|---|---|---|
 | Tests | `.github/workflows/tests.yml` | Push and pull request touching `**/*.py`, `requirements*.txt`, `tests/**` or `config/**/*.yaml`; manual dispatch | Python 3.13, `pip install -r requirements-test.txt`, the unit suite with `--ignore=tests/e2e --ignore=tests/benchmark` |
 | Ruff | `.github/workflows/ruff.yml` | Push and pull request touching `**/*.py` or `ruff.toml`; manual dispatch | `ruff check .` with ruff 0.15.12 in its container, against the narrow rule set of `ruff.toml` (F, E9, W6) |
 | ShellCheck | `.github/workflows/shellcheck.yml` | Push and pull request touching `**/*.sh`; manual dispatch | ShellCheck (`ludeeus/action-shellcheck` v2.0.0) over the repository's shell scripts, such as the entrypoints in `config/` |
+| Images | `.github/workflows/images.yml` | Push of a tag `v*`; manual dispatch (refused unless run on such a tag) | Builds SDP's ten published images for `linux/amd64` and pushes each as `ghcr.io/joaopn/<image>:<version>` (the tag without its `v`) and `:latest`, logged in with the workflow's own token (see [Published images](docker.md#published-images)) |
 | docs | `.github/workflows/docs.yml` | Push to `main` touching `docs/**` or the workflow itself; manual dispatch | Builds the site from `docs/` with GitHub's Pages build, checks every internal link and image of the built site, and deploys it to GitHub Pages |
 
-The actions of the tests, ruff and ShellCheck workflows are pinned to full commit hashes; the docs workflow uses the actions' version tags. Pytest output goes to the step log; nothing is uploaded. The path filters mean some changes run nothing: a workflow file alone, `pyproject.toml`, Dockerfiles, `docker-compose.yml`, the scheduler's HTML templates or `*.conf` files. No workflow builds an image, and the E2E suite cannot run on standard GitHub runners because they lack sysbox.
+The actions of the tests, ruff, ShellCheck and images workflows are pinned to full commit hashes; the docs workflow uses the actions' version tags. Pytest output goes to the step log; nothing is uploaded. The path filters mean some changes run nothing: a workflow file alone, `pyproject.toml`, Dockerfiles, `docker-compose.yml`, the scheduler's HTML templates or `*.conf` files. Only the images workflow builds an image, and the E2E suite cannot run on standard GitHub runners because they lack sysbox.
 
 The local equivalents: `docker run --rm -v "$PWD":/io -w /io ghcr.io/astral-sh/ruff:0.15.12 check .` and `git ls-files -z '*.sh' | xargs -0 shellcheck`.
 
@@ -336,4 +337,4 @@ To test against a different upstream schema (for example a new Reddit dump forma
 
 **Prompts are matched by tag, not by wording.** Tagged prompts let tests survive rewording and reordering of the setup questions and give each question a stable name to document. The cost is that every new prompt needs a tag, and `tests/e2e/questions.yaml` must be kept in step.
 
-**CI stays small.** Three workflows check code (tests, ruff, ShellCheck) with a deliberately narrow ruff rule set, and CI installs only light dependencies, so it stays fast and needs no database driver. The cost is that no image is built and no database is touched in CI, and some changes (Dockerfiles, `docker-compose.yml`, templates, `*.conf`) trigger no workflow at all.
+**CI stays small.** Three workflows check code (tests, ruff, ShellCheck) with a deliberately narrow ruff rule set, and CI installs only light dependencies, so it stays fast and needs no database driver. The cost is that no image is built before a release (the images workflow builds them only for a release tag) and no database is touched in CI, and some changes (Dockerfiles, `docker-compose.yml`, templates, `*.conf`) trigger no workflow at all.

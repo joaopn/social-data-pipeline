@@ -48,7 +48,7 @@ flowchart TD
 
 ## Profiles and services
 
-17 services, one per profile. Three images are pulled; the others are built locally from the Dockerfiles in the repository.
+17 services, one per profile. Three images are pulled from their makers; the others are SDP's own, built from the Dockerfiles in the repository or pulled as published by a release (see [Published images](#published-images)).
 
 | Profile | Service | Image | What it is for | Started by |
 |---|---|---|---|---|
@@ -66,8 +66,8 @@ flowchart TD
 | `postgres_mcp` | `postgres-mcp` | Pulled: `crystaldba/postgres-mcp` | MCP server (SSE) | `python sdp.py db start`, when configured |
 | `mongo_mcp` | `mongo-mcp` | Built: `Dockerfile.mcp-mongo` | MCP server (Streamable HTTP) | `python sdp.py db start`, when configured |
 | `starrocks_mcp` | `starrocks-mcp` | Built: `Dockerfile.mcp-starrocks` | MCP server (Streamable HTTP) | `python sdp.py db start`, when configured |
-| `chat_mongo_mcp` | `chat-mongo-mcp` | The image of `mongo-mcp` (`sdp-mongo-mcp`), never pulled | The chat's copy of the MongoDB MCP server, with the query time limit; no published port | `python sdp.py chat start` |
-| `chat_starrocks_mcp` | `chat-starrocks-mcp` | The image of `starrocks-mcp` (`sdp-starrocks-mcp`), never pulled | The chat's copy of the StarRocks MCP server, with the query time limit; no published port | `python sdp.py chat start` |
+| `chat_mongo_mcp` | `chat-mongo-mcp` | The image of `mongo-mcp` (`ghcr.io/joaopn/sdp-mongo-mcp:<tag>`), never pulled or built by this service | The chat's copy of the MongoDB MCP server, with the query time limit; no published port | `python sdp.py chat start` |
+| `chat_starrocks_mcp` | `chat-starrocks-mcp` | The image of `starrocks-mcp` (`ghcr.io/joaopn/sdp-starrocks-mcp:<tag>`), never pulled or built by this service | The chat's copy of the StarRocks MCP server, with the query time limit; no published port | `python sdp.py chat start` |
 | `jobs` | `jobs` | Built: `Dockerfile.jobs` | Query scheduler: page, MCP and runner | `python sdp.py db start jobs`, or `python sdp.py db start` when one of its targets' databases is being started |
 
 Three more containers live outside the Compose file:
@@ -77,6 +77,12 @@ Three more containers live outside the Compose file:
 | `sdp-webui` | `sdp-webui` from `Dockerfile.webui` | `python sdp.py webui setup` or `webui rebuild` | `python sdp.py webui start` |
 | `sdp-gateway` | `sdp-gateway` from `Dockerfile.gateway` | `python sdp.py chat setup` or `chat rebuild` | `python sdp.py chat start` |
 | `sdp-sandbox` | `sdp-sandbox` from `Dockerfile.sandbox` | `python sdp.py chat setup` or `chat rebuild` | `python sdp.py chat start` |
+
+### Published images
+
+Each release (a git tag `v<version>`) publishes SDP's images to the GitHub container registry for `linux/amd64`, as `ghcr.io/joaopn/<image>:<version>` and `:latest`, through `.github/workflows/images.yml`: `sdp-core` (from `Dockerfile`, shared by `parse`, `lingua`, `postgres-ingest` and `postgres-ml`), `sdp-starrocks-ingest` (`Dockerfile.starrocks`, shared by `sr-ingest` and `sr-ml`), `sdp-mongo-ingest`, `sdp-postgres`, `sdp-jobs`, `sdp-mongo-mcp`, `sdp-starrocks-mcp`, `sdp-webui`, `sdp-gateway` and `sdp-sandbox`. The GPU image (`Dockerfile.gpu`) is not published, because the terms of its NVIDIA base image do not allow it: `ml-gpu` keeps `build:` only and is always built locally.
+
+Every other built service has both `image: ghcr.io/joaopn/sdp-<image>:${SDP_IMAGE_TAG:-local}` and its `build:`. `sdp` sets `SDP_IMAGE_TAG` in the environment of each `docker compose` call that can start or build a service (never in `.env`): the version in `social_data_pipeline/__init__.py` when the deployment folder is a git checkout whose HEAD is the tag `v<version>` with no change to a tracked file, or is no git checkout at all; `local` otherwise, also when git is missing or fails. Compose pulls a missing image when the registry has it and builds it when the pull fails, and `local` is never published, so every checkout that is not exactly a release builds from its own code. `--build` always builds; `db start` passes it for the scheduler only outside a release. Without `sdp`, a hand-run `docker compose` uses `local`. The web UI's and the chat's commands do the same by hand: at a version they `docker pull` the published image and `docker tag` it with the local name (`sdp-webui`, `sdp-gateway`, `sdp-sandbox`), then remove the registry name so that unsetup's removal of the local name removes the image, and build it when that fails.
 
 The databases restart only on request (`restart: "no"`) and get long stop grace periods (10 minutes for PostgreSQL, 5 for MongoDB and StarRocks) so they can shut down cleanly. Each database's healthcheck is a script, `config/<db>/healthcheck.sh`; under authentication it also logs in as the read-only user, and the MCP servers wait for that healthy state (`depends_on: service_healthy`). The scheduler has no `depends_on`: `python sdp.py db start` brings the databases up with `--wait` before it starts the scheduler.
 
@@ -154,9 +160,9 @@ The gateway and the sandbox publish no port.
 
 | Command | Compose call |
 |---|---|
-| `python sdp.py db start` | Creates the data folders, rewrites the override, `up -d --wait` with the database profiles, then again with the database and configured MCP profiles, then `--profile jobs up -d --build jobs` when the scheduler is configured and one of its target databases is among those being started |
+| `python sdp.py db start` | Creates the data folders, rewrites the override, `up -d --wait` with the database profiles, then again with the database and configured MCP profiles, then `--profile jobs up -d --build jobs` (without `--build` at a release, see [Published images](#published-images)) when the scheduler is configured and one of its target databases is among those being started |
 | `python sdp.py db start <db>-mcp` | `up -d --wait` with that database's profile and its MCP profile |
-| `python sdp.py db start jobs` | `--profile jobs up -d --build jobs` |
+| `python sdp.py db start jobs` | `--profile jobs up -d --build jobs` (without `--build` at a release) |
 | `python sdp.py db stop [<db>]` | `down` with every configured database and MCP profile and, when it is configured, the jobs profile; with `<db>`, that database and its MCP profile only |
 | `python sdp.py db stop <db>-mcp`, `db stop jobs` | `stop` and `rm -f` of that one service |
 | `python sdp.py run <profile>` | `--profile <profile> run --rm [--build] <service>` with the source's folders in the environment |
@@ -171,7 +177,7 @@ Every call prints the command it runs; passwords are never part of it, they trav
 | What changed | What to run |
 |---|---|
 | Python code in `social_data_pipeline/`, `requirements.txt`, `requirements-gpu.txt`, `requirements-mongo.txt`, `requirements-starrocks.txt`, or the stage Dockerfiles | `python sdp.py run <profile> --build` for each stage that uses it (for example `python sdp.py run mongo_ingest --build`) |
-| The scheduler's code, `requirements-jobs.txt` or `Dockerfile.jobs` | `python sdp.py db start jobs`: the scheduler's image is rebuilt every time it is started, also by `python sdp.py db start [<db>]` when one of its targets' databases is being started |
+| The scheduler's code, `requirements-jobs.txt` or `Dockerfile.jobs` | `python sdp.py db start jobs`: the scheduler's image is rebuilt every time it is started, also by `python sdp.py db start [<db>]` when one of its targets' databases is being started; not at a release, where the image is the published one |
 | `Dockerfile.postgres` or `config/postgres/initdb.d/` | `docker compose --profile postgres build postgres`, then a restart; the first-start scripts run only when the database is first initialized |
 | `Dockerfile.mcp-mongo`, its patches or `config/mcp/entrypoint-mongo.sh` | `docker compose --profile mongo --profile mongo_mcp build mongo-mcp`, then a restart (for the chat's copy `chat-mongo-mcp`, `python sdp.py chat stop`, then `chat start`) |
 | `Dockerfile.mcp-starrocks`, its patch or `config/mcp/entrypoint-starrocks.sh` | `docker compose --profile starrocks --profile starrocks_mcp build starrocks-mcp`, then a restart (for the chat's copy `chat-starrocks-mcp`, `python sdp.py chat stop`, then `chat start`) |
@@ -180,7 +186,7 @@ Every call prints the command it runs; passwords are never part of it, they trav
 | The broker's code (`social_data_pipeline/control/`) | `python sdp.py broker stop`, then `python sdp.py broker start`: it runs from the clone, not from an image |
 | YAML under `config/` | Nothing: it is mounted read-only and read at the next run |
 
-The postgres server and the mongo and starrocks MCP images are rebuilt by no `sdp` command, which is why they need the `docker compose ... build` lines above; an MCP build needs its parent database's profile too. The pulled images (`mongo:8`, `starrocks/allin1-ubuntu`, `crystaldba/postgres-mcp`) are fetched when they are first missing, and no `sdp` command fetches a newer one.
+The postgres server and the mongo and starrocks MCP images are rebuilt by no `sdp` command, which is why they need the `docker compose ... build` lines above; an MCP build needs its parent database's profile too. A hand-run build makes the `local` image, the one `sdp` uses for any checkout that is not exactly a release (see [Published images](#published-images)), so these lines apply to a changed checkout. The pulled images (`mongo:8`, `starrocks/allin1-ubuntu`, `crystaldba/postgres-mcp`) are fetched when they are first missing, and no `sdp` command fetches a newer one.
 
 ## Design decisions
 

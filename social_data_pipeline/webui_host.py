@@ -18,6 +18,7 @@ import stat
 import subprocess
 from dataclasses import dataclass
 
+from social_data_pipeline import images
 from social_data_pipeline.control import files
 from social_data_pipeline.webui import config as webui_config
 
@@ -525,7 +526,9 @@ def _check_root(root):
 
 
 def _build_image(root, after_failure=""):
-    """Build the image `sdp-webui`, Docker's output printed as it comes. Raises Refused, ending with `after_failure`, when it could not be built."""
+    """Build the image `sdp-webui`, Docker's output printed as it comes; at a release (`images.image_tag` is a version) pull the published image and tag it `sdp-webui` instead, building only when that fails. Raises Refused, ending with `after_failure`, when it could not be built."""
+    if images.fetch(_docker, IMAGE, images.image_tag(root)):
+        return
     print(f"\n  Building the image {IMAGE} ...", flush=True)
     built = _docker(["docker", "build", "-f", os.path.join(root, DOCKERFILE), "-t", IMAGE, root], capture=False, timeout=3600)
     if built.returncode != 0:

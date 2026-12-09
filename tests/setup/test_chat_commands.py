@@ -73,6 +73,8 @@ def root(tmp_path):
 def docker(monkeypatch):
     fake = FakeDocker()
     monkeypatch.setattr(host, "_docker", fake)
+    # These tests drive the local build path: a tmp folder is no git checkout, which `images.image_tag` would read as a release.
+    monkeypatch.setattr(host.images, "image_tag", lambda root: host.images.LOCAL_TAG)
     return fake
 
 

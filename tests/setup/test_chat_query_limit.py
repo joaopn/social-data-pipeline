@@ -39,6 +39,8 @@ def root(tmp_path, monkeypatch):
 def docker(monkeypatch, root):
     fake = ChatDocker(root)
     monkeypatch.setattr(host, "_docker", fake)
+    # These tests drive the local build path: a tmp folder is no git checkout, which `images.image_tag` would read as a release.
+    monkeypatch.setattr(host.images, "image_tag", lambda root: host.images.LOCAL_TAG)
     return fake
 
 
@@ -154,10 +156,10 @@ def test_a_copy_that_does_not_start_again_is_named_with_the_recovery(root, docke
 def test_an_image_without_the_label_is_refused_before_any_copy_is_removed(root, docker, capsys):
     """Bug class: a working copy removed and then not started again because its image would ignore the limit, which leaves the chat without that database."""
     running_chat(root, docker, (MONGO_ID, "mongo-mcp"), (STARROCKS_ID, "starrocks-mcp"))
-    docker.labels["sdp-starrocks-mcp"] = ""
+    docker.labels["ghcr.io/joaopn/sdp-starrocks-mcp:local"] = ""
 
     assert query_limit("200") == 1
 
     assert changes(docker) == []
     out = capsys.readouterr().out
-    assert "the image sdp-starrocks-mcp of the MCP server of starrocks was built before the query time limit" in out and "takes effect on the chat's databases at the next start" in out
+    assert "the image ghcr.io/joaopn/sdp-starrocks-mcp:local of the MCP server of starrocks was built before the query time limit" in out and "takes effect on the chat's databases at the next start" in out

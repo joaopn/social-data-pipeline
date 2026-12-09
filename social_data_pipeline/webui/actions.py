@@ -331,7 +331,7 @@ def _start_also(fields):
     if service.endswith("-mcp"):
         return f"It also starts {_DATABASE_NAMES[service[:-len('-mcp')]]} itself, with its MCP server."
     # jobs: `up -d --build jobs`.
-    return "It rebuilds the scheduler's image before it starts the scheduler."
+    return "It rebuilds the scheduler's image before it starts the scheduler (at a release checkout it uses the published image instead)."
 
 
 # ── db setup-mcp and db setup-jobs (`sdp.py` `do_db_setup_mcp`, `do_db_setup_jobs`) ──

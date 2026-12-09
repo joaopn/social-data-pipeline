@@ -99,7 +99,7 @@ Who approved or rejected a job, and who asked to kill it, through the socket is 
 | something other than a socket is in the place of door.sock | Remove `data/jobs/control/door.sock` |
 | the socket could not be made, or its thread could not be started | Restart the scheduler; a socket left by a scheduler that was killed is replaced by itself |
 
-The scheduler never deletes or re-creates `data/jobs/control` itself. The socket is removed when the scheduler stops. The scheduler's code is in its image, so `python sdp.py db start jobs` (which rebuilds the image) is what brings the socket to a running deployment.
+The scheduler never deletes or re-creates `data/jobs/control` itself. The socket is removed when the scheduler stops. The scheduler's code is in its image, so `python sdp.py db start jobs` (which rebuilds the image, or at a release checkout pulls the published one) is what brings the socket to a running deployment.
 
 ## The assistant's endpoint
 

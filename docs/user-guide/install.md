@@ -35,7 +35,10 @@ ML classification can take days to months for large datasets. Check the benchmar
 ```bash
 git clone https://github.com/joaopn/social-data-pipeline
 cd social-data-pipeline
+git checkout v<version>                     # optional: a release, whose images are published
 ```
+
+Which images Docker uses depends on the checkout. At a release tag (`git checkout v<version>`, the version in `social_data_pipeline/__init__.py`) with no changes to tracked files, `sdp` pulls each image of that release from the GitHub container registry (`ghcr.io/joaopn/sdp-<image>:<version>`) the first time it is needed, instead of building it; an image the registry does not have is built locally. A folder that is no git checkout at all (a release archive) does the same. Any other checkout (another commit, a branch, or changed tracked files) builds every image locally from its own code, so the code and the images always match. Untracked and ignored files (`.env`, `data/`, `config/sources/`) do not count as changes. The GPU classifier image (the `ml` profile) is always built locally, because the terms of its NVIDIA base image do not allow publishing it. Outside a release, `python sdp.py db start` rebuilds the query scheduler's image every time it starts the scheduler; at a release it pulls it once and does not rebuild it. `python sdp.py run <profile> --build` always builds locally, and so does `docker compose` run by hand without `sdp`.
 
 **2. Pick how you run the CLI.** Both give the same commands; this guide writes `python sdp.py <command>` throughout.
 
@@ -71,9 +74,10 @@ In the Codespace you type `sdp <command>`, which is the same as `python sdp.py <
 ## Update
 
 ```bash
-git pull                                    # picks up code changes
+git fetch --tags && git checkout v<version> # a release: its published images are pulled
+git pull                                    # or: the newest code of your branch, whose images are built locally
 pipx reinstall social-data-pipeline         # pipx installs only, when a release changes pyproject.toml
 python sdp.py run <profile> --build         # rebuild a stage's image after code or dependency changes
 ```
 
-`git pull` is all a direct run needs. For `pipx` installs, also run `pipx reinstall social-data-pipeline` if a release changes `pyproject.toml` (rare; flagged in release notes). Pipeline images are rebuilt with `--build` (see [CLI reference](cli.md)); the database servers pick up config changes by a restart (`python sdp.py db stop`, then `python sdp.py db start`).
+Checking out a release tag is all a direct run needs: each image of the new release is pulled the first time it is needed (see [Install steps](#install-steps) for which checkouts pull and which build). After `git pull` on a branch the images are built locally, and the images already built are kept until you rebuild them. For `pipx` installs, also run `pipx reinstall social-data-pipeline` if a release changes `pyproject.toml` (rare; flagged in release notes). Pipeline images are rebuilt with `--build` (see [CLI reference](cli.md)); the database servers pick up config changes by a restart (`python sdp.py db stop`, then `python sdp.py db start`).

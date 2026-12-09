@@ -159,12 +159,16 @@ def docker_compose(*args):
     Ensures the password env vars exist (empty when auth is disabled) so
     Compose doesn't emit `WARN[0000] The "X" variable is not set` for
     `${POSTGRES_PASSWORD:-}` style references in the compose file.
+
+    Compose gets SDP_IMAGE_TAG from `images.image_tag` (in its environment, not in `.env`): at a clean checkout of a release tag, or a folder that is no git checkout, the release's published images are pulled; anywhere else the tag is `local` and the images are built from this folder.
     """
+    from social_data_pipeline import images
+
     for var in ("POSTGRES_PASSWORD", "MONGO_ADMIN_PASSWORD", "STARROCKS_ROOT_PASSWORD"):
         os.environ.setdefault(var, "")
     cmd = ["docker", "compose"] + list(args)
     print(f"  $ {' '.join(cmd)}")
-    return subprocess.run(cmd, cwd=ROOT)
+    return subprocess.run(cmd, cwd=ROOT, env={**os.environ, images.TAG_VARIABLE: images.image_tag(str(ROOT))})
 
 
 def _delete_source_db_overrides(db_names):
@@ -1845,7 +1849,7 @@ def do_db_start(*, service=None, admin_password=None, _ask_password=None):
             _set_auth_env(password)
         # Scope the jobs profile and rebuild its image (jobs contains SDP
         # package code, so it drifts on every code change).
-        compose_args = ["--profile", "jobs", "up", "-d", "--build", "jobs"]
+        compose_args = _jobs_up_args()
         result = docker_compose(*compose_args)
         return result.returncode
 
@@ -1945,10 +1949,18 @@ def do_db_start(*, service=None, admin_password=None, _ask_password=None):
         jobs_backends = _jobs_backend_profiles()
         attached = [b for b in jobs_backends if b in targets]
         if attached:
-            jobs_args = ["--profile", "jobs", "up", "-d", "--build", "jobs"]
+            jobs_args = _jobs_up_args()
             result = docker_compose(*jobs_args)
 
     return result.returncode
+
+
+def _jobs_up_args() -> list[str]:
+    """The compose arguments that start the scheduler: with `--build` (its image holds the package code, which drifts with every change) unless the folder is exactly a release (`images.image_tag` is a version), whose published image is pulled when missing and holds that same code."""
+    from social_data_pipeline import images
+
+    build = ["--build"] if images.image_tag(str(ROOT)) == images.LOCAL_TAG else []
+    return ["--profile", "jobs", "up", "-d", *build, "jobs"]
 
 
 def _jobs_backend_profiles() -> list[str]:

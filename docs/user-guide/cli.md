@@ -86,7 +86,7 @@ With a `pipx` install (see [Install](install.md)) the same commands are `sdp <gr
 | `python sdp.py run parse --skip-lingua-files` | Parse only: also skip files that already have a lingua output (`<OUTPUT_PATH>/lingua/<data_type>/<id>_lingua.{csv,parquet}`), so you can delete old extracted and parsed files without re-decompressing on the next run |
 | `python sdp.py run <profile> --classifier <name>` | `ml`, `lingua` and `sr_ml` only: run a single classifier from the configured list (`-c`; e.g. `toxic_roberta`) instead of all of them |
 
-Valid profiles: `parse`, `lingua`, `ml`, `postgres_ingest`, `postgres_ml`, `mongo_ingest`, `sr_ingest`, `sr_ml`. The `jobs` profile starts with `python sdp.py db start jobs`, not `run`. `--build` is needed after code or dependency changes.
+Valid profiles: `parse`, `lingua`, `ml`, `postgres_ingest`, `postgres_ml`, `mongo_ingest`, `sr_ingest`, `sr_ml`. The `jobs` profile starts with `python sdp.py db start jobs`, not `run`. `--build` is needed after code or dependency changes; it always builds locally, also at a release tag, where `sdp` otherwise pulls the release's published images (see [Install steps](install.md#install-steps)).
 
 ## Runs (`python sdp.py runs`)
 
@@ -119,7 +119,7 @@ The broker is a host process on a unix socket through which a logged-in web UI s
 | `python sdp.py webui setup` | Ask the port, the addresses the page is opened at besides this machine (IP addresses and names, or `all` for every address) and the certificate (generated or your own); build the image `sdp-webui`; print the certificate's fingerprint |
 | `python sdp.py webui start` | Start the web UI's container and say whether the broker answered from inside it |
 | `python sdp.py webui stop` | Stop and remove the container (exit code 1 when it was not running) |
-| `python sdp.py webui rebuild` | Rebuild the image `sdp-webui` from the saved settings, with no questions, then stop the web UI (when it runs) and start it; logged-in sessions end. A failed build leaves the running web UI as it was (exit code 1). Use it to pick up new code; run `webui setup` only to change the settings |
+| `python sdp.py webui rebuild` | Rebuild the image `sdp-webui` from the saved settings, with no questions, then stop the web UI (when it runs) and start it; logged-in sessions end. A failed build leaves the running web UI as it was (exit code 1). Use it to pick up new code; run `webui setup` only to change the settings. At a release tag the published image is pulled instead and built only when that fails (see [Install steps](install.md#install-steps)). |
 | `python sdp.py webui status` | Say whether it runs, where it answers and the certificate's fingerprint and end date (exit code 0 when it runs) |
 | `python sdp.py webui unsetup` | After a confirmation, remove the container, the network, the image and `.sdp/webui/` |
 
@@ -132,7 +132,7 @@ See [Web UI](webui.md).
 | `python sdp.py chat setup` | Ask the back end (Claude Code on your own Claude subscription login, or an OpenAI-compatible endpoint with its address and model), the secret (asked without echo, stored in `.sdp/chat/credential/model.token`, mode 0600) and the work folder's soft cap; build the images `sdp-gateway` and `sdp-sandbox` |
 | `python sdp.py chat start` | Refused with the `claude-code` back end when no Claude Code is installed. Start the gateway and the sandbox, and attach the running MCP server of each database that is on a read-only user; refuses when no database can be read, saying why for each |
 | `python sdp.py chat stop` | Stop and remove both containers and the chat's two networks, and detach the databases (exit code 1 when it does not run) |
-| `python sdp.py chat rebuild` | Rebuild the images `sdp-gateway` and `sdp-sandbox` from the saved settings, with no questions, then stop the chat (when it runs) and start it. A failed build leaves the running chat as it was (exit code 1). Use it to pick up new code; run `chat setup` only to change the settings |
+| `python sdp.py chat rebuild` | Rebuild the images `sdp-gateway` and `sdp-sandbox` from the saved settings, with no questions, then stop the chat (when it runs) and start it. A failed build leaves the running chat as it was (exit code 1). Use it to pick up new code; run `chat setup` only to change the settings. At a release tag the published images are pulled instead and each built only when its pull fails (see [Install steps](install.md#install-steps)). |
 | `python sdp.py chat status` | Say whether each container runs, the back end, which databases the chat can read now (and which dropped out since the start) and the work folder's size against its soft cap (exit code 0 when it runs) |
 | `python sdp.py chat settings` | Show the chat's settings for the whole deployment: the read-only query limit of its MongoDB and StarRocks MCP servers (`CHAT_QUERY_TIMEOUT_SECONDS`, 90 seconds by default); PostgreSQL ignores it |
 | `python sdp.py chat query-limit [<seconds>]` | Show the read-only query limit, or set it (whole seconds, 1 to 3600): written to `.env`, and when the chat runs its MongoDB and StarRocks MCP servers are started again with it (the gateway and the sandbox go on; running chats keep their own waits until `chat stop` and `chat start`) |

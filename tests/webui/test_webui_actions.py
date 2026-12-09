@@ -276,7 +276,7 @@ ALSO = {
     ("db.start", "postgres-mcp"): "It also starts PostgreSQL itself, with its MCP server.",
     ("db.start", "mongo-mcp"): "It also starts MongoDB itself, with its MCP server.",
     ("db.start", "starrocks-mcp"): "It also starts StarRocks itself, with its MCP server.",
-    ("db.start", "jobs"): "It rebuilds the scheduler's image before it starts the scheduler.",
+    ("db.start", "jobs"): "It rebuilds the scheduler's image before it starts the scheduler (at a release checkout it uses the published image instead).",
 }
 
 

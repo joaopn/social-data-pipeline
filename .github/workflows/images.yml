@@ -1,0 +1,67 @@
+name: Images
+
+# Publishes SDP's images for a release: each `v<version>` tag pushes ghcr.io/joaopn/<image>:<version> and :latest (linux/amd64). The GPU classifier image (Dockerfile.gpu) is not published: it is always built locally.
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    name: ${{ matrix.image }}
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - image: sdp-core
+            dockerfile: Dockerfile
+          - image: sdp-starrocks-ingest
+            dockerfile: Dockerfile.starrocks
+          - image: sdp-mongo-ingest
+            dockerfile: Dockerfile.mongo
+          - image: sdp-postgres
+            dockerfile: Dockerfile.postgres
+          - image: sdp-jobs
+            dockerfile: Dockerfile.jobs
+          - image: sdp-mongo-mcp
+            dockerfile: Dockerfile.mcp-mongo
+          - image: sdp-starrocks-mcp
+            dockerfile: Dockerfile.mcp-starrocks
+          - image: sdp-webui
+            dockerfile: Dockerfile.webui
+          - image: sdp-gateway
+            dockerfile: Dockerfile.gateway
+          - image: sdp-sandbox
+            dockerfile: Dockerfile.sandbox
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      # The image tag is the release tag without its `v`; a run on anything but a `v*` tag (a manual run from a branch) publishes nothing.
+      - name: Version
+        id: version
+        run: |
+          if [ "$GITHUB_REF_TYPE" != "tag" ] || [ "${GITHUB_REF_NAME#v}" = "$GITHUB_REF_NAME" ]; then
+            echo "::error::run this workflow on a release tag (v<version>), not on $GITHUB_REF_TYPE $GITHUB_REF_NAME"
+            exit 1
+          fi
+          echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Buildx reads a per-Dockerfile ignore file (Dockerfile.gateway.dockerignore, Dockerfile.sandbox.dockerignore) beside the Dockerfile, as a local `docker build -f` does.
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ghcr.io/joaopn/${{ matrix.image }}:${{ steps.version.outputs.version }}
+            ghcr.io/joaopn/${{ matrix.image }}:latest

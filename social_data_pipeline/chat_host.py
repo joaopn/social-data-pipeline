@@ -20,6 +20,7 @@ import time
 import urllib.request
 from dataclasses import dataclass
 
+from social_data_pipeline import images
 from social_data_pipeline.chat import claude as chat_claude
 from social_data_pipeline.chat import prompt as chat_prompt
 from social_data_pipeline.chat.claude import MODELS as CLAUDE_MODELS
@@ -314,8 +315,11 @@ def _ask_valid(ask, parse, *arguments, **keywords):
 
 
 def _build_images(root, after_failure):
-    """Build both images (`build_arguments`), Docker's output printed as it comes. Raises Refused, ending with `after_failure`, at the first image that could not be built."""
+    """Build both images (`build_arguments`), Docker's output printed as it comes; at a release (`images.image_tag` is a version) pull each published image and tag it with its local name instead, building only when that fails. Raises Refused, ending with `after_failure`, at the first image that could not be built."""
+    tag = images.image_tag(root)
     for image, arguments in zip((GATEWAY_IMAGE, SANDBOX_IMAGE), build_arguments(root)):
+        if images.fetch(_docker, image, tag):
+            continue
         print(f"\n  Building the image {image} ...", flush=True)
         built = _docker(arguments, capture=False, timeout=3600)
         if built.returncode != 0:
@@ -694,10 +698,9 @@ class Database:
     def chat_profile(self):
         return self.chat_service.replace("-", "_")
 
-    @property
-    def image(self):
-        """The image Compose builds for the shared service (`<project>-<service>`), which the chat's copy runs."""
-        return f"{COMPOSE_PROJECT}-{self.service}"
+    def image(self, tag):
+        """The image of the shared service at the tag `tag` (`images.image_tag`), as `docker-compose.yml` names it, which the chat's copy runs."""
+        return images.published(f"sdp-{self.service}", tag)
 
 
 DATABASES = (
@@ -1403,23 +1406,25 @@ def _queue_secret(root):
         raise Refused(f"{JOBS_CONTROL} cannot be used") from None
 
 
-def label_arguments(db):
-    """The `docker image inspect` argument list that prints the query-limit label of the image the chat's copy of `db`'s server runs (empty when it has none)."""
-    return ["docker", "image", "inspect", "--format", '{{index .Config.Labels "%s"}}' % QUERY_LABEL, db.image]
+def label_arguments(db, tag):
+    """The `docker image inspect` argument list that prints the query-limit label of the image the chat's copy of `db`'s server runs at the tag `tag` (empty when it has none)."""
+    return ["docker", "image", "inspect", "--format", '{{index .Config.Labels "%s"}}' % QUERY_LABEL, db.image(tag)]
 
 
-def _check_copy_image(db):
-    """Raise Refused when the image of the chat's copy of `db`'s server is missing or was built before the limit (no `QUERY_LABEL`: it would ignore the limit silently), naming the build command."""
-    labelled = _docker(label_arguments(db))
+def _check_copy_image(root, db):
+    """Raise Refused when the image of the chat's copy of `db`'s server (at the tag of the deployment folder `root`) is missing or was built before the limit (no `QUERY_LABEL`: it would ignore the limit silently), naming the build command."""
+    tag = images.image_tag(root)
+    labelled = _docker(label_arguments(db, tag))
     if labelled.returncode != 0 or labelled.stdout.strip() != "1":
         what = "is missing" if labelled.returncode != 0 else "was built before the query time limit and would ignore it"
-        raise Refused(f"the image {db.image} of the MCP server of {db.name} {what}. Build it: docker compose --profile {db.name} --profile {db.name}_mcp build {db.service}, then run python sdp.py chat start again")
+        variable = "" if tag == images.LOCAL_TAG else f"{images.TAG_VARIABLE}={tag} "
+        raise Refused(f"the image {db.image(tag)} of the MCP server of {db.name} {what}. Build it: {variable}docker compose --profile {db.name} --profile {db.name}_mcp build {db.service}, then run python sdp.py chat start again")
 
 
 def _start_copy(root, db, seconds):
     """Start the chat's copy of the MCP server of `db` with the query time limit `seconds` (given to Compose as `CHAT_QUERY_TIMEOUT_SECONDS`, so that the value checked here is the one the copy gets, whatever the shell exports) and return its container id. Raises Refused when the image is missing or was built before the limit (`_check_copy_image`), or when the copy did not start or its container cannot be found."""
-    _check_copy_image(db)
-    result = _docker(copy_arguments(root, db), env={**os.environ, QUERY_KEY: str(seconds)})
+    _check_copy_image(root, db)
+    result = _docker(copy_arguments(root, db), env={**os.environ, QUERY_KEY: str(seconds), images.TAG_VARIABLE: images.image_tag(root)})
     if result.returncode != 0:
         raise Refused(f"the chat's copy of the MCP server of {db.name} ({db.chat_service}) did not start: {_last_line(result)}")
     listing = _step(compose_listing(db.chat_service), f"the chat's copy of the MCP server of {db.name} cannot be found")
@@ -1465,7 +1470,7 @@ def _recreate_copies(root, seconds):
         return False, [], []
     running = _running_copies(root)
     for db in running:
-        _check_copy_image(db)
+        _check_copy_image(root, db)
     done, problems = [], []
     for db in running:
         lost = f"The chat cannot read {db.name} until it is started again: python sdp.py chat stop, then python sdp.py chat start"

@@ -4,6 +4,43 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.1.0]
+
+Adds a web UI and an AI chat assistant for the databases. Existing `sdp` commands keep their behaviour, apart from the changes listed below.
+
+### Added
+
+- Web UI (`sdp webui setup|start|stop|rebuild|status|unsetup`): a browser page with three windows. Management sets up databases, sources and classifiers, creates indexes, and starts and follows runs. Queue is the scheduler's queue. Chat is the assistant. It is served over HTTPS behind a management password and runs on Linux only.
+- Chat assistant (`sdp chat setup|start|stop|rebuild|status|settings|query-limit|auto-title|prompt`): answers questions from a sandbox container and reads the databases through their read-only MCP servers. It draws Vega-Lite charts and Markdown tables, and sends long queries to the scheduler queue. Back ends: Claude Code or an OpenAI-compatible endpoint.
+- Broker (`sdp broker passwd|start|stop|status|audit`): a host process that runs a fixed list of typed actions for web UI sessions, with a hash-chained audit log.
+- Recorded runs (`sdp runs list|logs|cancel`): list, read and stop pipeline runs from any terminal.
+- `sdp source progress` and `sdp source size`.
+- `sdp run ml|lingua|sr_ml --classifier <name>` runs a single classifier.
+- StarRocks table compression, chosen at `db setup` (ZSTD suggested; existing installs keep LZ4).
+- Indexes on classifier tables (PostgreSQL and StarRocks) and StarRocks bloom-filter indexes.
+- Optional query time limit in the MongoDB and StarRocks MCP images (`MCP_QUERY_TIMEOUT_SECONDS`).
+- `repair_classifier_outputs.py` and `convert_csv_classifier_outputs.py` bring older classifier outputs to the new format.
+- The documentation is published as a site at https://joaopn.github.io/social-data-pipeline/.
+
+### Changed
+
+- Classifier outputs are typed (Float32 scores, Int64 `lang_chars`), zstd-compressed, and their score columns are snake_case.
+- `sdp db create-indexes` defaults to bloom filters on StarRocks.
+- The jobs scheduler uses mcp 2.x.
+
+### Fixed
+
+- MCP connection URIs percent-encode credentials.
+- `sdp db start` no longer aborts on a stale crashed container outside the profiles it starts, and the data folders it creates are owned by the user, not root.
+- StarRocks classifier tables: `replication_num = 1` on single-BE clusters, and passthrough columns use the platform's field types.
+- Lingua divides worker threads among the file workers it actually starts.
+- The StarRocks MCP image pins pydantic below 2.14, and the jobs image declares `python-multipart`.
+
+### Upgrade notes from v3.0.0
+
+- Classifier outputs written by v3.0.0 have string columns, and some score names change (`"Very Negative"` → `very_negative`). Convert them with `repair_classifier_outputs.py` (Parquet) or `convert_csv_classifier_outputs.py` (CSV) before ingesting them next to new outputs.
+- Rebuild the pipeline images (`sdp run <profile> --build`) and the MongoDB and StarRocks MCP images (`docker compose --profile mongo --profile mongo_mcp build mongo-mcp`, `docker compose --profile starrocks --profile starrocks_mcp build starrocks-mcp`).
+
 ## [3.0.0]
 
 Major release. Adds StarRocks as a first-class OLAP backend, a jobs scheduler with a web UI and MCP server for human-in-the-loop agentic query workflows, GitHub Codespaces support for a click-to-try demo, and a comprehensive authentication hardening sweep across PostgreSQL, MongoDB, and StarRocks.

@@ -192,7 +192,7 @@
     {{ text("scope[" ~ name ~ "]", "Data types for " ~ name, "", "Comma-separated; empty: all.") }}
     {%- endfor %}
     {%- endif %}
-    <label class="f">Hugging Face token <span class="muted">(optional, for gated models; saved to .env as HF_TOKEN, as the terminal does)</span><input type="password" name="hf_token" autocomplete="off" maxlength="1024" placeholder="{{ 'kept: type a new one to replace it' if token_kept else 'one is set in .env: type one to replace it' if current.hf_token_set else 'none' }}"></label>
+    <label class="f">Hugging Face token <span class="muted">(optional, for gated models; saved to .env as HF_TOKEN, as the terminal does)</span><input type="password" name="hf_token" autocomplete="off" maxlength="1024" placeholder="{{ 'kept: type a new one to replace it' if token_kept else 'one is set in .env: type one to replace it' if current.get("hf_token_set") else 'none' }}"></label>
     {%- if token_kept %}<div class="f">{{ box("hf_token_forget", "Forget the token typed before") }}</div>{% endif %}
     {%- endif %}
   </div>
@@ -238,7 +238,7 @@
     {%- for dt in data_types %}
     {%- if has_postgres %}{{ text("pg_indexes[" ~ dt ~ "]", "PostgreSQL indexes of " ~ dt, "", "Column names, comma-separated.") }}{% endif %}
     {%- if has_mongo %}{{ text("mongo_indexes[" ~ dt ~ "]", "MongoDB indexes of " ~ dt, "", "Field names, comma-separated.") }}{% endif %}
-    {%- if has_starrocks %}{{ text("sr_indexes[" ~ dt ~ "]", "StarRocks bitmap indexes of " ~ dt, "", "Column names, comma-separated." ~ (" Now typed by db create-indexes (bitmap: " ~ (current.typed_sr_indexes[dt].bitmap | join(", ") or "none") ~ "; bloom filter: " ~ (current.typed_sr_indexes[dt].bloomfilter | join(", ") or "none") ~ "): empty keeps them as they are." if current.typed_sr_indexes and dt in current.typed_sr_indexes else "")) }}{% endif %}
+    {%- if has_starrocks %}{{ text("sr_indexes[" ~ dt ~ "]", "StarRocks bitmap indexes of " ~ dt, "", "Column names, comma-separated." ~ (" Now typed by db create-indexes (bitmap: " ~ (current.typed_sr_indexes[dt].bitmap | join(", ") or "none") ~ "; bloom filter: " ~ (current.typed_sr_indexes[dt].bloomfilter | join(", ") or "none") ~ "): empty keeps them as they are." if current.get("typed_sr_indexes") and dt in current.typed_sr_indexes else "")) }}{% endif %}
     {%- endfor %}
     {%- if has_postgres or has_starrocks %}
     {{ text("primary_key", "Primary key column", "", "Optional: a column unique per row enables duplicate detection and upsert on re-ingest. " ~ ("Empty keeps the current one: as in the terminal, a reconfigure cannot remove it." if mode == "configure" else "Empty: re-runs append rows.")) }}

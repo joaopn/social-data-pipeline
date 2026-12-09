@@ -1,6 +1,6 @@
 """The Claude Code back end of the chat's runner: one `claude -p` process per turn, its stream-json output turned into the chat's events.
 
-The process gets an environment built from scratch (`environment`): never the runner's own. Its credential is a fixed placeholder (`PLACEHOLDER_TOKEN`); the gateway puts the real token in. The flags (`command`) were measured with the pinned Claude Code 2.1.328 against a stand-in API, in an empty home:
+The process gets an environment built from scratch (`environment`): never the runner's own. Its credential is a fixed placeholder (`PLACEHOLDER_TOKEN`); the gateway puts the real token in. The flags (`command`) were measured with Claude Code 2.1.328 (`chat_host.CLAUDE_CODE_VERSION`, the version the deployment is tested with; the operator installs the version the sandbox runs) against a stand-in API, in an empty home:
 
 - Permissions: without a permission flag, and with `--permission-mode dontAsk` alone, a Bash call is denied (`permission_denied`); `--permission-mode bypassPermissions` runs it, and so does `dontAsk` with `--allowedTools` naming the tools. The runner uses the latter: the six tools and `mcp__<server>` of each database (and `mcp__jobs` with the query queue) are allowed, anything else is denied without a prompt.
 - Settings: with the default setting sources a `.claude/settings.json` planted in the working folder or the home ran its hooks and a planted skill was loaded; `--setting-sources ""` loaded neither. The three plugins built into the binary loaded in every case until `--settings` disabled them (`SETTINGS`, given inline, so no file of the chat can change it; it also switches hooks off). `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` turned the auto-memory folder off (`memory_paths` null). A planted `CLAUDE.md` in either folder reached no request in any variant measured. MCP and the token worked with all of these.
@@ -23,7 +23,16 @@ import tempfile
 import threading
 import time
 
-EXECUTABLE = "/usr/local/bin/claude"
+from .runner import BackendUnavailable
+
+# Claude Code is not part of the sandbox's image: `sdp chat claude-code --install` stores each version as `<version>/claude` under `.sdp/chat/claude-code/` with the file `current` naming the one in use, and `sdp chat start` mounts that folder read-only here. The binary is looked up from `current` at every turn and title, so an install is used from the next turn on.
+INSTALL_FOLDER = "/run/sdp-claude-code"
+CURRENT_NAME = "current"
+BINARY_NAME = "claude"
+CURRENT_MAX_BYTES = 64
+# An installed version: three numbers of at most six digits (ASCII only: `\d` would also take other scripts' digits).
+VERSION = re.compile(r"[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}")
+NOT_INSTALLED = "Claude Code is not installed in this deployment, or its installed copy cannot be read: install a version with python sdp.py chat claude-code --install stable, or in the web UI's Settings"
 # Not a token: the sandbox holds no credential, and the gateway replaces the `Authorization` header with its own.
 PLACEHOLDER_TOKEN = "sdp-chat-placeholder-the-gateway-holds-the-real-token"
 TOOLS = ("Bash", "Read", "Write", "Edit", "Glob", "Grep")
@@ -500,26 +509,58 @@ class Process:
             time.sleep(0.05)
 
 
+def installed_binary(folder=INSTALL_FOLDER):
+    """The path of the Claude Code binary in use: `<folder>/<version>/claude`, the version read from `<folder>/current` (at most 64 bytes, a version and an optional line break, opened without following a link and without blocking, a regular file only). Raises BackendUnavailable with NOT_INSTALLED when there is no such file, it is not a version, or the binary is not there and executable."""
+    try:
+        fd = os.open(os.path.join(folder, CURRENT_NAME), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise BackendUnavailable(NOT_INSTALLED)
+            data = os.read(fd, CURRENT_MAX_BYTES + 1)
+        finally:
+            os.close(fd)
+    except OSError:
+        raise BackendUnavailable(NOT_INSTALLED) from None
+    version = data.decode("ascii", "replace")
+    if version.endswith("\n"):
+        version = version[:-1]
+    if len(data) > CURRENT_MAX_BYTES or not VERSION.fullmatch(version):
+        raise BackendUnavailable(NOT_INSTALLED)
+    path = os.path.join(folder, version, BINARY_NAME)
+    try:
+        info = os.stat(path, follow_symlinks=False)
+    except OSError:
+        raise BackendUnavailable(NOT_INSTALLED) from None
+    if not stat.S_ISREG(info.st_mode) or not os.access(path, os.X_OK):
+        raise BackendUnavailable(NOT_INSTALLED)
+    return path
+
+
 class ClaudeCode:
-    """The back end: `gateway` is the gateway's address, `databases` the names of the attached databases, `queue` whether the query queue is attached, `models` the models a chat may be given (some of MODELS), `query_seconds` the query time limit (None: none was given); a chat without a model runs on Claude Code's default (`model_default` None)."""
+    """The back end: `gateway` is the gateway's address, `databases` the names of the attached databases, `queue` whether the query queue is attached, `models` the models a chat may be given (some of MODELS), `query_seconds` the query time limit (None: none was given); a chat without a model runs on Claude Code's default (`model_default` None). The binary is `executable` when one is given, else the installed one, looked up in `install_folder` at every turn and title (`installed_binary`)."""
 
     name = "claude-code"
     model_default = None
 
-    def __init__(self, gateway, databases, *, queue=False, models=MODELS, query_seconds=None, executable=EXECUTABLE, line_max=LINE_MAX_BYTES, grace=STOP_GRACE_SECONDS, stderr_max=STDERR_MAX_BYTES, join=JOIN_SECONDS):
-        self.gateway, self.databases, self.queue, self.executable = gateway, tuple(databases), queue, executable
+    def __init__(self, gateway, databases, *, queue=False, models=MODELS, query_seconds=None, executable=None, install_folder=INSTALL_FOLDER, line_max=LINE_MAX_BYTES, grace=STOP_GRACE_SECONDS, stderr_max=STDERR_MAX_BYTES, join=JOIN_SECONDS):
+        self.gateway, self.databases, self.queue, self.executable, self.install_folder = gateway, tuple(databases), queue, executable, install_folder
         self.query_seconds = query_seconds
         self.models = tuple(models)
         self.line_max, self.grace, self.stderr_max, self.join = line_max, grace, stderr_max, join
 
+    def binary(self):
+        """The binary of this turn or title: the fixed `executable`, else `installed_binary`. Raises BackendUnavailable."""
+        return self.executable if self.executable is not None else installed_binary(self.install_folder)
+
     def title(self, text, seconds=TITLE_SECONDS):
-        """A title for a chat that starts with `text`: one `claude -p` run of `title_command` with the environment of a turn (the gateway, no databases), in a new folder of its own under the system's temporary folder (its `HOME`, `CLAUDE_CONFIG_DIR`, scratch and working folders; never a chat's), removed afterwards; within `seconds`. Returns (text, cost in USD or None); raises TitleFailed or OSError."""
+        """A title for a chat that starts with `text`: one `claude -p` run of `title_command` with the environment of a turn (the gateway, no databases), in a new folder of its own under the system's temporary folder (its `HOME`, `CLAUDE_CONFIG_DIR`, scratch and working folders; never a chat's), removed afterwards; within `seconds`. Returns (text, cost in USD or None); raises TitleFailed, BackendUnavailable (no Claude Code installed) or OSError."""
+        executable = self.binary()
         folder = tempfile.mkdtemp(prefix="sdp-title-")
         try:
             home, config, tmp, cwd = (os.path.join(folder, name) for name in ("home", "config", "tmp", "cwd"))
             for path in (home, config, tmp, cwd):
                 os.mkdir(path, 0o700)
-            data = run_bounded(title_command(self.executable), environment(home, config, tmp, self.gateway), cwd, text.encode("utf-8"), seconds)
+            data = run_bounded(title_command(executable), environment(home, config, tmp, self.gateway), cwd, text.encode("utf-8"), seconds)
         finally:
             shutil.rmtree(folder, ignore_errors=True)
         return title_of(data)
@@ -529,7 +570,8 @@ class ClaudeCode:
         return TRANSCRIPT_FOLDERS, project_folder(files), f"{session}.jsonl"
 
     def turn(self, chat_fd, config, home, files, tmp, text, session, resume, model=None, prompt=None):
-        """A `Process` for one turn (not started) and its `Translator`. `config` is the chat's `home/`, into which `mcp.json` is written again first; `home` the turn's fresh `HOME`; `model` the chat's model (None: Claude Code's default); `prompt` the chat's starting prompt, the pair the runner read from its `prompt.json` (None: the built-in one)."""
+        """A `Process` for one turn (not started) and its `Translator`; raises BackendUnavailable, before anything is written, when Claude Code is not installed (`binary`). `config` is the chat's `home/`, into which `mcp.json` is written again first; `home` the turn's fresh `HOME`; `model` the chat's model (None: Claude Code's default); `prompt` the chat's starting prompt, the pair the runner read from its `prompt.json` (None: the built-in one)."""
+        executable = self.binary()
         payload = json.dumps(mcp_config(self.databases, self.gateway, self.queue), indent=2).encode("utf-8")
         home_fd = os.open("home", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=chat_fd)
         try:
@@ -542,6 +584,6 @@ class ClaudeCode:
                 os.close(fd)
         finally:
             os.close(home_fd)
-        argv = command(self.executable, config, session, resume, self.databases, self.queue, model, self.query_seconds, prompt)
+        argv = command(executable, config, session, resume, self.databases, self.queue, model, self.query_seconds, prompt)
         process = Process(argv, environment(home, config, tmp, self.gateway, self.queue, self.databases, self.query_seconds), files, user_line(text), chat_fd, line_max=self.line_max, grace=self.grace, stderr_max=self.stderr_max, join=self.join)
         return process, Translator()

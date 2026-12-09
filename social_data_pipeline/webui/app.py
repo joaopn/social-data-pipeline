@@ -368,7 +368,7 @@ def create_app(settings, *, broker, scheduler=None, assistant=None, clock=time.m
 
     @api.get("/settings/deployment")
     async def deployment_settings(request: Request):
-        """The settings box's section "This deployment" (`_settings_deployment.html`): the read-only query limit for chats and the switch of generated chat titles from one `chat.settings`, and the forms that change them through the pending page (the management password asked there for the limit, a step-up action; none for the switch, a write action). A part the box asks the first time it is opened, so that no page waits for it; a full bound answers the part with a line, a session the broker has ended the usual way to the login."""
+        """The settings box's section "This deployment" (`_settings_deployment.html`): the read-only query limit for chats, the switch of generated chat titles and the installed and tested Claude Code versions from one `chat.settings`, and the forms that change them through the pending page (the management password asked there for the limit, a step-up action; none for the switch and the install, write actions). A part the box asks the first time it is opened, so that no page waits for it; a full bound answers the part with a line, a session the broker has ended the usual way to the login."""
         session_id, session = current(request)
         if session is None:
             return to_login(request, clear_cookie=bool(session_id))
@@ -376,6 +376,7 @@ def create_app(settings, *, broker, scheduler=None, assistant=None, clock=time.m
         if answer is BUSY_GATE:
             model = {**pages_data.query_limit_model("ok", None), "failure": pages_data.QUERY_LIMIT_BUSY}
             titles = {**pages_data.auto_title_model("ok", None), "failure": pages_data.AUTO_TITLE_BUSY}
+            claude = {**pages_data.claude_code_model("ok", None), "failure": pages_data.CLAUDE_CODE_BUSY}
         else:
             kind, value = answer
             if kind == "error" and session_ends(value):
@@ -383,7 +384,8 @@ def create_app(settings, *, broker, scheduler=None, assistant=None, clock=time.m
                 return to_login(request, why(value), clear_cookie=True)
             model = pages_data.query_limit_model(kind, value)
             titles = pages_data.auto_title_model(kind, value)
-        return render("_settings_deployment.html", limit=model, titles=titles, form_token=session.form_token)
+            claude = pages_data.claude_code_model(kind, value)
+        return render("_settings_deployment.html", limit=model, titles=titles, claude=claude, form_token=session.form_token)
 
     def prompt_model(kind, value):
         """The starting prompt's box (`_settings_prompt.html`) from an answer of `chat.settings`: `instructions` and `queue` (the saved part, else the built-in one), `problem` (why the saved prompt cannot be shown, cleaned; the built-in texts are shown then) and `failure` (the sentence of a failed read or of an answer of another shape: no form)."""

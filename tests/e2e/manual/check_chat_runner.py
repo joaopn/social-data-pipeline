@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""A check of the chat's runner and its Claude Code back end in the real sandbox image, through the real gateway's rules, run by hand: `python tests/e2e/manual/check_chat_runner.py` (Linux; a Docker without user-id mapping that can pull `python:3.13-slim` and reach PyPI and the vendor's download of Claude Code, and the image `python:3.13-alpine`, which the stand-in uses and which is not pulled).
+"""A check of the chat's runner and its Claude Code back end in the real sandbox image, through the real gateway's rules, run by hand: `python tests/e2e/manual/check_chat_runner.py` (Linux; a Docker without user-id mapping that can pull `python:3.13-slim` and reach PyPI; this machine reaches the vendor's download of Claude Code; and the image `python:3.13-alpine`, which the stand-in uses and which is not pulled).
 
-It is not collected by pytest. It builds the gateway and sandbox images under throwaway names, makes the chat's two networks under throwaway names (`chat_host._make_networks`) and writes the gateway's config as `sdp chat start` does (`chat_host.gateway_config`, so the measured `anthropic-beta` values and tool types are the deployment's), with a made-up credential. The gateway's model upstream is fixed to the vendor's API, so the gateway container runs the gateway package with its test-only `test_upstream` (a loopback address) and a STAND-IN API runs in the gateway's network namespace: a small Messages-API server on loopback (a `tool_use` of `Bash` writing `plot.png` for a first message, a `tool_use` of the mongo MCP tool for a second, a reply held open for a third, a final text after a `tool_result`) and a small MCP server for mongo, both recording every request. The sandbox is created by `chat_host.sandbox_arguments`, so it runs the runner as `sdp chat start` would. A helper speaks the framed protocol on the runner's socket from this machine, through the mounted socket folder. What it shows:
+It is not collected by pytest. It builds the gateway and sandbox images under throwaway names, makes the chat's two networks under throwaway names (`chat_host._make_networks`) and writes the gateway's config as `sdp chat start` does (`chat_host.gateway_config`, so the measured `anthropic-beta` values and tool types are the deployment's), with a made-up credential. The gateway's model upstream is fixed to the vendor's API, so the gateway container runs the gateway package with its test-only `test_upstream` (a loopback address) and a STAND-IN API runs in the gateway's network namespace: a small Messages-API server on loopback (a `tool_use` of `Bash` writing `plot.png` for a first message, a `tool_use` of the mongo MCP tool for a second, a reply held open for a third, a final text after a `tool_result`) and a small MCP server for mongo, both recording every request. Claude Code at the tested version (`chat_host.CLAUDE_CODE_VERSION`, with which the gateway's lists were measured) is installed into the throwaway deployment by `chat_host.install_claude_code` (as `sdp chat claude-code --install <version>` does: the sandbox's image holds none), and the sandbox is created by `chat_host.sandbox_arguments`, so it runs the runner as `sdp chat start` would, the installed folder mounted read-only where the runner looks for it. A helper speaks the framed protocol on the runner's socket from this machine, through the mounted socket folder. What it shows:
 
 1. `hello` names the back end and mongo and says the query queue is not attached. `chat.new`, then a `chat.send` whose turn ends with the events `user`, `tool` (Bash), `tool_result` (the marker the command printed), `text`, `file` (`plot.png`) and `end` without error; `chat.files` lists `plot.png` and `chat.file` returns its bytes.
 2. A second `chat.send` resumes the session (the stand-in sees the first turn's message in the second turn's first request) and calls the mongo tool through the gateway's MCP port.
@@ -153,7 +153,7 @@ class Check:
         host.NETWORK, host.UP_NETWORK = f"sdp-chat-check-{suffix}", f"sdp-chat-up-check-{suffix}"
         self.networks = []
         chat = self.root / ".sdp" / "chat"
-        for folder in (self.root / ".sdp", chat, chat / "credential", chat / "work", chat / "socket", chat / "gateway", self.root / "standin"):
+        for folder in (self.root / ".sdp", chat, chat / "credential", chat / "work", chat / "socket", chat / "gateway", chat / "prompt", self.root / "standin"):
             folder.mkdir(mode=0o700)
         (chat / "credential" / "model.token").write_text(TOKEN)
         os.chmod(chat / "credential" / "model.token", 0o600)
@@ -189,6 +189,8 @@ def start(c):
     for arguments in host.build_arguments(str(REPO_ROOT)):
         result = subprocess.run(arguments, capture_output=True, text=True, timeout=3600)
         check(result.returncode == 0, f"built {arguments[arguments.index('-t') + 1]}" + ("" if result.returncode == 0 else ": " + result.stderr.strip()[-1500:]))
+    version, _, _ = host.install_claude_code(str(c.root), host.CLAUDE_CODE_VERSION)
+    print(f"  ok: Claude Code {version} installed in {host.CLAUDE_CODE_FOLDER}, mounted read-only at {host.CLAUDE_CODE_MOUNT}")
     address = host._make_networks(str(c.root), c.networks)
     config = host.gateway_config(address, {"backend": host.CLAUDE_CODE}, [host.DATABASES[1]])
     config["listeners"][1]["upstream"] = f"http://127.0.0.1:{MCP_PORT}"

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""A check of `sdp chat setup` and `sdp chat unsetup` against a real Docker, run by hand: `python tests/e2e/manual/check_chat_setup.py` (Linux; a Docker that can pull `python:3.13-slim` and reach PyPI and the vendor's download of Claude Code).
+"""A check of `sdp chat setup` and `sdp chat unsetup` against a real Docker, run by hand: `python tests/e2e/manual/check_chat_setup.py` (Linux; a Docker that can pull `python:3.13-slim` and reach PyPI).
 
 It is not collected by pytest. It builds a throwaway deployment in a temp folder (a copy of the CLI, the package, the two Dockerfiles with their ignore files and `requirements-sandbox.txt`) and runs the CLI there as a child process without a terminal, the answers and the made-up secrets on its standard input (`getpass` reads them from there when there is no terminal). The two images get throwaway names (`sdp-gateway-check-<hex>`, `sdp-sandbox-check-<hex>`), set on the host module in the child before the CLI runs, so the real `sdp-gateway` and `sdp-sandbox` are never touched. What it shows:
 
 1. `chat setup` with the back end claude-code and a made-up token: exit code 0, both images built, the modes of `.sdp/chat` (folders 0700, files 0600), the settings, the token file holding the token, and the token in none of the output (Docker's build output included).
 2. `chat setup` again with the back end openai-compatible (the default address, a model, a made-up key, which is required without the question of keeping the stored token because the back end changed, a cap of 7): the same checks, and the key in none of the output.
-3. Neither image holds `.sdp`, a `credential` folder or a `model.token` (searched from `/` as root): the build contexts, cut down by the two `<Dockerfile>.dockerignore` files, left the deployment's state folder out. The sandbox image, run as this user with a read-only root and no network (`HOME` and `CLAUDE_CONFIG_DIR` on a tmpfs), prints the pinned version from `claude --version`; both images default to the user 65534:65534.
+3. Neither image holds `.sdp`, a `credential` folder or a `model.token` (searched from `/` as root): the build contexts, cut down by the two `<Dockerfile>.dockerignore` files, left the deployment's state folder out. The sandbox image holds no Claude Code (the operator installs one, `sdp chat claude-code --install`): run as this user with a read-only root and no network, it finds no `claude`; both images default to the user 65534:65534.
 4. The gateway image, started without a config file, refuses with its own message and exit code 2.
 5. `chat unsetup` answered yes, then no: the images and the settings are gone, `.sdp/chat/work` and a chat's file in it stay. Again answered yes, then yes: `.sdp/chat` is gone; the images, already gone, are no error.
 
@@ -91,7 +91,7 @@ def check_setup(deployment):
     check(modes(deployment) == EXPECTED_MODES, f"the modes: {modes(deployment)}")
     chat = deployment.root / ".sdp" / "chat"
     saved = json.loads((chat / "config.json").read_text())
-    check(saved == {"backend": "claude-code", "work_cap_gib": 10, "claude_code_version": host.CLAUDE_CODE_VERSION}, f"the settings: {saved}")
+    check(saved == {"backend": "claude-code", "work_cap_gib": 10}, f"the settings: {saved}")
     check((chat / "credential" / "model.token").read_text() == TOKEN, "the token file holds the token")
 
     print("2. chat setup again, back end openai-compatible: a new secret is required for the other back end")
@@ -102,14 +102,14 @@ def check_setup(deployment):
     check(host.DEFAULT_UPSTREAM in text and MODEL in text and "7 GiB" in text, "the summary names the address, the model and the cap")
     check(modes(deployment) == EXPECTED_MODES, f"the modes: {modes(deployment)}")
     saved = json.loads((chat / "config.json").read_text())
-    check(saved == {"backend": "openai-compatible", "upstream": host.DEFAULT_UPSTREAM, "model": MODEL, "work_cap_gib": 7, "claude_code_version": host.CLAUDE_CODE_VERSION}, f"the settings: {saved}")
+    check(saved == {"backend": "openai-compatible", "upstream": host.DEFAULT_UPSTREAM, "model": MODEL, "work_cap_gib": 7}, f"the settings: {saved}")
     check((chat / "credential" / "model.token").read_text() == KEY, "the token file holds the new key")
 
 
 def check_images(deployment):
     print("3. the sandbox image")
-    result = deployment.docker("run", "--rm", "--network", "none", "--user", f"{os.getuid()}:{os.getgid()}", "--read-only", "--tmpfs", "/home/chat:rw,size=16m,mode=1777", "-e", "HOME=/home/chat", "-e", "CLAUDE_CONFIG_DIR=/home/chat/.claude", deployment.sandbox, "claude", "--version")
-    check(result.returncode == 0 and result.stdout.strip() == f"{host.CLAUDE_CODE_VERSION} (Claude Code)", f"`claude --version` as uid {os.getuid()} with a read-only root: {result.stdout.strip()!r}")
+    result = deployment.docker("run", "--rm", "--network", "none", "--user", f"{os.getuid()}:{os.getgid()}", "--read-only", deployment.sandbox, "python", "-c", "import shutil; print(shutil.which('claude'))")
+    check(result.returncode == 0 and result.stdout.strip() == "None", f"no `claude` in the image, as uid {os.getuid()} with a read-only root: {result.stdout.strip()!r}")
     for name in (deployment.gateway, deployment.sandbox):
         found = deployment.docker("run", "--rm", "--network", "none", "--user", "0:0", name, "find", "/", "-xdev", "(", "-name", ".sdp", "-o", "-name", host.TOKEN_NAME, "-o", "-name", "credential", ")", "-print")
         check(found.returncode == 0 and found.stdout.strip() == "", f"{name.rsplit('-', 2)[0]} holds no .sdp, no credential folder and no {host.TOKEN_NAME} (its build context left them out)")

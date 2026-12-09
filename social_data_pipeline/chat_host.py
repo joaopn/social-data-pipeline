@@ -1,20 +1,23 @@
 """The host side of the Chat window: `sdp chat setup`, `start`, `stop`, `rebuild`, `status` and `unsetup` (the `cmd_*` functions; `sdp.py` only passes the deployment folder and the questions of unsetup).
 
-What it keeps, in `<root>/.sdp/chat/` (0700): `config.json` (0600: the back end, for an OpenAI-compatible one its address and model, the soft cap of the work folder in GiB, the Claude Code version of the sandbox image), `credential/` (0700) with `model.token` (0600: the model's secret, asked without echo, never printed, logged, put on a command line or in an environment), `work/` (0700: one folder per chat, later) and `socket/` (0700). Every folder is opened relative to the one above it without following a link, must be a real folder of the operator and is given mode 0700 whatever the umask; files are written by the broker's file rules (`control.files`: a temporary file made exclusively with mode 0600, then renamed).
+What it keeps, in `<root>/.sdp/chat/` (0700): `config.json` (0600: the back end, for an OpenAI-compatible one its address and model, the soft cap of the work folder in GiB), `credential/` (0700) with `model.token` (0600: the model's secret, asked without echo, never printed, logged, put on a command line or in an environment), `work/` (0700: one folder per chat, later), `socket/` (0700) and `claude-code/` (0700: the installed Claude Code, `install_claude_code`; the sandbox's image holds none). Every folder is opened relative to the one above it without following a link, must be a real folder of the operator and is given mode 0700 whatever the umask; files are written by the broker's file rules (`control.files`: a temporary file made exclusively with mode 0600, then renamed).
 
 `setup` builds two images, `sdp-gateway` (the sandbox's only network peer, which holds the credential) and `sdp-sandbox` (where the assistant works). `start` runs them as two containers of the same names: the sandbox on the internal network `sdp-chat` only, the gateway on it (listening on its address there only) and on the ordinary bridge `sdp-chat-up`, to which, for each database whose MCP server runs on a read-only user, an MCP container is attached under an alias (for MongoDB and StarRocks the chat's own copy of the server, the compose service `chat-<db>-mcp`, which `start` starts and `stop` removes, with the query time limit `CHAT_QUERY_TIMEOUT_SECONDS` of the deployment's `.env` that the database enforces; for PostgreSQL, whose server ignores that limit, the shared server itself), and the query scheduler's container when it runs with a control folder of the operator (the assistant's endpoint, behind a secret: see `_find_queue` and `_queue_secret`); `stop` removes all of it (see `_start`); `rebuild` builds both images again from the saved settings, then stops and starts the chat. `apply_query_limit` (`chat query-limit <seconds>`, after `sdp` wrote the value to `.env`) starts the copies that run now again with the new limit and attaches them again, leaving the gateway and the sandbox running. The switch of generated chat titles, `CHAT_AUTO_TITLE` of `.env` (`auto_title`, set by `chat auto-title on|off`), is handed to the sandbox at `start` only. Every Docker call goes through `_docker` (a test replaces it), with an argument list and never a shell. Standard library and this package only; the prompts come from `social_data_pipeline.setup.utils` and `getpass`, imported when `setup` runs.
 """
 
 import contextlib
 import ipaddress
+import hashlib
 import itertools
 import json
 import os
+import platform
 import re
 import secrets
 import stat
 import subprocess
 import time
+import urllib.request
 from dataclasses import dataclass
 
 from social_data_pipeline.chat import claude as chat_claude
@@ -27,7 +30,7 @@ GATEWAY_IMAGE = "sdp-gateway"
 SANDBOX_IMAGE = "sdp-sandbox"
 GATEWAY_DOCKERFILE = "Dockerfile.gateway"
 SANDBOX_DOCKERFILE = "Dockerfile.sandbox"
-# The version Dockerfile.sandbox pins (its build argument's default; a test holds the two equal).
+# The Claude Code version this deployment was tested with: the gateway's model ids and `anthropic-beta` values (CLAUDE_MODEL_IDS, BETA_ALLOWED) were measured with it. It is shown beside the installed version and never installed by itself.
 CLAUDE_CODE_VERSION = "2.1.328"
 
 STATE_FOLDER = ".sdp"
@@ -44,6 +47,19 @@ PROMPT_FOLDER = os.path.join(CHAT_FOLDER, PROMPT_NAME)
 PROMPT_FILE = os.path.join(PROMPT_FOLDER, chat_prompt.NAME)
 PROMPT_RECOVERY = "Set it again (python sdp.py chat prompt --instructions-file=<path> --queue-file=<path>) or go back to the built-in prompt (python sdp.py chat prompt --reset)"
 SUBFOLDERS = (CREDENTIAL_NAME, WORK_NAME, SOCKET_NAME, PROMPT_NAME)
+# The installed Claude Code (`install_claude_code`): `claude-code/<version>/claude` (0755) and `claude-code/current`, the version in use; the folder is mounted read-only into the sandbox of a `claude-code` chat.
+CLAUDE_CODE_NAME = "claude-code"
+CLAUDE_CODE_FOLDER = os.path.join(CHAT_FOLDER, CLAUDE_CODE_NAME)
+CLAUDE_CODE_RELEASES = "https://downloads.claude.ai/claude-code-releases"
+CLAUDE_CODE_CHANNELS = ("stable", "latest")
+# `platform.machine()` to the release's platform name (`arm64` is what a Mac reports, whose Docker runs linux-arm64 containers).
+CLAUDE_CODE_PLATFORMS = {"x86_64": "linux-x64", "amd64": "linux-x64", "aarch64": "linux-arm64", "arm64": "linux-arm64"}
+CLAUDE_CODE_TIMEOUT_SECONDS = 60
+CLAUDE_CODE_MANIFEST_MAX_BYTES = 1024 * 1024
+CLAUDE_CODE_BINARY_MAX_BYTES = 2 * 1024 * 1024 * 1024
+CLAUDE_CODE_INSTALL = "python sdp.py chat claude-code --install stable"
+_CLAUDE_CODE_LEFTOVER = re.compile(r"(?:claude|current)\.[0-9a-f]{8}\.tmp")
+_SHA256 = re.compile(r"[0-9a-f]{64}")
 TOKEN_PATH = os.path.join(CHAT_FOLDER, CREDENTIAL_NAME, TOKEN_NAME)
 FOLDER_MODE = 0o700
 CONFIG_MAX_BYTES = 64 * 1024
@@ -275,7 +291,7 @@ def config_payload(backend, upstream, model, cap):
     saved = {"backend": backend}
     if backend == OPENAI_COMPATIBLE:
         saved.update(upstream=upstream, model=model)
-    saved.update(work_cap_gib=cap, claude_code_version=CLAUDE_CODE_VERSION)
+    saved.update(work_cap_gib=cap)
     return (json.dumps(saved, indent=2) + "\n").encode("utf-8")
 
 
@@ -498,9 +514,9 @@ def _remove(parent_fd, name, shown, *, folder):
 
 
 def cmd_unsetup(root, confirm, confirm_work):
-    """`sdp chat unsetup`: say what is removed; after `confirm()` says yes, refuse while a container of the chat exists for this deployment (exit code 1, nothing removed); else remove the two images, `config.json`, `credential/`, `socket/` and `gateway/` of `.sdp/chat`; `work/` (all chats and their files) only when `confirm_work()` also says yes; `prompt/` without a word when it is empty (a saved starting prompt stays); leftover temporary files beside `config.json`; `.sdp/chat` itself when it is then empty (else one line says how many other entries stayed). A missing piece is not an error. Exit code 0, or 1 when something could not be removed."""
+    """`sdp chat unsetup`: say what is removed; after `confirm()` says yes, refuse while a container of the chat exists for this deployment (exit code 1, nothing removed); else remove the two images, `config.json`, `credential/`, `socket/`, `gateway/` and `claude-code/` (the installed Claude Code) of `.sdp/chat`; `work/` (all chats and their files) only when `confirm_work()` also says yes; `prompt/` without a word when it is empty (a saved starting prompt stays); leftover temporary files beside `config.json`; `.sdp/chat` itself when it is then empty (else one line says how many other entries stayed). A missing piece is not an error. Exit code 0, or 1 when something could not be removed."""
     root = os.fspath(root)
-    print(f"  This removes the images {GATEWAY_IMAGE} and {SANDBOX_IMAGE}, and the chat's settings and credential ({CHAT_FOLDER}: {CONFIG_NAME}, {CREDENTIAL_NAME}/, {SOCKET_NAME}/, {GATEWAY_NAME}/).")
+    print(f"  This removes the images {GATEWAY_IMAGE} and {SANDBOX_IMAGE}, the chat's settings and credential, and the installed Claude Code ({CHAT_FOLDER}: {CONFIG_NAME}, {CREDENTIAL_NAME}/, {SOCKET_NAME}/, {GATEWAY_NAME}/, {CLAUDE_CODE_NAME}/).")
     if not confirm():
         print("  Nothing was removed.")
         return 0
@@ -528,7 +544,7 @@ def cmd_unsetup(root, confirm, confirm_work):
         else:
             failed = True
             print(f"  Error: the image {image} could not be removed: {_last_line(result)}")
-    names = [(CONFIG_NAME, False), (CREDENTIAL_NAME, True), (SOCKET_NAME, True), (GATEWAY_NAME, True)] + ([(WORK_NAME, True)] if with_work else [])
+    names = [(CONFIG_NAME, False), (CREDENTIAL_NAME, True), (SOCKET_NAME, True), (GATEWAY_NAME, True), (CLAUDE_CODE_NAME, True)] + ([(WORK_NAME, True)] if with_work else [])
     try:
         with files.folder(os.path.join(root, STATE_FOLDER)) as state_fd:
             chat_fd = None if state_fd is None else _subfolder(state_fd, CHAT_NAME, CHAT_FOLDER, create=False)
@@ -591,6 +607,7 @@ WORK_MOUNT = "/work"
 SOCKET_MOUNT = "/run/sdp-chat"
 # The runner's default folder of the saved starting prompt (`chat.runner.PROMPT_DEFAULT`); Docker makes the mount point in the read-only root.
 PROMPT_MOUNT = "/run/sdp-chat-prompt"
+CLAUDE_CODE_MOUNT = chat_claude.INSTALL_FOLDER
 GATEWAY_ENV = "SDP_CHAT_GATEWAY"
 MODEL_PORT = 8080
 # How long `start` waits for the gateway to say that every listener listens.
@@ -606,7 +623,7 @@ ONEOFF_LABEL = "com.docker.compose.oneoff"
 COMPOSE_FORMAT = '[{{json .ID}},{{json (.Label "com.docker.compose.project.working_dir")}},{{json (.Label "com.docker.compose.service")}}]'
 # The word `key_template` prints when the key is set.
 KEY_SET = "read-only-user-set"
-# The `anthropic-beta` values the gateway lets through for Claude Code, measured from the requests of Claude Code 2.1.328 (the version Dockerfile.sandbox pins); another version may need this list measured again.
+# The `anthropic-beta` values the gateway lets through for Claude Code, measured from the requests of Claude Code 2.1.328 (CLAUDE_CODE_VERSION, the tested version); another installed version may need this list measured again (the gateway drops a value that is not here).
 BETA_ALLOWED = (
     "claude-code-20250219",
     "oauth-2025-04-20",
@@ -619,7 +636,7 @@ BETA_ALLOWED = (
     "thinking-display-updates-2026-08-18",
     "extended-cache-ttl-2025-04-11",
 )
-# The model ids Claude Code 2.1.328 (the version Dockerfile.sandbox pins) sends for each of the models a chat may be given (`CLAUDE_MODELS`, the runner's allow-list): measured with the pinned binary against a stand-in API, with the runner's own command line plus `--model` (`opus` sent `claude-opus-5-5`, `sonnet` `claude-sonnet-5-5`, `haiku` `claude-haiku-5-5`; without `--model` it sent `claude-sonnet-5-5`, and no other model was named in any request). The gateway forwards no other model; another version needs them measured again.
+# The model ids Claude Code 2.1.328 (CLAUDE_CODE_VERSION, the tested version) sends for each of the models a chat may be given (`CLAUDE_MODELS`, the runner's allow-list): measured with the pinned binary against a stand-in API, with the runner's own command line plus `--model` (`opus` sent `claude-opus-5-5`, `sonnet` `claude-sonnet-5-5`, `haiku` `claude-haiku-5-5`; without `--model` it sent `claude-sonnet-5-5`, and no other model was named in any request). The gateway forwards no other model; another installed version may send another id, which the gateway then refuses.
 CLAUDE_MODEL_IDS = {"opus": "claude-opus-5-5", "sonnet": "claude-sonnet-5-5", "haiku": "claude-haiku-5-5"}
 WALK_LIMIT = 1_000_000
 # The IPv4 gateway mode that leaves this machine without an address on `sdp-chat` (measured on Docker 29.5.3: the bridge then has no IPv4 address and the network's IPAM config no gateway; containers on it still reach each other).
@@ -766,7 +783,7 @@ def gateway_arguments(root, uid, gid, address):
 
 
 def sandbox_arguments(root, uid, gid, address, backend, databases, cap, model=None, queue=False, query_seconds=None, auto_title=True):
-    """The `docker create` argument list of the sandbox: on `sdp-chat` only, the work folder and the chat's socket folder mounted read-write, the folder of the saved starting prompt (`.sdp/chat/prompt`, the folder and not its file, so a replaced file is seen at once) read-only at PROMPT_MOUNT, and nothing else, no published port; its environment is the gateway's address, `HOME`, and for the runner the back end, the names of the attached databases (`databases`), the work folder's soft cap in GiB, for `openai-compatible` the model's name (`model`), the models a chat may be given (`SDP_CHAT_MODELS`: `CLAUDE_MODELS`, or the one model of an OpenAI-compatible back end), with `queue` `SDP_CHAT_QUEUE=1` (the gateway's port 8004 reaches the query scheduler) with `query_seconds` `SDP_CHAT_QUERY_SECONDS` (the query time limit of the chat's MongoDB and StarRocks servers), and always `SDP_CHAT_AUTO_TITLE` (`on` or `off` from `auto_title`: whether a new chat gets a title made by the model), none of them a secret. Docker's init runs as its first process, so that what a turn's processes leave behind is reaped."""
+    """The `docker create` argument list of the sandbox: on `sdp-chat` only, the work folder and the chat's socket folder mounted read-write, the folder of the saved starting prompt (`.sdp/chat/prompt`, the folder and not its file, so a replaced file is seen at once) read-only at PROMPT_MOUNT, for `claude-code` the folder of the installed Claude Code (`.sdp/chat/claude-code`, likewise the folder, so an install is used from the next turn on; the container runs as the operator's uid, which owns it) read-only at CLAUDE_CODE_MOUNT, and nothing else, no published port; its environment is the gateway's address, `HOME`, and for the runner the back end, the names of the attached databases (`databases`), the work folder's soft cap in GiB, for `openai-compatible` the model's name (`model`), the models a chat may be given (`SDP_CHAT_MODELS`: `CLAUDE_MODELS`, or the one model of an OpenAI-compatible back end), with `queue` `SDP_CHAT_QUEUE=1` (the gateway's port 8004 reaches the query scheduler) with `query_seconds` `SDP_CHAT_QUERY_SECONDS` (the query time limit of the chat's MongoDB and StarRocks servers), and always `SDP_CHAT_AUTO_TITLE` (`on` or `off` from `auto_title`: whether a new chat gets a title made by the model), none of them a secret. Docker's init runs as its first process, so that what a turn's processes leave behind is reaped."""
     return [
         *_confined(SANDBOX_CONTAINER, root, uid, gid),
         "--init", "--pids-limit", "512", "--memory", "4g", "--tmpfs", "/tmp:rw,nosuid,nodev,size=1g",
@@ -774,6 +791,7 @@ def sandbox_arguments(root, uid, gid, address, backend, databases, cap, model=No
         "--mount", f"type=bind,source={os.path.join(root, CHAT_FOLDER, WORK_NAME)},target={WORK_MOUNT}",
         "--mount", f"type=bind,source={os.path.join(root, CHAT_FOLDER, SOCKET_NAME)},target={SOCKET_MOUNT}",
         "--mount", f"type=bind,source={os.path.join(root, PROMPT_FOLDER)},target={PROMPT_MOUNT},readonly",
+        *(["--mount", f"type=bind,source={os.path.join(root, CLAUDE_CODE_FOLDER)},target={CLAUDE_CODE_MOUNT},readonly"] if backend == CLAUDE_CODE else []),
         "-e", f"{GATEWAY_ENV}={address}", "-e", f"HOME={WORK_MOUNT}",
         "-e", f"SDP_CHAT_BACKEND={backend}", "-e", f"SDP_CHAT_DATABASES={','.join(databases)}", "-e", f"SDP_CHAT_CAP_GIB={cap}",
         *(["-e", f"SDP_CHAT_MODEL={model}"] if backend == OPENAI_COMPATIBLE else []),
@@ -1127,6 +1145,206 @@ def reset_prompt(root):
     return True
 
 
+# ── Claude Code ─────────────────────────────────────────────────────────────
+
+
+def _claude_code_folder(chat_fd, *, create):
+    return _subfolder(chat_fd, CLAUDE_CODE_NAME, CLAUDE_CODE_FOLDER, create=create)
+
+
+def _current_version(folder_fd):
+    """The version `current` names, or None when there is none. Raises Refused for a file that is not a version or whose binary is missing."""
+    shown = os.path.join(CLAUDE_CODE_FOLDER, chat_claude.CURRENT_NAME)
+    try:
+        data = files.read_file(folder_fd, chat_claude.CURRENT_NAME, chat_claude.CURRENT_MAX_BYTES)
+    except files.BrokerFileError as error:
+        raise Refused(f"{shown} cannot be read ({error.message}). Install a version again: {CLAUDE_CODE_INSTALL}") from None
+    if data is None:
+        return None
+    version = data.decode("ascii", "replace").removesuffix("\n")
+    if not chat_claude.VERSION.fullmatch(version):
+        raise Refused(f"{shown} does not name a version. Install a version again: {CLAUDE_CODE_INSTALL}")
+    try:
+        info = os.stat(os.path.join(version, chat_claude.BINARY_NAME), dir_fd=folder_fd, follow_symlinks=False)
+    except OSError:
+        info = None
+    if info is None or not stat.S_ISREG(info.st_mode):
+        raise Refused(f"the installed Claude Code {version} is missing from {CLAUDE_CODE_FOLDER}. Install a version again: {CLAUDE_CODE_INSTALL}")
+    return version
+
+
+def installed_claude_code(root):
+    """The installed Claude Code version (`.sdp/chat/claude-code/current`), or None when none is installed. Local only, no network. Raises Refused for a pointer that cannot be read, does not name a version, or names one whose binary is missing."""
+    with _chat_folder(root, create=False) as chat_fd:
+        folder_fd = None if chat_fd is None else _claude_code_folder(chat_fd, create=False)
+        if folder_fd is None:
+            return None
+        try:
+            return _current_version(folder_fd)
+        finally:
+            os.close(folder_fd)
+
+
+def claude_code_setting(root):
+    """Claude Code as `chat claude-code` and the web UI show it: {"installed": the installed version or None, "tested": CLAUDE_CODE_VERSION (the version the gateway's lists were measured with), "problem": why the installed version cannot be told, else None}. Local only, no network. Never raises."""
+    data = {"installed": None, "tested": CLAUDE_CODE_VERSION, "problem": None}
+    try:
+        data["installed"] = installed_claude_code(root)
+    except Refused as refusal:
+        data["problem"] = refusal.message
+    except Exception as error:
+        data["problem"] = f"{CLAUDE_CODE_FOLDER} cannot be read ({type(error).__name__})"
+    return data
+
+
+def _require_claude_code(root, settings):
+    """Refuse, before anything is made, a `claude-code` chat with no Claude Code installed."""
+    if settings["backend"] == CLAUDE_CODE and installed_claude_code(root) is None:
+        raise Refused(f"Claude Code is not installed (the sandbox's image holds none).\n  Install a version: {CLAUDE_CODE_INSTALL} (or latest, or an exact version such as {CLAUDE_CODE_VERSION}), or in the web UI's Settings (This deployment)")
+
+
+def is_claude_code_request(text):
+    """Whether `text` is a version `install_claude_code` takes: `stable`, `latest` or an exact version (`chat.claude.VERSION`)."""
+    return isinstance(text, str) and (text in CLAUDE_CODE_CHANNELS or chat_claude.VERSION.fullmatch(text) is not None)
+
+
+def claude_code_platform(machine=None):
+    """The release's platform name for this machine (`platform.machine()`). Raises Refused for any other machine."""
+    machine = platform.machine() if machine is None else machine
+    found = CLAUDE_CODE_PLATFORMS.get(machine.lower())
+    if found is None:
+        raise Refused(f"Claude Code is published for x86_64 and arm64 Linux only, and this machine is {machine or 'of an unknown kind'}: nothing was installed")
+    return found
+
+
+def _open_url(url):
+    """The response to a GET of `url` (a file-like object to read and close). The one network call of the install; a test replaces it."""
+    return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "social-data-pipeline"}), timeout=CLAUDE_CODE_TIMEOUT_SECONDS)
+
+
+def _fetch(url, limit, what):
+    """The body of a GET of `url`, at most `limit` bytes. Raises Refused naming `what`."""
+    try:
+        with _open_url(url) as response:
+            data = response.read(limit + 1)
+    except Exception as error:
+        raise Refused(f"{what} could not be read from {url} ({type(error).__name__}): nothing was installed") from None
+    if len(data) > limit:
+        raise Refused(f"{what} at {url} is larger than {limit} bytes: nothing was installed")
+    return data
+
+
+def _resolve_version(requested):
+    """The exact version of `requested`: itself, or the version the release site names for a channel."""
+    if requested not in CLAUDE_CODE_CHANNELS:
+        return requested
+    url = f"{CLAUDE_CODE_RELEASES}/{requested}"
+    version = _fetch(url, chat_claude.CURRENT_MAX_BYTES, f"the {requested} version").decode("ascii", "replace").strip()
+    if not chat_claude.VERSION.fullmatch(version):
+        raise Refused(f"the release site's answer for {requested} ({url}) is not a version: nothing was installed")
+    return version
+
+
+def _release(version, platform_name):
+    """(size, SHA-256) of the binary of `version` for `platform_name`, from the release's `manifest.json`."""
+    url = f"{CLAUDE_CODE_RELEASES}/{version}/manifest.json"
+    data = _fetch(url, CLAUDE_CODE_MANIFEST_MAX_BYTES, f"the manifest of Claude Code {version}")
+    try:
+        entry = json.loads(data.decode("utf-8"))["platforms"][platform_name]
+        size, checksum = entry["size"], entry["checksum"]
+    except (UnicodeDecodeError, ValueError, RecursionError, KeyError, TypeError):
+        raise Refused(f"the manifest of Claude Code {version} ({url}) names no binary for {platform_name}: nothing was installed") from None
+    if not (isinstance(size, int) and not isinstance(size, bool) and 0 < size <= CLAUDE_CODE_BINARY_MAX_BYTES) or not (isinstance(checksum, str) and _SHA256.fullmatch(checksum)):
+        raise Refused(f"the manifest of Claude Code {version} ({url}) gives no usable size and SHA-256 for {platform_name}: nothing was installed")
+    return size, checksum
+
+
+def _download(folder_fd, url, size, checksum, temporary):
+    """Download `url` into the new file `temporary` of `folder_fd` (made exclusively, mode 0755), reading at most `size` + 1 bytes; raises Refused unless exactly `size` bytes with SHA-256 `checksum` arrived."""
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o755, dir_fd=folder_fd)
+    try:
+        os.fchmod(fd, 0o755)
+        digest, got = hashlib.sha256(), 0
+        try:
+            with _open_url(url) as response:
+                while got <= size:
+                    chunk = response.read(min(1024 * 1024, size + 1 - got))
+                    if not chunk:
+                        break
+                    got += len(chunk)
+                    digest.update(chunk)
+                    view = memoryview(chunk)
+                    while view:
+                        view = view[os.write(fd, view):]
+        except Exception as error:
+            raise Refused(f"the download of {url} failed ({type(error).__name__}): nothing was installed") from None
+        if got != size:
+            raise Refused(f"the download of {url} has {'more' if got > size else 'fewer'} bytes than the release manifest says ({size}): nothing was installed")
+        if digest.hexdigest() != checksum:
+            raise Refused(f"the download of {url} is not the binary the release manifest names (its SHA-256 differs): nothing was installed")
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def install_claude_code(root, requested):
+    """Install Claude Code `requested` (`stable`, `latest` or an exact version): checked before any address is made; a channel resolved to its version through the release site; the release's `manifest.json` read for this machine's platform (`claude_code_platform`); the binary downloaded to a temporary file in `.sdp/chat/claude-code/` and checked for its size and SHA-256; only then moved to `<version>/claude` (0755) and `current` switched to it in one step (`control.files.replace_file`). A failure at any step installs nothing and leaves `current` as it was. After the switch every other version's folder is removed (a turn that runs keeps its open binary). Returns (version, previous version or None, lines of what could not be cleaned up). Raises Refused."""
+    if not is_claude_code_request(requested):
+        raise Refused("the version must be stable, latest or an exact version such as 2.1.328: nothing was installed")
+    platform_name = claude_code_platform()
+    version = _resolve_version(requested)
+    size, checksum = _release(version, platform_name)
+    url = f"{CLAUDE_CODE_RELEASES}/{version}/{platform_name}/{chat_claude.BINARY_NAME}"
+    print(f"  Downloading Claude Code {version} for {platform_name} ({size / 1e6:.0f} MB) from {CLAUDE_CODE_RELEASES} ...", flush=True)
+    with _chat_folder(root, create=True) as chat_fd:
+        folder_fd = _claude_code_folder(chat_fd, create=True)
+        try:
+            with contextlib.suppress(OSError):
+                _sweep(folder_fd, _CLAUDE_CODE_LEFTOVER)
+            previous = _current_version_or_none(folder_fd)
+            temporary = f"{chat_claude.BINARY_NAME}.{secrets.token_hex(4)}.tmp"
+            try:
+                _download(folder_fd, url, size, checksum, temporary)
+                version_fd = _subfolder(folder_fd, version, os.path.join(CLAUDE_CODE_FOLDER, version), create=True)
+                try:
+                    os.rename(temporary, chat_claude.BINARY_NAME, src_dir_fd=folder_fd, dst_dir_fd=version_fd)
+                finally:
+                    os.close(version_fd)
+                try:
+                    files.replace_file(folder_fd, chat_claude.CURRENT_NAME, f"{version}\n".encode("ascii"))
+                except files.BrokerFileError as error:
+                    if version != previous:
+                        with contextlib.suppress(Refused, OSError):
+                            _remove_tree(folder_fd, version, os.path.join(CLAUDE_CODE_FOLDER, version))
+                    raise Refused(f"{os.path.join(CLAUDE_CODE_FOLDER, chat_claude.CURRENT_NAME)} could not be written ({error.message}): nothing was installed") from None
+            except OSError:
+                raise Refused(f"Claude Code {version} could not be stored in {CLAUDE_CODE_FOLDER}: nothing was installed") from None
+            finally:
+                with contextlib.suppress(OSError):
+                    os.unlink(temporary, dir_fd=folder_fd)
+            problems = []
+            try:
+                others = [name for name in os.listdir(folder_fd) if name != version and chat_claude.VERSION.fullmatch(name)]
+            except OSError:
+                others, problems = [], [f"{CLAUDE_CODE_FOLDER} could not be listed to remove the other versions"]
+            for name in others:
+                try:
+                    _remove(folder_fd, name, os.path.join(CLAUDE_CODE_FOLDER, name), folder=True)
+                except Refused as refusal:
+                    problems.append(refusal.message)
+        finally:
+            os.close(folder_fd)
+    return version, previous, problems
+
+
+def _current_version_or_none(folder_fd):
+    """`_current_version`, None when it cannot be told (a damaged pointer is replaced by the install)."""
+    try:
+        return _current_version(folder_fd)
+    except Refused:
+        return None
+
+
 def _find_queue(root):
     """((the scheduler's container id, its port), None) when exactly one container of the compose service `jobs` of this deployment runs, else (None, why)."""
     listing = _docker(compose_listing(JOBS_SERVICE))
@@ -1370,6 +1588,7 @@ def _gateway_config_removed(root):
 def _start(root, uid, gid):
     _check_root(root)
     settings = _settings_or_refuse(root)
+    _require_claude_code(root, settings)
     # Deployments set up before the starting prompt have no folder for it; the sandbox's read-only mount needs one.
     with _chat_folder(root, create=False) as chat_fd:
         os.close(_prompt_folder(chat_fd, create=True))
@@ -1461,7 +1680,7 @@ def _start(root, uid, gid):
 
 
 def cmd_start(root):
-    """`sdp chat start`: make the two networks, write the gateway's config, start the gateway, start the chat's copies of the MongoDB and StarRocks MCP servers (with the query time limit of `CHAT_QUERY_TIMEOUT_SECONDS`) and attach the databases, start the sandbox. Exit code 0 when it was started, 1 with the reason otherwise (what it made is then removed)."""
+    """`sdp chat start`: refuse a `claude-code` chat with no Claude Code installed (`install_claude_code`); make the two networks, write the gateway's config, start the gateway, start the chat's copies of the MongoDB and StarRocks MCP servers (with the query time limit of `CHAT_QUERY_TIMEOUT_SECONDS`) and attach the databases, start the sandbox. Exit code 0 when it was started, 1 with the reason otherwise (what it made is then removed)."""
     try:
         return _start(os.fspath(root), os.getuid(), os.getgid())
     except Refused as refusal:
@@ -1479,11 +1698,11 @@ def cmd_stop(root):
 
 
 def cmd_rebuild(root):
-    """`sdp chat rebuild`: from the saved settings, with no question, build both images as setup does, then stop the chat (when it runs) and start it. A failed build stops nothing. Exit code: start's, or 1 with one line when the chat is not set up or an image could not be built."""
+    """`sdp chat rebuild`: from the saved settings, with no question (refused, like start, for a `claude-code` chat with no Claude Code installed), build both images as setup does, then stop the chat (when it runs) and start it. A failed build stops nothing. Exit code: start's, or 1 with one line when the chat is not set up or an image could not be built."""
     root = os.fspath(root)
     try:
         _check_root(root)
-        _settings_or_refuse(root)
+        _require_claude_code(root, _settings_or_refuse(root))
         _build_images(root, "The running chat was not touched")
     except Refused as refusal:
         print(f"  Error: {refusal.message}")

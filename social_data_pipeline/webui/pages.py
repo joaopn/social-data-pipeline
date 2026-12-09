@@ -4,6 +4,7 @@ As in `overview`, each block is made on its own from one answer: a failed read, 
 """
 
 import json
+import re
 
 from social_data_pipeline.webui import actions, words
 from social_data_pipeline.webui.cleaning import clean_log_text
@@ -13,6 +14,9 @@ VALUE_MAX_CHARS = 300
 # The line of the settings box's "This deployment" when the page could not ask the broker (its bound was full).
 QUERY_LIMIT_BUSY = "The current limit could not be asked now: close the box and open it on the next page."
 AUTO_TITLE_BUSY = "The current setting could not be asked now: close the box and open it on the next page."
+CLAUDE_CODE_BUSY = "The installed version could not be asked now: close the box and open it on the next page."
+# A Claude Code version as `chat.settings` names it (`chat.claude.VERSION`, the web UI's own copy).
+CLAUDE_CODE_VERSION = re.compile(r"[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}")
 ERROR_TEXT_MAX_CHARS = 4000
 DATABASE_NAMES = {"postgres": "PostgreSQL", "mongo": "MongoDB", "starrocks": "StarRocks"}
 INGESTION_NAMES = {"postgres": "PostgreSQL", "mongo": "MongoDB", "sr_ingest": "StarRocks", "sr_ml": "StarRocks classifiers"}
@@ -363,6 +367,27 @@ def auto_title_model(kind, value):
         model["failure"] = SHAPE_SENTENCE
         return model
     model.update(on=on, default=default, problem=None if problem is None else text(problem[:ERROR_TEXT_MAX_CHARS]))
+    return model
+
+
+def claude_code_model(kind, value):
+    """Claude Code in the settings box's section "This deployment", from the same answer of `chat.settings` (`kind`, `value` as `call_broker` gives them; the broker answers this read with `{"data": <what sdp.get_chat_settings returns>}`): `installed` (the installed version, or None), `tested` (the version the gateway's lists were measured with), `differs` (both known and not equal), `problem` (the CLI's sentence why the installed version cannot be told, cleaned) and `failure` (the sentence of a failed read or of an answer of another shape, a broker without Claude Code's part included). Without a failure the install form is shown. A failure here leaves the other parts alone."""
+    model = {"installed": None, "tested": None, "differs": False, "problem": None, "failure": None}
+    if kind != "ok":
+        model["failure"] = words.sentence(value)
+        return model
+    try:
+        data = _data(value)
+        _need(isinstance(data, dict))
+        setting = data.get("claude_code")
+        _need(isinstance(setting, dict))
+        installed, tested, problem = setting.get("installed"), setting.get("tested"), setting.get("problem")
+        _need(isinstance(tested, str) and CLAUDE_CODE_VERSION.fullmatch(tested) is not None)
+        _need((installed is None and (problem is None or isinstance(problem, str))) or (isinstance(installed, str) and CLAUDE_CODE_VERSION.fullmatch(installed) is not None and problem is None))
+    except ShapeError:
+        model["failure"] = SHAPE_SENTENCE
+        return model
+    model.update(installed=installed, tested=tested, differs=installed is not None and installed != tested, problem=None if problem is None else text(problem[:ERROR_TEXT_MAX_CHARS]))
     return model
 
 

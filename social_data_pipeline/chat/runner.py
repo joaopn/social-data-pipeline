@@ -149,6 +149,14 @@ class Limits:
     title_text_max: int = 2000
 
 
+class BackendUnavailable(Exception):
+    """Raised by a back end's `turn` or `title` before it starts anything, when what it needs to run is not there (Claude Code not installed). `message` is one line, the turn's `error` event."""
+
+    def __init__(self, message):
+        super().__init__(message)
+        self.message = message
+
+
 class _Refusal(Exception):
     def __init__(self, code):
         super().__init__(code)
@@ -810,6 +818,8 @@ class Runner:
                 for name in sorted(after):
                     if before.get(name) != after[name]:
                         self._append(chat, "file", {"name": name, "size": after[name][0]})
+        except BackendUnavailable as unavailable:
+            self._append(chat, "error", {"message": unavailable.message})
         except (OSError, _Refusal):
             if process is None or not process.started:
                 self._append(chat, "error", {"message": NOT_STARTED})

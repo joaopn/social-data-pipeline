@@ -61,7 +61,8 @@ Usage:
     sdp.py chat settings                     Show the chat's settings for the whole deployment (the read-only query limit)
     sdp.py chat query-limit [<seconds>]      Show or set the read-only query limit of the chat's MongoDB and StarRocks MCP servers
     sdp.py chat auto-title [on|off]          Show or set whether a new chat gets a short title made by the chat's model (on by default)
-    sdp.py chat unsetup                      Remove the chat's images, settings and credential (and, if asked, all chats)
+    sdp.py chat claude-code [--install V]    Show the installed and the tested Claude Code version, or install stable, latest or an exact version
+    sdp.py chat unsetup                      Remove the chat's images, settings, credential and installed Claude Code (and, if asked, all chats)
 
     sdp.py setup                             Legacy: full interactive setup (core + classifiers + platform)
 """
@@ -7444,9 +7445,9 @@ def cmd_chat_settings(args):
 
 
 def get_chat_settings():
-    """The chat's settings for the whole deployment: `query_limit`, the query time limit of the chat's MongoDB and StarRocks MCP servers (`chat_host.query_setting`: `seconds`, `default`, `default_seconds`, `max_seconds`, `problem`), `auto_title`, the switch of generated chat titles (`chat_host.auto_title_setting`: `on`, `default`, `problem`), and `prompt`, the starting prompt of new chats (`chat_host.prompt_setting`: `saved`, `builtin`, `facts`, `max_bytes`, `problem`); `chat settings` prints only the first (`chat auto-title` and `chat prompt` print the others). Only those two values of .env and the saved prompt's file are read. Prints nothing; never raises."""
+    """The chat's settings for the whole deployment: `query_limit`, the query time limit of the chat's MongoDB and StarRocks MCP servers (`chat_host.query_setting`: `seconds`, `default`, `default_seconds`, `max_seconds`, `problem`), `auto_title`, the switch of generated chat titles (`chat_host.auto_title_setting`: `on`, `default`, `problem`), `prompt`, the starting prompt of new chats (`chat_host.prompt_setting`: `saved`, `builtin`, `facts`, `max_bytes`, `problem`), and `claude_code`, the installed and the tested Claude Code version (`chat_host.claude_code_setting`: `installed`, `tested`, `problem`); `chat settings` prints only the first (`chat auto-title`, `chat prompt` and `chat claude-code` print the others). Only those two values of .env, the saved prompt's file and the installed Claude Code's pointer are read, nothing over the network. Prints nothing; never raises."""
     host = _chat_host()
-    return {"query_limit": host.query_setting(str(ROOT)), "auto_title": host.auto_title_setting(str(ROOT)), "prompt": host.prompt_setting(str(ROOT))}
+    return {"query_limit": host.query_setting(str(ROOT)), "auto_title": host.auto_title_setting(str(ROOT)), "prompt": host.prompt_setting(str(ROOT)), "claude_code": host.claude_code_setting(str(ROOT))}
 
 
 def print_chat_settings(data):
@@ -7531,6 +7532,50 @@ def do_chat_auto_title(*, value):
         return 1
     print(f"  Updated:   .env ({host.AUTO_TITLE_KEY}={value})")
     print("  It takes effect at the chat's next start: python sdp.py chat stop, then python sdp.py chat start. Nothing was restarted.")
+    return 0
+
+
+def cmd_chat_claude_code(args):
+    """Without a flag, show the installed Claude Code version and the version the deployment was tested with; with `--install VERSION`, install that version (`do_chat_claude_code`)."""
+    host = _chat_host()
+    if args.version is None:
+        setting = host.claude_code_setting(str(ROOT))
+        print()
+        if setting["problem"]:
+            print(f"  Error: {setting['problem']}.")
+        else:
+            print(f"  Installed Claude Code: {setting['installed'] or 'none'}{'' if setting['installed'] else ' (a claude-code chat does not start without one)'}")
+        print(f"  Tested with: {setting['tested']} (the gateway's model ids and anthropic-beta values were measured with it)")
+        if setting["installed"] and setting["installed"] != setting["tested"]:
+            print("  Warning: the installed version is not the tested one: it may send a model id the gateway refuses or an anthropic-beta value the gateway drops.")
+        print(f"  Install a version: python sdp.py chat claude-code --install stable|latest|<x.y.z> (downloaded from {host.CLAUDE_CODE_RELEASES} and checked against its release manifest); a running chat uses it from its next turn on.")
+        print()
+        return 1 if setting["problem"] else 0
+    try:
+        return do_chat_claude_code(version=args.version)
+    except ActionError as error:
+        print(f"  Error: {error.message}. Nothing was installed.")
+        return error.exit_code
+
+
+def do_chat_claude_code(*, version):
+    """`chat claude-code --install VERSION`: download Claude Code `version` (`stable`, `latest` or an exact version) on this machine, check it against the release manifest and store it under `.sdp/chat/claude-code/`, then make it the version in use and remove the other versions (`chat_host.install_claude_code`; a failure at any step installs nothing and leaves the version in use as it was; an earlier version that cannot be removed is a warning). Restarts nothing: the chat's sandbox sees the folder read-only and uses the new version from its next turn on. Asks nothing; returns the exit code. Raises ActionError, before anything is fetched, for a version that is not `stable`, `latest` or an exact version."""
+    host = _chat_host()
+    if not host.is_claude_code_request(version):
+        raise ActionError("the version must be stable, latest or an exact version such as 2.1.328")
+    try:
+        installed, previous, problems = host.install_claude_code(str(ROOT), version)
+    except host.Refused as refusal:
+        print(f"  Error: {refusal.message}.")
+        return 1
+    said = "" if installed == version else f" (the {version} version now)"
+    print(f"  Installed: Claude Code {installed}{said} in {host.CLAUDE_CODE_FOLDER}, checked against its release manifest (size and SHA-256).")
+    print(f"  In use: {installed}" + (f" (was {previous})." if previous and previous != installed else "."))
+    for line in problems:
+        print(f"  Warning: an earlier version was not removed: {line}")
+    if installed != host.CLAUDE_CODE_VERSION:
+        print(f"  Warning: this deployment was tested with Claude Code {host.CLAUDE_CODE_VERSION}: another version may send a model id the gateway refuses or an anthropic-beta value the gateway drops.")
+    print("  A running chat uses it from its next turn on; nothing was restarted.")
     return 0
 
 
@@ -7643,12 +7688,12 @@ class _ChatPromptFlag(argparse.Action):
 
 
 def cmd_chat_unsetup(args):
-    """Remove the chat's images, settings and credential after a confirmation; all chats and their files only after a second one."""
+    """Remove the chat's images, settings, credential and installed Claude Code after a confirmation; all chats and their files only after a second one."""
     from social_data_pipeline.setup.utils import ask_bool
 
     return _chat_host().cmd_unsetup(
         ROOT,
-        lambda: ask_bool("Remove the chat's images, settings and credential?", default=False, tag="chat_unsetup_confirm"),
+        lambda: ask_bool("Remove the chat's images, settings, credential and installed Claude Code?", default=False, tag="chat_unsetup_confirm"),
         lambda: ask_bool("Also delete all chats and their files (.sdp/chat/work)?", default=False, tag="chat_unsetup_work"),
     )
 
@@ -7964,13 +8009,17 @@ def build_parser():
     chat_auto_title_p.add_argument("value", nargs="?", default=None, choices=("on", "off"), help="on or off; without it, the setting in force is shown")
     chat_auto_title_p.set_defaults(func=cmd_chat_auto_title)
 
+    chat_claude_code_p = chat_sub.add_parser("claude-code", help="Show the installed Claude Code version and the version the deployment was tested with, or install a version (downloaded on this machine, checked against the release manifest, used by the chat from its next turn on)")
+    chat_claude_code_p.add_argument("--install", dest="version", default=None, metavar="VERSION", help="stable, latest or an exact version such as 2.1.328; without it, the versions are shown")
+    chat_claude_code_p.set_defaults(func=cmd_chat_claude_code)
+
     chat_prompt_p = chat_sub.add_parser("prompt", help="Show or set the starting prompt of new chats: its instructions and its queue instructions (the deployment's facts are always added); new chats use a change at once, chats already made keep theirs, nothing is restarted")
     chat_prompt_p.add_argument("--instructions-file", dest="instructions", action=_ChatPromptFlag, default=None, metavar="PATH", help="Set the instructions from this UTF-8 text file (at most 10,000 bytes; Windows line endings are read as Unix ones); without it the instructions in force are kept")
     chat_prompt_p.add_argument("--queue-file", dest="queue", action=_ChatPromptFlag, default=None, metavar="PATH", help="Set the queue instructions (given to the assistant only when the query queue is attached) from this UTF-8 text file, by the same rule; without it the queue instructions in force are kept")
     chat_prompt_p.add_argument("--reset", action=_ChatPromptFlag, nargs=0, default=False, help="Remove the saved prompt: new chats get the built-in one (no error when none is saved); cannot go with a file flag")
     chat_prompt_p.set_defaults(func=cmd_chat_prompt)
 
-    chat_unsetup_p = chat_sub.add_parser("unsetup", help="Remove the chat's images, settings and credential (and, if asked, all chats)")
+    chat_unsetup_p = chat_sub.add_parser("unsetup", help="Remove the chat's images, settings, credential and installed Claude Code (and, if asked, all chats)")
     chat_unsetup_p.set_defaults(func=cmd_chat_unsetup)
 
     return parser

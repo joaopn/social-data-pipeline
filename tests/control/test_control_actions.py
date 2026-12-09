@@ -56,6 +56,7 @@ ACTIONS = {
     "chat.query_limit": "do_chat_query_limit",
     "chat.auto_title": "do_chat_auto_title",
     "chat.prompt": "do_chat_prompt",
+    "chat.claude_code": "do_chat_claude_code",
 }
 
 # The private parameter an action has for each thing its command asks on the terminal.

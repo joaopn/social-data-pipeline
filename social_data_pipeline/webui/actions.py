@@ -32,6 +32,7 @@ HF_DATASET_PART = r"[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,94}[A-Za-z0-9_])?"
 HF_DATASET_PATTERN = HF_DATASET_PART + "/" + HF_DATASET_PART
 HF_SQL_TYPES = ("text", "integer", "bigint", "float", "boolean")
 RUN_ID_PATTERN = r"r[0-9]{8}T[0-9]{6}-[0-9a-f]{6}|live-[0-9a-f]{12}"
+CLAUDE_CODE_VERSION_PATTERN = r"stable|latest|[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}"
 VALID_PROFILES = ("parse", "lingua", "ml", "postgres_ingest", "postgres_ml", "mongo_ingest", "sr_ingest", "sr_ml")
 DATABASES = ("postgres", "mongo", "starrocks")
 SERVICES = ("postgres", "mongo", "starrocks", "postgres-mcp", "mongo-mcp", "starrocks-mcp", "jobs")
@@ -84,7 +85,7 @@ RECORD_KEY_PATTERN = r"[a-z][a-z0-9_]{0,63}"
 CONTAINER_KINDS = ("list", "map", "record")
 MAP_KEY_KINDS = ("name", "enum")
 # The kinds whose value a form posts as one text (the others are containers, or a box: `bool`).
-TEXT_KINDS = ("enum", "name", "source", "filter", "secret", "run_id", "hf_dataset", "path", "text")
+TEXT_KINDS = ("enum", "name", "source", "filter", "secret", "run_id", "hf_dataset", "claude_code_version", "path", "text")
 # A form name: a top-level input and its bracketed segments (at most five: a container's depth is at most four, and a list's remove box adds one).
 FORM_NAME = re.compile(r"([a-z][a-z0-9_]{0,63})((?:\[[^\[\]]{1,64}\]){1,5})")
 FORM_SEGMENT = re.compile(r"\[([^\[\]]{1,64})\]")
@@ -128,7 +129,7 @@ class Hidden:
 
 @dataclass(frozen=True)
 class Input:
-    """One input of an action: its kind (`enum`, `bool`, `name`, `source`, `filter`, `secret`, `run_id`, `int`; for the setup verbs `path`, `port`, `text`, `list`, `map` and `record`; for the scheduler's entries also `job_id`, `digest`, `by`, `reason`, `target`, `opt_bool` and `opt_int`), whether a request must carry it, the choices of an `enum`, the bounds of an `int`, the label a page shows, and what the input left out means when that is worth saying.
+    """One input of an action: its kind (`enum`, `bool`, `name`, `source`, `filter`, `secret`, `run_id`, `int`, `claude_code_version`; for the setup verbs `path`, `port`, `text`, `list`, `map` and `record`; for the scheduler's entries also `job_id`, `digest`, `by`, `reason`, `target`, `opt_bool` and `opt_int`), whether a request must carry it, the choices of an `enum`, the bounds of an `int`, the label a page shows, and what the input left out means when that is worth saying.
 
     The setup kinds take: `path` max_bytes (UTF-8 bytes, default 4096); `port` nothing (1024 to 65535); `text` max_bytes and multiline; `list` item (an Input), max_items and unique; `map` key (an Input of kind `name` or `enum`), item (the values' Input) and max_items; `record` fields (a dict of a lower-case identifier to an Input, each with its own `required`). A malformed one raises when the table is built.
     """
@@ -614,6 +615,14 @@ AUTO_TITLE_SENTENCE = (
 )
 
 
+# What `chat claude-code --install VERSION` does (`sdp.py` `do_chat_claude_code`, `chat_host.install_claude_code`), and how the sandbox takes it (`chat_host.sandbox_arguments`, `chat/claude.py` `installed_binary`).
+CLAUDE_CODE_SENTENCE = (
+    "It downloads that Claude Code version on the host from the vendor's release site (a channel is first resolved to its version there), checks its size and SHA-256 against the release manifest, stores it under .sdp/chat/claude-code/ and only then makes it the version in use; a failure at any step installs nothing and leaves the version in use as it was. "
+    "The other versions stored there are then removed. It restarts nothing: the chat's sandbox sees that folder read-only and uses the new version from its next turn on (a turn that runs keeps the version it started with). "
+    "The gateway's lists of model ids and anthropic-beta values were measured with the tested version: another version may send a model id the gateway refuses or a header it drops."
+)
+
+
 # What `chat prompt` does (`sdp.py` `do_chat_prompt`, `chat_host.save_prompt`, `reset_prompt`), and what the runner does with the file (`chat/runner.py` `_op_chat_new`, `_turn`).
 CHAT_PROMPT_SENTENCE = (
     "It writes the deployment's starting prompt to .sdp/chat/prompt/prompt.json in one step (a reset removes that file instead, and new chats get the built-in prompt). "
@@ -666,7 +675,7 @@ TABLE = _table(
     Action("db.index_targets", "read", "The tables, columns and indexes of a source in one database", {"source": _SOURCE, "db": Input("enum", "Database", required=True, choices=DATABASES)}, form="python sdp.py db index-targets --source=<name> --db=<database>"),
     Action("db.settings", "read", "The current answers of the database setup", form="python sdp.py db settings"),
     Action("source.settings", "read", "The current answers of a source's setup", {"name": _SOURCE}, form="python sdp.py source settings <name>"),
-    Action("chat.settings", "read", "The chat's settings for the whole deployment (the read-only query limit, generated chat titles, the starting prompt of new chats)", form="python sdp.py chat settings"),
+    Action("chat.settings", "read", "The chat's settings for the whole deployment (the read-only query limit, generated chat titles, the starting prompt of new chats, the installed and the tested Claude Code version)", form="python sdp.py chat settings"),
     # ── write ──
     Action(
         "run.start", "write", "Start a pipeline run",
@@ -695,6 +704,12 @@ TABLE = _table(
         {"value": Input("enum", "Generated chat titles", required=True, choices=AUTO_TITLE_CHOICES)},
         form="python sdp.py chat auto-title on|off", command=lambda fields: _command("chat", "auto-title", _q(fields["value"])),
         also=lambda fields: AUTO_TITLE_SENTENCE,
+    ),
+    Action(
+        "chat.claude_code", "write", "Install a Claude Code version",
+        {"version": Input("claude_code_version", "Claude Code version", required=True)},
+        form="python sdp.py chat claude-code --install stable|latest|<x.y.z>", command=lambda fields: _command("chat", "claude-code", "--install=" + _q(fields["version"])),
+        also=lambda fields: CLAUDE_CODE_SENTENCE,
     ),
     # ── step-up ──
     Action(
@@ -934,6 +949,8 @@ def _value_is_valid(spec, value):
         return is_run_id(value)
     if kind == "hf_dataset":
         return is_hf_dataset(value)
+    if kind == "claude_code_version":
+        return re.fullmatch(CLAUDE_CODE_VERSION_PATTERN, value) is not None
     if kind == "job_id":
         return is_job_id(value)
     if kind == "digest":

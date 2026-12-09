@@ -801,7 +801,7 @@ chat_work_cap:
   default: "10"
 
 chat_unsetup_confirm:
-  prompt: "Remove the chat's images, settings and credential?"
+  prompt: "Remove the chat's images, settings, credential and installed Claude Code?"
   explain: Confirmation before `sdp chat unsetup` removes anything.
   default: "no"
 

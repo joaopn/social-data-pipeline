@@ -48,6 +48,11 @@ ACCEPTED = [
     (types.Secret(), "../etc/passwd"),
     (types.Secret(), "x" * 1024),
     (types.Secret(max_len=4), "abcd"),
+    (types.ClaudeCodeVersion(), "stable"),
+    (types.ClaudeCodeVersion(), "latest"),
+    (types.ClaudeCodeVersion(), "2.1.328"),
+    (types.ClaudeCodeVersion(), "0.0.0"),
+    (types.ClaudeCodeVersion(), "999999.999999.999999"),
 ]
 
 REFUSED = [
@@ -128,6 +133,26 @@ REFUSED = [
     (types.Secret(), b"pw"),
     (types.Secret(), 5),
     (types.Secret(), None),
+    # A Claude Code version is joined into the release site's addresses: only the two channels and three plain numbers pass.
+    (types.ClaudeCodeVersion(), ""),
+    (types.ClaudeCodeVersion(), " stable"),
+    (types.ClaudeCodeVersion(), "stable "),
+    (types.ClaudeCodeVersion(), "stable\n"),
+    (types.ClaudeCodeVersion(), "2.1.328\n"),
+    (types.ClaudeCodeVersion(), "2.1.328\u2028"),
+    (types.ClaudeCodeVersion(), "-2.1.328"),
+    (types.ClaudeCodeVersion(), "--install"),
+    (types.ClaudeCodeVersion(), "Stable"),
+    (types.ClaudeCodeVersion(), "stable/../x"),
+    (types.ClaudeCodeVersion(), "2.1"),
+    (types.ClaudeCodeVersion(), "2.1.328.1"),
+    (types.ClaudeCodeVersion(), "v2.1.328"),
+    (types.ClaudeCodeVersion(), "2.1.x"),
+    (types.ClaudeCodeVersion(), "2.1.\u0663"),
+    (types.ClaudeCodeVersion(), "1234567.1.1"),
+    (types.ClaudeCodeVersion(), "1" * 10000 + ".1.1"),
+    (types.ClaudeCodeVersion(), None),
+    (types.ClaudeCodeVersion(), 2),
 ]
 
 
@@ -269,6 +294,7 @@ class TestStringLayers:
             "RunId": (True, False),
             "Secret": (True, True),
             "HfDatasetId": (True, False),
+            "ClaudeCodeVersion": (True, False),
             "Path": (True, False),
             "Port": (False, False),
             "Text": (False, False),

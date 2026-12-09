@@ -24,7 +24,7 @@ from social_data_pipeline.control import errors, types, verbs
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # The type classes a socket input may use, written out here on purpose: adding a type to the package does not widen this set.
-ALLOWED_TYPE_NAMES = {"Bool", "IntRange", "Enum", "Name", "FileFilter", "ConfiguredSource", "RunId", "Secret", "HfDatasetId", "Path", "Port", "Text", "ListOf", "MapOf", "Record"}
+ALLOWED_TYPE_NAMES = {"Bool", "IntRange", "Enum", "Name", "FileFilter", "ConfiguredSource", "RunId", "Secret", "HfDatasetId", "ClaudeCodeVersion", "Path", "Port", "Text", "ListOf", "MapOf", "Record"}
 # The wide types (a host path, any port, free text), and every (verb, field) that uses one, also nested in a container. Each entry is a decision of the maintainer (any path and any port with the management password); a setup unit adds its own here when it lists the input.
 WIDE_TYPE_NAMES = {"Path", "Port", "Text"}
 WIDE_INPUTS = {
@@ -85,6 +85,7 @@ CLASSIFICATION = {
     "chat.query_limit": ("step_up", True),
     "chat.auto_title": ("write", True),
     "chat.prompt": ("write", True),
+    "chat.claude_code": ("write", True),
 }
 
 # The wide inputs that may sit on a write verb (no management password again): decided with the maintainer, one by one.
@@ -156,6 +157,7 @@ def _valid_value(kind):
         types.RunId: "r20261121T101500-0a1b2c",
         types.Secret: "correct horse",
         types.HfDatasetId: "org/dataset",
+        types.ClaudeCodeVersion: "stable",
         types.Path: "data/x",
         types.Port: 8080,
         types.Text: "x",

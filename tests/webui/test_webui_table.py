@@ -19,7 +19,7 @@ from social_data_pipeline.webui import actions
 
 SECRET = "made-up-db-admin-pw-77e1"
 KIND_OF_TYPE = {
-    types.Enum: "enum", types.Bool: "bool", types.Name: "name", types.ConfiguredSource: "source", types.FileFilter: "filter", types.Secret: "secret", types.RunId: "run_id", types.IntRange: "int", types.HfDatasetId: "hf_dataset",
+    types.Enum: "enum", types.Bool: "bool", types.Name: "name", types.ConfiguredSource: "source", types.FileFilter: "filter", types.Secret: "secret", types.RunId: "run_id", types.IntRange: "int", types.HfDatasetId: "hf_dataset", types.ClaudeCodeVersion: "claude_code_version",
     types.Path: "path", types.Port: "port", types.Text: "text", types.ListOf: "list", types.MapOf: "map", types.Record: "record",
 }
 
@@ -64,7 +64,7 @@ def test_every_entry_is_a_verb_of_the_registry_with_its_class_and_inputs():
         "db.setup", "db.settings",
         "db.index_targets", "db.create_indexes",
         "source.configure", "source.add_classifiers", "source.settings",
-        "chat.settings", "chat.query_limit", "chat.auto_title", "chat.prompt",
+        "chat.settings", "chat.query_limit", "chat.auto_title", "chat.prompt", "chat.claude_code",
     }
     for action in verb_entries:
         verb = verbs.VERBS[action.name]
@@ -110,6 +110,7 @@ def test_the_patterns_and_choices_are_the_registrys():
     """Bug class: a literal copy of a pattern or a list that drifted: names the broker refuses offered as links or accepted in forms, or names it takes refused."""
     assert actions.FILE_FILTER_PATTERN == types.FILE_FILTER_PATTERN
     assert actions.RUN_ID_PATTERN == types.RUN_ID_PATTERN
+    assert actions.CLAUDE_CODE_VERSION_PATTERN == types.CLAUDE_CODE_VERSION_PATTERN
     assert (actions.HF_DATASET_PART, actions.HF_DATASET_PATTERN, actions.HF_SQL_TYPES) == (types.HF_DATASET_PART, types.HF_DATASET_PATTERN, verbs.HF_SQL_TYPES)
     assert (actions.VALID_PROFILES, actions.DATABASES, actions.SERVICES, actions.ERROR_LOG_PROFILES) == (verbs.VALID_PROFILES, verbs.DATABASES, verbs.SERVICES, verbs.ERROR_LOG_PROFILES)
     assert actions.RUN_LOGS_MIN_LIMIT == broker_server.redact.MIN_PIECE_BYTES
@@ -240,6 +241,8 @@ COMMAND_CASES = [
     ("chat.auto_title", {"value": "on"}),
     ("chat.auto_title", {"value": "off"}),
     ("chat.prompt", {"reset": True}),
+    ("chat.claude_code", {"version": "stable"}),
+    ("chat.claude_code", {"version": "2.1.328"}),
 ]
 
 

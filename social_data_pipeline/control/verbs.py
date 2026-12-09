@@ -15,6 +15,7 @@ from social_data_pipeline.control.errors import InputError, UnknownVerb, VerbNot
 # `Field` lives in `types` (a Record's keys are Fields too) and is used here as `verbs.Field`.
 from social_data_pipeline.control.types import (
     Bool,
+    ClaudeCodeVersion,
     ConfiguredSource,
     Enum,
     Field,
@@ -612,6 +613,15 @@ VERBS = _registry(
         socket_enabled=True,
         note="Writes CHAT_AUTO_TITLE to .env; the chat's sandbox takes it at its next start, nothing is restarted.",
         action="do_chat_auto_title",
+    ),
+    Verb(
+        name="chat.claude_code", cls="write", cli=("chat", "claude-code"),
+        # Without `version` the command only shows the versions, which `chat.settings` reads: the socket always installs one.
+        cli_inputs={"version"},
+        socket_inputs={"version": Field(ClaudeCodeVersion(), required=True)},
+        socket_enabled=True,
+        note="Downloads Claude Code on the host, checks it against the release manifest, stores it under .sdp/chat/claude-code/ and makes it the version in use; the chat's sandbox uses it from its next turn on, nothing is restarted.",
+        action="do_chat_claude_code",
     ),
     Verb(
         name="chat.prompt", cls="write", cli=("chat", "prompt"),

@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import stat
 import subprocess
 import sys
@@ -213,12 +212,12 @@ def test_setup_saves_the_answers_and_prints_the_summary(root, docker, capsys):
     """Bug class: the address or model of the endpoint lost, a summary that leaves out what was set up, or one that claims the chat runs."""
     assert set_up(root, OPENAI)[0] == 0
     saved = json.loads((root / CHAT / "config.json").read_text())
-    assert saved == {"backend": "openai-compatible", "upstream": "https://openrouter.ai/api/v1", "model": "vendor/model-1.5", "work_cap_gib": 25, "claude_code_version": host.CLAUDE_CODE_VERSION}
+    assert saved == {"backend": "openai-compatible", "upstream": "https://openrouter.ai/api/v1", "model": "vendor/model-1.5", "work_cap_gib": 25}
     out = capsys.readouterr().out
     for text in ("openai-compatible", "https://openrouter.ai/api/v1", "vendor/model-1.5", "25 GiB", "Set up. Start the chat with `python sdp.py chat start`.", host.CHAT_WINDOW):
         assert text in out
     assert set_up(root, ["claude-code", False, "10"])[0] == 0
-    assert json.loads((root / CHAT / "config.json").read_text()) == {"backend": "claude-code", "work_cap_gib": 10, "claude_code_version": host.CLAUDE_CODE_VERSION}
+    assert json.loads((root / CHAT / "config.json").read_text()) == {"backend": "claude-code", "work_cap_gib": 10}
     out = capsys.readouterr().out
     assert "claude setup-token" in out and "YOUR Claude subscription, under the vendor's terms for it" in out
 
@@ -300,11 +299,10 @@ def test_a_failed_build_is_said_and_the_settings_stay(root, docker):
     assert (root / CHAT / "config.json").exists()
 
 
-def test_the_pinned_version_is_the_dockerfiles():
-    """Bug class: the version saved in the settings drifting from the one the image installs."""
+def test_the_sandbox_image_bundles_no_claude_code():
+    """Bug class: a Claude Code baked into the image again, which would run instead of the version the operator installed or hide that none is installed."""
     text = (REPO_ROOT / "Dockerfile.sandbox").read_text()
-    assert re.findall(r"^ARG CLAUDE_CODE_VERSION=(\S+)$", text, re.M) == [host.CLAUDE_CODE_VERSION]
-    assert "sha256sum -c" in text
+    assert "claude-code-releases" not in text and "/usr/local/bin/claude" not in text and "CLAUDE_CODE_VERSION" not in text
 
 
 def test_setup_refuses_a_deployment_folder_docker_cannot_mount(tmp_path, docker):
@@ -323,6 +321,9 @@ def with_a_chat(root):
     set_up(root)
     (root / CHAT / "work" / "chat-1").mkdir()
     (root / CHAT / "work" / "chat-1" / "notes.txt").write_text("a chat's file\n")
+    (root / CHAT / "claude-code" / "2.1.328").mkdir(parents=True)
+    (root / CHAT / "claude-code" / "2.1.328" / "claude").write_bytes(b"installed")
+    (root / CHAT / "claude-code" / "current").write_text("2.1.328\n")
 
 
 def test_unsetup_with_the_default_answer_removes_nothing(root, docker, capsys):
@@ -332,13 +333,13 @@ def test_unsetup_with_the_default_answer_removes_nothing(root, docker, capsys):
     asked = []
     assert host.cmd_unsetup(root, lambda: False, lambda: asked.append(1) or True) == 0
     assert docker.calls == [] and asked == []
-    assert sorted(p.name for p in (root / CHAT).iterdir()) == ["config.json", "credential", "prompt", "socket", "work"]
+    assert sorted(p.name for p in (root / CHAT).iterdir()) == ["claude-code", "config.json", "credential", "prompt", "socket", "work"]
     out = capsys.readouterr().out
     assert "sdp-gateway and sdp-sandbox" in out and "Nothing was removed." in out
 
 
 def test_unsetup_removes_exactly_what_it_says_and_keeps_the_chats(root, docker, capsys):
-    """Bug class: the chats deleted with the settings although the operator kept them, or the credential left behind."""
+    """Bug class: the chats deleted with the settings although the operator kept them, or the credential or the installed Claude Code left behind."""
     with_a_chat(root)
     docker.calls.clear()
     assert host.cmd_unsetup(root, lambda: True, lambda: False) == 0

@@ -36,7 +36,7 @@ Click **Add source** at the top right. It asks the questions of `python sdp.py s
 
 Then put the dumps in the dumps folder you chose, for Reddit by default `data/dumps/reddit/submissions/` and `data/dumps/reddit/comments/`. This is a file copy outside the browser. A Hugging Face dataset needs no copy: **Download now** on **Review** downloads it.
 
-![The Add source wizard at its Files step: the name, the data types, the four folders, the file format and the profiles to configure](../assets/webui/add-source.png)
+![The step What happens to it (here while reconfiguring the reddit source): switches for parse, language detection, content classification and the databases, beside the source's execution graph and the list of what will run](../assets/webui/add-source.png)
 
 ## Confirm an action
 
@@ -54,7 +54,7 @@ Open **Databases → Servers** and click **Start it now** on the card of a stopp
 
 Open the source in **Sources** (or click **Run a profile…**) and stay on its **Graph** tab. Under the source's execution graph, each profile has a small form: run `parse`, then optionally `lingua` and `ml`, then the ingest profile of your database (`sr_ingest`, `mongo_ingest` or `postgres_ingest`). When the source has `lingua`, run it before the ingest: by default the ingest loads only lingua's output, so the language columns land in the main table.
 
-![The reddit source's Pipeline tab: dumps, parse, lingua and ml, then sr_ingest running into StarRocks](../assets/webui/source-pipeline.png)
+![The reddit source's Graph tab: its files, parse and lingua done, and sr_ingest running into StarRocks](../assets/webui/source-pipeline.png)
 
 Once a run is started, the outcome links to its run page, which follows the run's output as it goes. **Cancel this run** stops it. **Runs** lists every run.
 

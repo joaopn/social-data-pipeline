@@ -288,6 +288,30 @@ def load_source_config(source_name):
     return config
 
 
+# Map override filenames to profile names: a profile is set up for a source exactly when its file exists.
+SOURCE_PROFILE_FILES = {
+    "parse.yaml": "parse",
+    "lingua.yaml": "lingua",
+    "ml.yaml": "ml",
+    "postgres.yaml": "postgres_ingest",
+    "postgres_ml.yaml": "postgres_ml",
+    "mongo.yaml": "mongo_ingest",
+    "starrocks.yaml": "sr_ingest",
+    "sr_ml.yaml": "sr_ml",
+}
+
+
+def remove_unwritten_profile_files(source_dir, written):
+    """Move each profile file in `source_dir` that is not among the paths just `written` to its `.bak` (the backup name write_files uses), so its profile is no longer set up for the source; say so for each."""
+    written_names = {Path(path).name for path in written}
+    for filename, profile in SOURCE_PROFILE_FILES.items():
+        path = source_dir / filename
+        if filename not in written_names and path.exists():
+            backup = path.with_suffix(path.suffix + ".bak")
+            path.replace(backup)
+            print(f"  Removed:   {path.relative_to(ROOT)} (kept as {backup.name}): {profile} is no longer set up for this source")
+
+
 def get_source_profiles(source_name):
     """Determine which profiles a source has configured.
 
@@ -297,20 +321,8 @@ def get_source_profiles(source_name):
     if not source_dir.exists():
         return []
 
-    # Map override filenames to profile names
-    file_to_profile = {
-        "parse.yaml": "parse",
-        "lingua.yaml": "lingua",
-        "ml.yaml": "ml",
-        "postgres.yaml": "postgres_ingest",
-        "postgres_ml.yaml": "postgres_ml",
-        "mongo.yaml": "mongo_ingest",
-        "starrocks.yaml": "sr_ingest",
-        "sr_ml.yaml": "sr_ml",
-    }
-
     profiles = []
-    for filename, profile in file_to_profile.items():
+    for filename, profile in SOURCE_PROFILE_FILES.items():
         if (source_dir / filename).exists():
             profiles.append(profile)
 

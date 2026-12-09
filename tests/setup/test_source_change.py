@@ -269,6 +269,20 @@ def test_the_read_never_holds_a_secret_and_prints_nothing(tmp_path, monkeypatch,
     assert capsys.readouterr().out == ""
 
 
+def test_a_profile_left_out_of_a_reconfigure_is_no_longer_set_up(tmp_path, monkeypatch, capsys):
+    """Bug class: a profile left out of a reconfigure keeping its file, so the source still counts it as set up (its profiles are read from which files exist)."""
+    root = _project(tmp_path / "project")
+    _add(monkeypatch, root, HW_NONE, **FORUM)
+    lingua = (root / "config/sources/forum/lingua.yaml").read_bytes()
+
+    assert sdp.do_source_configure(name="forum", profiles=["parse", "sr_ingest"]) == 0
+
+    files = _files(root, "forum")
+    assert "lingua.yaml" not in files and files["lingua.yaml.bak"] == lingua
+    assert utils.get_source_profiles("forum") == ["parse", "sr_ingest"]
+    assert "lingua is no longer set up for this source" in capsys.readouterr().out
+
+
 # ── refusals ────────────────────────────────────────────────────────────────
 
 

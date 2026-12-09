@@ -43,7 +43,7 @@ def configure_source(answers, hw=None):
     """Check `answers`, then write the source's files as `source configure <name>` does (see the module); print what is done. Returns the exit code; raises Refused before anything is written, a folder of another source included (the source's own folders are its own)."""
     db_setup = _db_setup()
     name = answers["name"]
-    _source_folder(name)
+    folder = _source_folder(name)
     hw = utils.detect_hardware() if hw is None else hw
     try:
         settings, classifier_settings, reddit_answers = source_add.build(answers, hw, db_setup, reconfigure=True)
@@ -60,6 +60,7 @@ def configure_source(answers, hw=None):
     print(f"\n  Reconfiguring source: {name}", flush=True)
     source.print_summary(settings, files)
     utils.write_files(files)
+    utils.remove_unwritten_profile_files(folder, [path for path, _ in files])
     _token(classifier_settings)
     if reddit_yaml is not None:
         reddit.apply_overrides_to_platform_yaml(name, reddit_yaml)

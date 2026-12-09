@@ -1,0 +1,37 @@
+# The GPU worker (python -m social_data_pipeline.worker): it runs on the GPU machine with the shared folder and that machine's Docker socket mounted, takes classifier runs from its folder in the shared folder and builds and runs the GPU image there.
+# It holds no NVIDIA layer: the GPU image is built on the worker's machine from the copy of Dockerfile.gpu, requirements-gpu.txt, social_data_pipeline/ and config/ kept in /app. It runs as the uid given by `docker run --user`, with the Docker group added; it needs no root.
+FROM python:3.13-slim
+ENV PYTHONUNBUFFERED=1
+ENV PYTHONDONTWRITEBYTECODE=1
+# A failure anywhere in a pipe fails the step.
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
+# The Docker client only, from Docker's static release at a pinned version: the archive is downloaded, checked against the SHA-256 written here before anything in it is unpacked, and only its `docker` binary is installed (no daemon, no buildx: `docker build` uses the classic builder, which Docker 29 still has). The sums are of docker-29.5.3.tgz for x86_64 and aarch64 as download.docker.com served them when the version was pinned (Docker publishes no sums for these archives; the unpacked client reports the commit of the 29.5.3 release); another version needs its own sums, and an architecture without a sum fails the build.
+ARG DOCKER_CLI_VERSION=29.5.3
+RUN case "$(dpkg --print-architecture)" in \
+        amd64) arch=x86_64; sum=34eea64e9c3435f5af1b760827a56a561cd67fc2d6e9cd1813b8bb1e3ff7930b ;; \
+        arm64) arch=aarch64; sum=02eea44490f1f39ce340fe0bc74124002d957bacaa574d66345fbb353381362d ;; \
+        *) echo "Dockerfile.worker: no SHA-256 of the Docker client is recorded for the architecture $(dpkg --print-architecture) (only amd64 and arm64): the build stops rather than install it unchecked" >&2; exit 1 ;; \
+    esac \
+    && mkdir -m 0700 /tmp/docker-download \
+    && { python -c "import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], sys.argv[2])" "https://download.docker.com/linux/static/stable/$arch/docker-$DOCKER_CLI_VERSION.tgz" /tmp/docker-download/docker.tgz \
+         || { echo "Dockerfile.worker: the Docker client $DOCKER_CLI_VERSION for $arch could not be downloaded from download.docker.com" >&2; exit 1; }; } \
+    && { echo "$sum  /tmp/docker-download/docker.tgz" | sha256sum -c - \
+         || { echo "Dockerfile.worker: the downloaded Docker $DOCKER_CLI_VERSION archive for $arch is not the one measured when it was pinned (its SHA-256 differs): the build stops" >&2; exit 1; }; } \
+    && tar -xzf /tmp/docker-download/docker.tgz -C /tmp/docker-download docker/docker \
+    && install -m 0755 /tmp/docker-download/docker/docker /usr/local/bin/docker \
+    && rm -rf /tmp/docker-download \
+    && docker --version | grep -qx "Docker version $DOCKER_CLI_VERSION, build [0-9a-f]*"
+
+# PyYAML: the worker checks names with the control package, whose setup helpers need it.
+RUN pip install --no-cache-dir "pyyaml>=6.0"
+
+WORKDIR /app
+COPY Dockerfile.gpu requirements-gpu.txt ./
+COPY social_data_pipeline/ ./social_data_pipeline/
+COPY config/ ./config/
+RUN chmod -R a+rX /app
+
+# Nobody by default; the worker is started with --user <uid>:<gid> --group-add <docker group>.
+USER 65534:65534
+ENTRYPOINT ["python", "-m", "social_data_pipeline.worker"]

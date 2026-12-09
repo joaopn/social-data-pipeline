@@ -675,6 +675,7 @@ TABLE = _table(
     Action("db.index_targets", "read", "The tables, columns and indexes of a source in one database", {"source": _SOURCE, "db": Input("enum", "Database", required=True, choices=DATABASES)}, form="python sdp.py db index-targets --source=<name> --db=<database>"),
     Action("db.settings", "read", "The current answers of the database setup", form="python sdp.py db settings"),
     Action("source.settings", "read", "The current answers of a source's setup", {"name": _SOURCE}, form="python sdp.py source settings <name>"),
+    Action("source.classifiers", "read", "The GPU classifiers the base configuration defines", form="python sdp.py source classifiers"),
     Action("chat.settings", "read", "The chat's settings for the whole deployment (the read-only query limit, generated chat titles, the starting prompt of new chats, the installed and the tested Claude Code version)", form="python sdp.py chat settings"),
     # ── write ──
     Action(

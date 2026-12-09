@@ -49,6 +49,7 @@ SUBCOMMANDS = [
     ["source", "hf-inspect", "--help"],
     ["source", "configure", "--help"],
     ["source", "add-classifiers", "--help"],
+    ["source", "classifiers", "--help"],
     ["source", "remove", "--help"],
     ["source", "list", "--help"],
     ["source", "status", "--help"],

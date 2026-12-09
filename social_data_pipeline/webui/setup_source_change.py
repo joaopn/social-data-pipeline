@@ -1,6 +1,6 @@
 """Reconfigure… and Add classifiers… on a source's page (`sdp source configure <name>`, `sdp source add-classifiers <name>`): the Add source wizard (`setup_source`) in another mode, prefilled from the source's current answers. `install(api, ctx)` adds the two routes that start one; `app.create_app` calls it.
 
-- `POST /sources/<name>/reconfigure` and `POST /sources/<name>/add-classifiers` (a plain name, else not found; the form carries nothing but its token) read the source's current answers (`source.settings`), the configured databases (`db.status`) and the sources (`source.list`) in a worker of the pages' bound, keep a wizard in the session with every step's texts made from those answers (`prefill`), and go to its first step: Files for a reconfigure (the origin is the source's), Classifiers for Add classifiers. From there the wizard's own routes serve it, and its confirm makes the pending action of `source.configure` or `source.add_classifiers`.
+- `POST /sources/<name>/reconfigure` and `POST /sources/<name>/add-classifiers` (a plain name, else not found; the form carries nothing but its token) read the source's current answers (`source.settings`), the configured databases (`db.status`), the sources (`source.list`) and, for a reconfigure, the GPU classifiers the base configuration defines (`source.classifiers`; its failure only leaves What happens to it without them) in a worker of the pages' bound, keep a wizard in the session with every step's texts made from those answers (`prefill`), and go to its first step: Files for a reconfigure (the origin is the source's), Classifiers for Add classifiers. From there the wizard's own routes serve it, and its confirm makes the pending action of `source.configure` or `source.add_classifiers`.
 - The read's answer is checked before it is kept (`checked_settings`): its answers must pass the table's check of `source.configure`, its other parts must have their shapes. A source with neither the profile lingua nor ml gets no Add classifiers wizard (the terminal writes nothing for it): the page says to add one with Reconfigure.
 """
 
@@ -77,8 +77,8 @@ def _text(value):
     return str(value)
 
 
-def prefill(settings, mode):
-    """The wizard's kept texts of every step, made from the current answers so that the steps posted unchanged give exactly these answers back. A step with nothing to fill in is left out (its defaults are then the page's)."""
+def prefill(settings, mode, classifiers=()):
+    """The wizard's kept texts of every step, made from the current answers so that the steps posted unchanged give exactly these answers back. A step with nothing to fill in is left out (its defaults are then the page's). A reconfigure's What happens to it has the source's profiles switched on (the classifier results when it has `sr_ml` or `postgres_ml`) and its classifiers ticked; without ml, every classifier offered (`classifiers`, names) is ticked, so that switching ml on takes the terminal's defaults."""
     answers, profiles, platform = settings["answers"], settings["profiles"], settings["platform"]
     raw = {}
 
@@ -104,8 +104,15 @@ def prefill(settings, mode):
         put("files", "parquet_row_group_size", "parquet_row_group_size")
         put("files", "input_format", "input_format")
         put("files", "csv_delimiter", "csv_delimiter")
+        what = raw.setdefault("what", {})
         for profile in profiles:
-            files[f"profiles[{profile}]"] = actions.CHECKED
+            if profile not in setup_source.RESULT_PROFILES.values():
+                what[f"profiles[{profile}]"] = actions.CHECKED
+        ml = "ml" in profiles
+        if any(profile in profiles for profile in setup_source.RESULT_PROFILES.values()):
+            what["results"] = actions.CHECKED
+        for classifier in (answers.get("ml_classifiers") or []) if ml else classifiers:
+            what[f"classifier[{classifier}]"] = actions.CHECKED
         put("files", "parse_workers", "parse_workers")
         if platform == "reddit":
             put_map("fields", "removed", "reddit_removed_fields")
@@ -124,8 +131,10 @@ def prefill(settings, mode):
         put_map("databases", "collection", "mongo_collections")
         for key in ("pg_indexes", "mongo_indexes", "sr_indexes"):
             put_map("databases", key, key)
-    for key in ("remove_strings", "remove_patterns", "gpu_fields", "lingua_workers", "lingua_file_workers", "lingua_batch_size", "gpu_ids", "ml_file_workers", "ml_tokenize_workers", "ml_classifier_batch_size", "ml_classifiers"):
+    for key in ("remove_strings", "remove_patterns", "gpu_fields", "lingua_workers", "lingua_file_workers", "lingua_batch_size", "gpu_ids", "ml_file_workers", "ml_tokenize_workers", "ml_classifier_batch_size"):
         put("classifiers", key, key)
+    if mode == "classifiers":
+        put("classifiers", "ml_classifiers", "ml_classifiers")
     put_box("classifiers", "lingua_low_accuracy")
     put_map("classifiers", "text_columns", "text_columns")
     put_map("classifiers", "scope", "ml_classifier_data_types")
@@ -152,12 +161,18 @@ def install(api, ctx):
             for key, verb, fields in (("settings", "source.settings", {"name": name}), ("status", "db.status", {}), ("list", "source.list", {})):
                 answers[key] = call_broker(lambda: ctx.broker(token=session.token, timeout=limits.read_seconds), lambda made, verb=verb, fields=fields: actions.call(made, verb, fields))
                 if answers[key][0] == "error":
-                    break
+                    return answers
+            if mode == "configure":
+                answers["classifiers"] = call_broker(lambda: ctx.broker(token=session.token, timeout=limits.read_seconds), lambda made: actions.call(made, "source.classifiers", {}))
             return answers
 
         answers = await ctx.pages.run(plan)
         if answers is BUSY_GATE:
             return ctx.frame("busy.html", "sources", session, 503, title="Busy", line="The web UI is busy with other requests: try again in a moment.")
+        read = answers.pop("classifiers", None)
+        if read is not None and read[0] == "error" and session_ends(read[1]):
+            ctx.sessions.forget(session_id)
+            return ctx.to_login(request, why(read[1]), clear_cookie=True)
         for kind, value in answers.values():
             if kind == "error":
                 if session_ends(value):
@@ -175,9 +190,16 @@ def install(api, ctx):
             return ctx.frame("refused.html", "sources", session, 400, title="Nothing to configure", line=NO_CLASSIFIER_PROFILE, field=None, back=back)
         current = {key: settings[key] for key in ("data_types", "profiles", "typed_sr_indexes", "hf_dataset", "hf_token_set", "left_out")}
         current["mongo_collection_strategy"] = settings["answers"].get("mongo_collection_strategy", "per_data_type")
+        classifiers, problem = [], None
+        if read is not None:
+            classifiers, problem = setup_source.classifiers_read(read)
+            # A classifier of the source the base configuration no longer defines stays a box, ticked and marked, so that the operator sees it: the action refuses it until it is unticked.
+            offered = {entry["name"] for entry in classifiers}
+            classifiers = classifiers + [{"name": classifier, "description": "not defined in the base configuration: untick it, or the reconfigure is refused"} for classifier in settings["answers"].get("ml_classifiers") or [] if classifier not in offered]
         state = {
-            "mode": mode, "name": name, "platform": settings["platform"], "raw": prefill(settings, mode),
+            "mode": mode, "name": name, "platform": settings["platform"], "raw": prefill(settings, mode, [entry["name"] for entry in classifiers]),
             "databases": blocks["status"]["configured"], "existing": [row["name"] for row in blocks["list"]["rows"]], "current": current,
+            "classifiers": classifiers, "classifiers_problem": problem,
         }
         wizard = session.work.add_pending(setup_source.MODE_ACTIONS[mode], state, ctx.clock(), weight=setup_source._weight(state), wizard=True)
         if wizard is None:

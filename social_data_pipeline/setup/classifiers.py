@@ -70,9 +70,7 @@ def compute_classifier_defaults(hw, profiles):
     # GPU ML — read defaults from base config (gpu_classifiers.yaml)
     base_ml = {}
     try:
-        base_config_path = CONFIG_DIR / "ml" / "gpu_classifiers.yaml"
-        if base_config_path.exists():
-            base_ml = yaml.safe_load(base_config_path.read_text()) or {}
+        base_ml = read_base_ml_config()
     except Exception:
         pass
 
@@ -81,14 +79,23 @@ def compute_classifier_defaults(hw, profiles):
     d["ml_tokenize_workers"] = min(max(1, cores // 2), 8)
     d["ml_classifier_batch_size"] = base_ml.get("classifier_batch_size", 16)
 
-    # Collect classifier names from base config (top-level keys with dict values that have 'type')
-    base_classifiers = [
-        k for k, v in base_ml.items()
-        if isinstance(v, dict) and "type" in v
-    ]
+    base_classifiers = list(base_gpu_classifiers(base_ml))
     d["ml_classifiers"] = base_classifiers or ["toxic_roberta", "go_emotions"]
 
     return d
+
+
+def read_base_ml_config():
+    """The base GPU classifier configuration, config/ml/gpu_classifiers.yaml, as loaded: {} when the file does not exist. Raises for a file that cannot be read or parsed."""
+    base_config_path = CONFIG_DIR / "ml" / "gpu_classifiers.yaml"
+    if not base_config_path.exists():
+        return {}
+    return yaml.safe_load(base_config_path.read_text()) or {}
+
+
+def base_gpu_classifiers(base_ml):
+    """The GPU classifiers a base configuration (`read_base_ml_config`) defines: its top-level keys whose value is a mapping with a `type`, in the file's order, each with its mapping."""
+    return {k: v for k, v in base_ml.items() if isinstance(v, dict) and "type" in v}
 
 
 # ============================================================================

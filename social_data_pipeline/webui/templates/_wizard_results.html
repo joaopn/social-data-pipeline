@@ -1,0 +1,10 @@
+{#- The switch "Load classifier results" of What happens to it (`setup_source.what_model`: `results`, `results_on`, `ml_on`; `oob` when the redraw sends it again, out of band, because the ml switch changed on Add source). `ml_drawn` keeps the ml switch it was drawn with. Takes `what` as `w`, or `what`. -#}
+{%- set w = w if w is defined else what %}
+{%- if w.results %}
+<div class="tg results" id="results-switch"{% if oob is defined and oob %} hx-swap-oob="true"{% endif %}>
+  <input type="hidden" name="ml_drawn" value="{{ 'yes' if w.ml_on else '' }}">
+  <label class="hd"><input type="checkbox" class="swi" name="results" value="yes"{% if w.results_on %} checked{% endif %}><span class="sw2" aria-hidden="true"></span><b>Load classifier results</b></label>
+  <div class="small muted">{{ w.results | join(" / ") }} · the classifiers' results, one table per classifier, and the language detection as its own table when the database does not read lingua's output (Use the Lingua files off on Databases)</div>
+  <div class="small muted results-off">Taken only with content classification or language detection, and {{ "StarRocks or PostgreSQL" if w.results | length > 1 else ("StarRocks" if "sr_ml" in w.results else "PostgreSQL") }} switched on.</div>
+</div>
+{%- endif %}

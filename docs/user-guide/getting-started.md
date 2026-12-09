@@ -32,7 +32,7 @@ To use the chat later, turn authentication on and create a read-only user: the c
 
 ## Add a source
 
-Click **Add source** at the top right. It asks the questions of `python sdp.py source add` in six steps: **Origin**, **Files**, **Fields**, **Classifiers**, **Databases** and **Review**. On **Files** you choose the name, the data types, the four folders, the file format and the profiles to configure.
+Click **Add source** at the top right. It asks the questions of `python sdp.py source add` in seven steps: **Origin**, **Files**, **Fields**, **What happens to it**, **Classifiers**, **Databases** and **Review**. On **Files** you choose the name, the data types, the four folders and the file format; on **What happens to it** you switch on the steps the source goes through (parsing, language detection, the classifiers, the databases to load) and see its execution graph redrawn as you do.
 
 Then put the dumps in the dumps folder you chose, for Reddit by default `data/dumps/reddit/submissions/` and `data/dumps/reddit/comments/`. This is a file copy outside the browser. A Hugging Face dataset needs no copy: **Download now** on **Review** downloads it.
 

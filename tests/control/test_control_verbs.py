@@ -76,6 +76,7 @@ CLASSIFICATION = {
     "source.configure": ("step_up", True),
     "source.add_classifiers": ("step_up", True),
     "source.settings": ("read", True),
+    "source.classifiers": ("read", True),
     "db.create_indexes": ("step_up", True),
     "db.index_targets": ("read", True),
     "db.recover_password": ("step_up", False),

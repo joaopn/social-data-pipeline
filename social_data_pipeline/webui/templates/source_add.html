@@ -13,6 +13,10 @@
 <label class="f">{{ label }}<input type="number" name="{{ key }}" value="{{ val(key, default) }}" step="1" min="0" inputmode="numeric">{% if hint %}<span class="muted small">{{ hint }}</span>{% endif %}</label>
 {%- endmacro %}
 {% macro cli_line(line) -%}<div class="cli">{{ line[0] }} <b>{{ line[1] }}</b>{% if line | length > 2 %} {{ line[2] }} <b>{{ line[3] }}</b>{% endif %}</div>{%- endmacro %}
+{% macro switch(key, title, line, default) -%}
+<label class="hd"><input type="checkbox" class="swi" name="{{ key }}" value="yes"{% if (visited and raw.get(key) == "yes") or (not visited and default) %} checked{% endif %}><span class="sw2" aria-hidden="true"></span><b>{{ title }}</b></label>
+<div class="small muted">{{ line }}</div>
+{%- endmacro %}
 {% macro choice(key, label, options, default) -%}
 <label class="f">{{ label }}<select name="{{ key }}">{% for value, words in options %}<option value="{{ value }}"{% if val(key, default) == value %} selected{% endif %}>{{ words }}</option>{% endfor %}</select></label>
 {%- endmacro %}
@@ -96,12 +100,7 @@
     {{ choice("input_format", "Raw input file format", (("ndjson", "NDJSON, one JSON object per line"), ("csv", "CSV with a header")), "ndjson") }}
     {{ choice("csv_delimiter", "CSV delimiter", (("comma", "comma ,"), ("tab", "tab"), ("pipe", "pipe |"), ("semicolon", "semicolon ;")), "comma") }}
     {%- endif %}
-    <fieldset class="f-group wide">
-      <legend>Profiles to configure</legend>
-      <div class="row wrap">{% for profile in offered %}{{ box("profiles[" ~ profile ~ "]", profile, profile != "ml") }}{% endfor %}</div>
-      <p class="muted small">The profiles of the databases that are set up. ml needs a GPU.</p>
-    </fieldset>
-    {{ number("parse_workers", "Parse workers", "Empty: the CPU cores, at most 8. With the profile parse.") }}
+    {{ number("parse_workers", "Parse workers", "Empty: the CPU cores, at most 8. With the step parse (next: What happens to it).") }}
   </div>
 
 {%- elif step == "fields" %}
@@ -160,6 +159,43 @@
   <p class="muted small mt">For uncompressed data, put the files straight into the extracted folder's data/extracted/&lt;source&gt;/&lt;data type&gt;/: the pipeline picks them up with no dump files.</p>
   {%- endif %}
 
+{%- elif step == "what" %}
+  {%- set w = what %}
+  <div class="wiz mt-l">
+    <div class="col wiz-switches" hx-post="/add-source/{{ wizard_id }}/what/graph" hx-trigger="change" hx-target="#wizard-graph" hx-swap="outerHTML">
+      <div class="tg">{{ switch("profiles[parse]", "Parse", "parse · CPU · decompresses the files, selects the fields and types them", True) }}</div>
+      <div class="tg">{{ switch("profiles[lingua]", "Language detection", "lingua · CPU · adds a language column to every record", True) }}</div>
+      <div class="tg">
+        {{ switch("profiles[ml]", "Content classification", "ml · GPU classifiers · one column set per classifier", False) }}
+        <div class="body">
+          {%- for c in w.classifiers %}
+          <label class="ck"><input type="checkbox" name="classifier[{{ c.name }}]" value="yes"{% if (visited and raw.get("classifier[" ~ c.name ~ "]") == "yes") or not visited %} checked{% endif %}><span><code>{{ c.name }}</code>{% if c.description %}<span class="d">{{ c.description }}</span>{% endif %}</span></label>
+          {%- endfor %}
+          {%- if w.problem %}<p class="notice notice-warn small">{{ w.problem }}</p>{% elif not w.classifiers %}<p class="muted small">The base configuration defines no GPU classifier.</p>{% endif %}
+          <div class="imgnote"><span aria-hidden="true">◈</span><span>The GPU image <code>sdp-gpu</code> is built the first time a classifier runs, and every source reuses it after.</span></div>
+        </div>
+      </div>
+      <div class="tg">
+        <div class="hd"><b>Databases</b></div>
+        <div class="small muted">where the records are loaded</div>
+        <div class="body">
+          {%- for db, title, profile, words in (("starrocks", "StarRocks", "sr_ingest", ""), ("mongo", "MongoDB", "mongo_ingest", " · reads the extracted files, not lingua's columns"), ("postgres", "PostgreSQL", "postgres_ingest", "")) if profile in offered %}
+          <label class="ck"><input type="checkbox" name="profiles[{{ profile }}]" value="yes"{% if (visited and raw.get("profiles[" ~ profile ~ "]") == "yes") or not visited %} checked{% endif %}><span>{{ title }}{% if db == "postgres" %} <span class="tag">legacy</span>{% endif %}<span class="d"><code>{{ profile }}</code>{{ words }}</span></span></label>
+          {%- else %}
+          <p class="muted small">No database is set up: set one up under Databases to load the records.</p>
+          {%- endfor %}
+        </div>
+      </div>
+      {%- include "_wizard_results.html" %}
+      {%- if w.mongo %}
+      <p class="note mongo-note small">MongoDB has no classifier-results profile: the results load into StarRocks or PostgreSQL only.</p>
+      {%- endif %}
+    </div>
+    {%- with source_name = source_name or answers.get("name") or "the new source" %}
+    {%- include "_wizard_graph.html" %}
+    {%- endwith %}
+  </div>
+
 {%- elif step == "classifiers" %}
   <h4 class="mt-l">Classifiers</h4>
   <div class="form mt">
@@ -186,7 +222,11 @@
     {{ number("ml_file_workers", "File workers", "Empty: one per GPU chosen.") }}
     {{ number("ml_tokenize_workers", "Tokenize workers", "Empty: half the CPU cores, 1 to 8.") }}
     {{ number("ml_classifier_batch_size", "Classifier batch size", "Empty: the base configuration's.") }}
+    {%- if mode == "classifiers" %}
     {{ text("ml_classifiers", "Classifiers to run", "", "Names from config/ml/gpu_classifiers.yaml, comma-separated. Empty: all of them.", wide=True) }}
+    {%- else %}
+    <p class="muted small wide">Classifiers to run: {{ scope_names | join(", ") }} (chosen on What happens to it).</p>
+    {%- endif %}
     {%- if data_types | length > 1 %}
     {%- for name in scope_names %}
     {{ text("scope[" ~ name ~ "]", "Data types for " ~ name, "", "Comma-separated; empty: all.") }}

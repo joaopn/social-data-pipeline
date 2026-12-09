@@ -159,3 +159,33 @@ ul.writes { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: 
 .idx-col .mono { overflow-wrap: anywhere; }
 .idx-bitmap { padding-left: 22px; }
 .output.whole { max-height: none; overflow: visible; }
+/* The Add source wizard's What happens to it: switches on the left, the graph and what will run on the right (setup_source.what_model). A switch is a checkbox drawn as one; a card's body shows only while its switch is on, and the classifier results and the MongoDB line follow the switches they depend on (no script: :has). */
+.wiz { display: grid; grid-template-columns: 380px minmax(0, 1fr); gap: 18px; align-items: start; }
+/* As the mock-up draws this step: no Sources rail, so that the graph has the width of the page. */
+.srcwin:has(.wiz) { grid-template-columns: minmax(0, 1fr); } .srcwin:has(.wiz) > .rail { display: none; }
+.wiz-switches, .wiz-side { gap: 10px; min-width: 0; }
+.wiz-side { position: sticky; top: 0; gap: 12px; }
+.tg { border: 1px solid var(--line-2); border-radius: 9px; background: var(--surface); padding: 12px 13px; display: flex; flex-direction: column; gap: 8px; }
+.tg .hd { display: flex; align-items: center; gap: 10px; cursor: pointer; } .tg .hd b { font-size: 14px; }
+.tg > .small.muted { margin-top: -4px; }
+.tg .body { display: flex; flex-direction: column; gap: 7px; font-size: 12.5px; color: var(--ink-2); padding-left: 2px; }
+.tg:has(> .hd .swi:not(:checked)) { background: none; }
+.tg:has(> .hd .swi:not(:checked)) > .body { display: none; }
+.swi { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; }
+.sw2 { width: 32px; height: 18px; border-radius: 999px; background: var(--surface-3); border: 1px solid var(--line-2); position: relative; flex: none; }
+.sw2::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--muted); transition: left .12s; }
+.swi:checked + .sw2 { background: var(--accent); border-color: var(--accent); }
+.swi:checked + .sw2::after { left: 16px; background: var(--accent-ink); }
+.swi:focus-visible + .sw2 { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ck { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; } .ck input { margin-top: 3px; }
+.ck > span { display: flex; flex-direction: column; } .ck .d { font-size: 11.5px; color: var(--muted); }
+.imgnote { display: flex; gap: 10px; align-items: center; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--surface-2); font-size: 12.5px; color: var(--ink-2); }
+.results-off { display: none; }
+.wiz:not(:has(.swi[name="profiles[ml]"]:checked, .swi[name="profiles[lingua]"]:checked)) .tg.results, .wiz:not(:has(input[name="profiles[sr_ingest]"]:checked, input[name="profiles[postgres_ingest]"]:checked)) .tg.results { opacity: .5; }
+.wiz:not(:has(.swi[name="profiles[ml]"]:checked, .swi[name="profiles[lingua]"]:checked)) .results-off, .wiz:not(:has(input[name="profiles[sr_ingest]"]:checked, input[name="profiles[postgres_ingest]"]:checked)) .results-off { display: block; }
+.mongo-note { display: none; margin: 0; }
+.wiz:has(input[name="profiles[mongo_ingest]"]:checked):has(.swi[name="profiles[ml]"]:checked) .mongo-note { display: block; }
+.wiz-runs { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 3px; }
+.gsvg .plan .gbox { fill: var(--surface-2); stroke-dasharray: 4 3; }
+.gsvg .plan .gicon { fill: var(--accent); }
+@media (max-width: 1100px) { .wiz { grid-template-columns: minmax(0, 1fr); } .wiz-side { position: static; } }

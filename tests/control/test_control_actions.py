@@ -52,6 +52,7 @@ ACTIONS = {
     "source.configure": "do_source_configure",
     "source.add_classifiers": "do_source_add_classifiers",
     "source.settings": "get_source_settings",
+    "source.classifiers": "get_source_classifiers",
     "chat.settings": "get_chat_settings",
     "chat.query_limit": "do_chat_query_limit",
     "chat.auto_title": "do_chat_auto_title",

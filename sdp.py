@@ -28,6 +28,7 @@ Usage:
     sdp.py source configure <name>           Reconfigure existing source (platform-specific)
     sdp.py source add-classifiers <name>     Add ML classifiers for a source
     sdp.py source settings <name> [--json]   Show the current answers of source configure (never a secret)
+    sdp.py source classifiers                Show the GPU classifiers the base configuration defines
     sdp.py source remove <name>              Remove source config
     sdp.py source list                       List configured sources
     sdp.py source status [name]              Show source processing/ingestion status
@@ -5724,6 +5725,48 @@ def get_source_settings(*, name):
 
 
 # ============================================================================
+# sdp source classifiers
+# ============================================================================
+
+def cmd_source_classifiers(args):
+    """Show the GPU classifiers the base configuration defines, the names `source add-classifiers` offers."""
+    data = get_source_classifiers()
+    print()
+    if data["not_readable"]:
+        print(f"  Error: {_display_safe(data['not_readable'])}\n")
+        return 1
+    if not data["classifiers"]:
+        print("  The base configuration (config/ml/gpu_classifiers.yaml) defines no GPU classifier.\n")
+        return 0
+    print("  The GPU classifiers the base configuration defines (config/ml/gpu_classifiers.yaml):")
+    print()
+    for entry in data["classifiers"]:
+        line = f"    {entry['name']:26s} {entry['description']}" if entry["description"] else f"    {entry['name']}"
+        print(_display_safe(line.rstrip()))
+    print()
+    return 0
+
+
+def get_source_classifiers():
+    """The GPU classifiers the base configuration defines (`setup.classifiers.base_gpu_classifiers`: the keys of config/ml/gpu_classifiers.yaml with a `type`), in its order: `classifiers` ([{"name", "description"}], the description the first line of the entry's `description` when it has one, else None) and `not_readable` (None, or why the file could not be read). Prints nothing."""
+    from social_data_pipeline.setup.classifiers import base_gpu_classifiers, read_base_ml_config
+
+    try:
+        base = read_base_ml_config()
+        if not isinstance(base, dict):
+            raise ValueError("not a mapping")
+        entries = base_gpu_classifiers(base)
+    except Exception as error:
+        return {"classifiers": [], "not_readable": f"config/ml/gpu_classifiers.yaml cannot be read ({type(error).__name__})."}
+    classifiers = []
+    for name, entry in entries.items():
+        description = entry.get("description")
+        description = description.strip().splitlines()[0].strip() if isinstance(description, str) and description.strip() else None
+        classifiers.append({"name": str(name), "description": description})
+    return {"classifiers": classifiers, "not_readable": None}
+
+
+# ============================================================================
 # sdp source add-classifiers
 # ============================================================================
 
@@ -7872,6 +7915,9 @@ def build_parser():
     src_classifiers_p = source_sub.add_parser("add-classifiers", help="Add ML classifiers for a source")
     src_classifiers_p.add_argument("name", help="Source name")
     src_classifiers_p.set_defaults(func=cmd_source_add_classifiers)
+
+    src_classifiers_list_p = source_sub.add_parser("classifiers", help="Show the GPU classifiers the base configuration defines")
+    src_classifiers_list_p.set_defaults(func=cmd_source_classifiers)
 
     src_settings_p = source_sub.add_parser("settings", help="Show the current answers of source configure (never a secret)")
     src_settings_p.add_argument("name", help="Source name")

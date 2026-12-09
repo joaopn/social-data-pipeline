@@ -1,0 +1,17 @@
+{#- The right column of the Add source wizard's What happens to it (`setup_source.what_model`): the source's execution graph for the switches, every step planned (`_graph.html`), and what will run, in order. Drawn with the step, and again by `POST /add-source/<id>/what/graph` on every change of a switch (htmx swaps the whole column). Takes `what` and `source_name`; when the ml switch changed on Add source it also sends the classifier-results switch again, out of band (`_wizard_results.html`). -#}
+<div class="col wiz-side" id="wizard-graph">
+  {%- with graph = what.graph %}
+  {%- include "_graph.html" %}
+  {%- endwith %}
+  <div class="card">
+    <h3>What will run, in order</h3>
+    {%- if what.graph.runs %}
+    <ol class="wiz-runs small mt">{% for line in what.graph.runs %}<li><code>{{ line }}</code></li>{% endfor %}</ol>
+    {%- else %}
+    <p class="muted small mt">Nothing runs: switch a step on.</p>
+    {%- endif %}
+  </div>
+</div>
+{%- if what.results_again %}
+{%- with oob = True, w = what %}{% include "_wizard_results.html" %}{% endwith %}
+{%- endif %}

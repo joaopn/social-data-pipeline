@@ -1,4 +1,4 @@
-{#- A source's execution graph (`management.graph_model`): an SVG whose geometry is attributes computed in Python (`graph.layout`) and whose look is classes (manage.css), the column headings, the edges under the nodes, each node a link to the source's page with it selected; then the legend and the selected step's details. Takes `graph` and `source_name`, and `compact` (the Overview's graph of a source, laid out with `graph.COMPACT`): the SVG alone, without headings, each node one line (state, name, figure) over its bar, without description or chips. -#}
+{#- A source's execution graph (`management.graph_model`, or `setup_source.graph_model` for the Add source wizard): an SVG whose geometry is attributes computed in Python (`graph.layout`) and whose look is classes (manage.css), the column headings, the edges under the nodes, each node a link to the source's page with it selected (a node whose state has no `href`, as in the wizard, is no link); then the legend and the selected step's details. Takes `graph` (with an optional `caption`) and `source_name`; with `edit_graph` (the source page's Reconfigure address) the card's heading has Edit the graph…; and `compact` (the Overview's graph of a source, laid out with `graph.COMPACT`): the SVG alone, without headings, each node one line (state, name, figure) over its bar, without description or chips. -#}
 {%- set compact = compact | default(false) %}
 {%- set g = graph.layout %}
 {%- set states = graph.states %}
@@ -18,7 +18,11 @@
     {#- A compact node holds the name and the figure on one line: the name is cut to the room the figure leaves. -#}
     {%- set room = (((n.width - 2 * pad - 22 - (s.figure | length) * 6.6) / 7.6) | int) if compact else 16 %}
     {%- set shown = n.label if n.label | length <= room else n.label[:room - 1] ~ "…" %}
+    {%- if s.href %}
     <a class="gn {{ s.state }} {{ n.kind }}{{ ' sel' if graph.selected and graph.selected.id == n.id }}" href="{{ s.href }}"{% if graph.selected and graph.selected.id == n.id %} aria-current="true"{% endif %}>
+    {%- else %}
+    <g class="gn {{ s.state }} {{ n.kind }}">
+    {%- endif %}
       <title>{{ n.label }}: {{ s.word }}{% if s.figure %} · {{ s.figure }}{% endif %}{% if s.note %} · {{ s.note.text }}{% endif %}</title>
       <rect class="gbox" x="{{ n.x + 0.5 }}" y="{{ n.y + 0.5 }}" width="{{ n.width - 1 }}" height="{{ n.height - 1 }}" rx="{{ 7 if compact else 9 }}"/>
       <text class="gicon" x="{{ n.x + pad }}" y="{{ n.y + line }}">{{ s.icon }}</text>
@@ -35,7 +39,7 @@
       <rect class="gtrack" x="{{ n.x + pad }}" y="{{ n.y + bar_y }}" width="{{ n.width - 2 * pad }}" height="4" rx="2"/>
       <rect class="gfill" x="{{ n.x + pad }}" y="{{ n.y + bar_y }}" width="{{ ((n.width - 2 * pad) * s.fraction) | round(1) }}" height="4" rx="2"/>
       {%- endif %}
-    </a>
+    {%- if s.href %}</a>{% else %}</g>{% endif %}
     {%- endfor %}
   </svg>
 {%- endmacro %}
@@ -44,7 +48,7 @@
 </div>
 {%- else %}
 <div class="card gcard">
-  <div class="row"><h3>Execution graph</h3><span class="muted small">Every step this source has, from its settings. Click a step for its details.</span></div>
+  <div class="row"><h3>Execution graph</h3><span class="muted small">{{ graph.caption | default("Every step this source has, from its settings. Click a step for its details.") }}</span>{% if edit_graph is defined %}<form method="post" action="{{ edit_graph }}" class="inline-form right"><input type="hidden" name="form_token" value="{{ form_token }}"><button type="submit" class="btn sm">Edit the graph…</button></form>{% endif %}</div>
   {%- if not graph.block.ok %}
   <div class="mt">{% with block = graph.block %}{% include "_failure.html" %}{% endwith %}</div>
   {%- elif "unusable" in graph.block %}

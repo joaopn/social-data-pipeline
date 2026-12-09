@@ -72,6 +72,12 @@ def source_settings(name="demo", profiles=("parse", "lingua"), **answers):
     return {"data": data}
 
 
+def source_classifiers(*names):
+    """A `source.classifiers` answer, shaped as `sdp.get_source_classifiers` gives it (the base configuration's four classifiers by default, without descriptions)."""
+    names = names or ("toxic_roberta", "go_emotions", "multilingual_sentiment", "xlmr_toxicity")
+    return {"data": {"classifiers": [{"name": name, "description": None} for name in names], "not_readable": None}}
+
+
 def source_size(name="demo", total_bytes=1_400_000_000, complete=True, found=True, **entry):
     """A `source.size` answer for one source, shaped as `get_source_size` gives it (paths included, which the web UI never shows)."""
     stages = [{"stage": stage, "path": f"./data/{stage}/{name}", "exists": True, "not_readable": None, "files": 1, "bytes": total_bytes if stage == "dumps" else 0} for stage in ("dumps", "extracted", "parsed", "output")] if found else []
@@ -136,6 +142,7 @@ class StandInBroker:
             "db.status": db_status(), "db.verify": db_verify(), "source.list": source_list(), "run.list": run_list(), "hello": {"protocol": 1, "password_set": True}, "audit.list": {"data": []},
             "source.status": lambda fields: source_status(fields["name"]), "source.progress": lambda fields: source_progress(fields["name"]), "source.size": lambda fields: source_size(fields["name"]), "source.settings": lambda fields: source_settings(fields["name"]), "source.error_logs": lambda fields: error_logs(fields["profile"], name=fields["name"]),
             "db.restart_needed": restart_needed(), "db.llm_settings": llm_settings(),
+            "source.classifiers": source_classifiers(),
             "run.logs": lambda fields: {"data": {"id": fields["run_id"], "kind": "web", "state": "finished", "text": "", "next_offset": fields.get("offset", 0), "complete": True}},
         }
         for verb in ("db.stop", "run.cancel", "db.start", "db.reset", "db.unsetup", "db.unsetup_mcp", "db.unsetup_jobs", "source.remove"):

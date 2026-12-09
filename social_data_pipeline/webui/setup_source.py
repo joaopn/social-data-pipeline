@@ -1,7 +1,8 @@
-"""The Add source wizard (`sdp source add` for Reddit dumps, a Hugging Face dataset and your own files): the mock-up's six steps, Origin, Files, Fields, Classifiers, Databases and Review, each a page with Back, Next and Cancel, then the existing pending action and confirm page (`source.add`, step-up). `install(api, ctx)` adds the routes; `app.create_app` calls it.
+"""The Add source wizard (`sdp source add` for Reddit dumps, a Hugging Face dataset and your own files): seven steps, Origin, Files, Fields, What happens to it, Classifiers, Databases and Review, each a page with Back, Next and Cancel, then the existing pending action and confirm page (`source.add`, step-up). `install(api, ctx)` adds the routes; `app.create_app` calls it.
 
-- `GET /add-source` shows Origin (three cards; `ORIGINS` is the list, so another origin is one entry more); a card posts to `POST /add-source`, which reads the configured databases (`db.status`) and the sources (`source.list`) in a worker of the pages' bound and keeps a new wizard in the session.
+- `GET /add-source` shows Origin (three cards; `ORIGINS` is the list, so another origin is one entry more); a card posts to `POST /add-source`, which reads the configured databases (`db.status`), the sources (`source.list`) and the GPU classifiers the base configuration defines (`source.classifiers`; a failure of that read only leaves the step without classifiers, and says why) in a worker of the pages' bound and keeps a new wizard in the session.
 - `GET /add-source/<id>/<step>` shows a step with the answers kept; `POST /add-source/<id>/<step>` keeps what the step posted (its texts as posted, a token in `actions.Hidden`) and goes to the step before (`nav=back`) or checks the step and goes to the next one needed (`nav=next`; Classifiers only with lingua or ml, Databases only with a database profile or a Reddit source). `POST /add-source/<id>/cancel` forgets the wizard. A refused answer shows the step again with the line naming it.
+- What happens to it (`what`) chooses the profiles and the classifiers with switches (parse, lingua, ml with a box per classifier, each set-up database's load, and the classifier-results loads of those databases, taken only with ml or lingua: they load the classifiers' results and, for a database that does not read lingua's output, the language detection as its own table) and gives the same `profiles` and `ml_classifiers` the profile boxes and the classifiers' list gave. Beside them the source's execution graph (`graph.build`, every step planned) and what will run, in order: `POST /add-source/<id>/what/graph` (htmx, on every change of a switch) draws them for the posted switches and changes nothing, neither the wizard nor anything on the broker.
 - Review shows what will be done and posts `nav=confirm`: the answers are made into the fields of `source.add`, checked by the table (`actions.check_fields`), kept as a pending action and the wizard is forgotten; the confirm page then asks for the management password. Nothing is written before that confirmation.
 
 A Hugging Face dataset (`hf`): Files asks the dataset id and its token (a password field, never drawn back, kept in the wizard as `actions.Hidden`); its Next reads the schema from the Hub through the broker (`source.hf_inspect`, `read_dataset`) and keeps it in the wizard. Fields shows the terminal's grouping (per group its configs, the data type's name, the fields and a type for each field without a SQL mapping). Review has Download now, ticked by default: the pending action of `source.add` then carries `source.download` with the token as the step that follows (`work.Pending.then`), which the confirm starts when the add has ended with exit code 0, and the token is dropped with it once it was sent.
@@ -17,11 +18,11 @@ import re
 from fastapi import Request
 from fastapi.responses import PlainTextResponse, RedirectResponse
 
-from social_data_pipeline.webui import actions, overview, pages, words
+from social_data_pipeline.webui import actions, graph, overview, pages, words
 from social_data_pipeline.webui.calls import BUSY_GATE, call_broker, session_ends, why
 from social_data_pipeline.webui.work import ID_PATTERN
 
-STEPS = (("origin", "Origin"), ("files", "Files"), ("fields", "Fields"), ("classifiers", "Classifiers"), ("databases", "Databases"), ("review", "Review"))
+STEPS = (("origin", "Origin"), ("files", "Files"), ("fields", "Fields"), ("what", "What happens to it"), ("classifiers", "Classifiers"), ("databases", "Databases"), ("review", "Review"))
 STEP_KEYS = tuple(key for key, _ in STEPS)
 # The origins the wizard offers: (platform, title, line). `hf` is a source of the platform custom with a Hugging Face dataset.
 ORIGINS = (("reddit", "Reddit dumps", "Arctic Shift monthly submissions and comments"), ("hf", "Hugging Face dataset", "downloaded for you from the Hub, as Parquet"), ("custom", "Your own files", "JSON or CSV, one record per line or row"))
@@ -33,6 +34,13 @@ DATA_TYPES_MAX = 8
 # The most bytes the fields of the request may take (the broker's frame is 64 KiB, and the audit log's line holds them too).
 REQUEST_MAX_BYTES = 32 * 1024
 DB_PROFILES = {"postgres": ("postgres_ingest", "postgres_ml"), "mongo": ("mongo_ingest",), "starrocks": ("sr_ingest", "sr_ml")}
+# Each database load and its load of the classifier results (MongoDB has none).
+RESULT_PROFILES = {"postgres_ingest": "postgres_ml", "sr_ingest": "sr_ml"}
+# The bounds of the answer of `source.classifiers` the wizard keeps.
+CLASSIFIERS_MAX = 64
+DESCRIPTION_MAX = 200
+# A step of the graph the wizard draws: every one is planned (`templates/_graph.html`).
+PLANNED = {"state": "plan", "icon": "+", "word": "planned", "figure": "", "fraction": None, "note": None, "href": None}
 REDDIT_KINDS = ("submissions", "comments")
 DEFAULT_REMOVE_PATTERN = r"https?://\S+"
 GONE = "This wizard is no longer kept: a wizard is forgotten five minutes after its last step, and when the session keeps too many. Start again with Add source."
@@ -42,7 +50,8 @@ LINES = {
     "name": "The source name must be a plain name: a letter or digit, then letters, digits, '_', '.' and '-', at most 64 characters, and not reddit (Reddit dumps are the source reddit).",
     "exists": "A source of this name exists already: change it with Reconfigure on its page, or choose another name.",
     "data_types": f"Give 1 to {DATA_TYPES_MAX} data types, comma-separated, each a plain name, none twice.",
-    "profiles": "Choose at least one profile.",
+    "profiles": "Switch at least one step on.",
+    "classifiers": "Choose at least one classifier, or switch content classification off.",
     "names": "Each item must be a plain name (letters, digits, '_', '.' and '-'), comma-separated, none twice.",
     "int": "A number is out of range or not a whole number.",
     "glob": "Give a dump file pattern for every data type: letters, digits and _ . * ? [ ] ! - (no folder).",
@@ -197,6 +206,8 @@ class Answers:
         self._files()
         if self.reached("fields"):
             self._fields_step()
+        if self.reached("what"):
+            self._what()
         if self.reached("classifiers") and self.has_classifiers:
             self._classifiers()
         if self.reached("databases") and self.has_databases:
@@ -248,18 +259,8 @@ class Answers:
             size = _int("files", self.get("files", "parquet_row_group_size"), actions.SOURCE_ADD_INPUTS["parquet_row_group_size"])
             if size is not None:
                 f["parquet_row_group_size"] = size
-        offered = offered_profiles(self.state["databases"])
-        if "files" in self.raw:
-            profiles = [profile for profile in offered if self.get("files", f"profiles[{profile}]") == actions.CHECKED]
-        else:
-            profiles = [profile for profile in offered if profile != "ml"]
-        if not profiles:
-            raise StepError("files", "profiles")
-        f["profiles"] = profiles
-        if "parse" in profiles:
-            workers = _int("files", self.get("files", "parse_workers"), actions.SOURCE_ADD_INPUTS["parse_workers"])
-            if workers is not None:
-                f["parse_workers"] = workers
+        # Asked on Files, taken only with the profile parse (chosen on the next steps).
+        self.parse_workers = _int("files", self.get("files", "parse_workers"), actions.SOURCE_ADD_INPUTS["parse_workers"])
         if not self.reddit and not self.hf:
             f["input_format"] = self.get("files", "input_format", "ndjson") if self.get("files", "input_format", "ndjson") in ("ndjson", "csv") else "ndjson"
             if f["input_format"] == "csv":
@@ -279,6 +280,21 @@ class Answers:
     @property
     def has_databases(self):
         return self.reddit or any(profile in self.profiles for profiles in DB_PROFILES.values() for profile in profiles)
+
+    # ── what happens to it ──
+
+    def _what(self):
+        f = self.fields
+        profiles, classifiers = switched(self.state, self.raw.get("what", {}), "what" in self.raw)
+        if not profiles:
+            raise StepError("what", "profiles")
+        if "ml" in profiles and not classifiers:
+            raise StepError("what", "classifiers")
+        f["profiles"] = profiles
+        if "ml" in profiles:
+            f["ml_classifiers"] = classifiers
+        if "parse" in profiles and self.parse_workers is not None:
+            f["parse_workers"] = self.parse_workers
 
     # ── fields ──
 
@@ -401,7 +417,8 @@ class Answers:
                 value = _int(step, self.get(step, key), actions.SOURCE_ADD_INPUTS[key])
                 if value is not None:
                     f[key] = value
-            names = _names(step, self.get(step, "ml_classifiers"))
+            # Add classifiers types them, comma-separated; the other modes chose them on What happens to it.
+            names = _names(step, self.get(step, "ml_classifiers")) if self.mode == "classifiers" else f.get("ml_classifiers", [])
             if names:
                 f["ml_classifiers"] = names
                 if len(data_types) > 1:
@@ -506,15 +523,74 @@ class Answers:
 
 
 def needed_steps(answers):
-    """The steps a wizard goes through for its answers so far: Add classifiers only Classifiers and Review; Reconfigure no Fields for a Hugging Face source (Origin is fixed, shown as done)."""
+    """The steps a wizard goes through for its answers so far: Add classifiers only Classifiers and Review; Reconfigure no Fields for a Hugging Face source (Origin is fixed, shown as done). Classifiers and Databases are known only once What happens to it was read."""
     if answers.mode == "classifiers":
         return ["classifiers", "review"]
-    needed = ["origin", "files"] if answers.configure and answers.hf else ["origin", "files", "fields"]
+    needed = ["origin", "files", "what"] if answers.configure and answers.hf else ["origin", "files", "fields", "what"]
     if answers.has_classifiers:
         needed.append("classifiers")
     if answers.has_databases:
         needed.append("databases")
     return needed + ["review"]
+
+
+def switched(state, raw, visited):
+    """(profiles, classifiers) the switches of What happens to it give, in the order of `offered_profiles` and of the classifiers offered (`state["classifiers"]`): with the step not posted yet, the profiles the wizard starts with (parse, lingua and every database's load; no classifier, no classifier results). A classifier-results load (`sr_ml`, `postgres_ml`) is taken only with ml or lingua and its database's load: besides the classifiers' results it loads lingua's language columns as their own table when that database does not read lingua's output (`core.config.resolve_classifier_runs`). A classifier only with ml."""
+    offered = offered_profiles(state["databases"])
+    if not visited:
+        return [profile for profile in offered if profile != "ml" and profile not in RESULT_PROFILES.values()], []
+    on = {profile for profile in offered if profile not in RESULT_PROFILES.values() and raw.get(f"profiles[{profile}]") == actions.CHECKED}
+    if ("ml" in on or "lingua" in on) and raw.get("results") == actions.CHECKED:
+        on |= {RESULT_PROFILES[profile] for profile in on if profile in RESULT_PROFILES}
+    classifiers = [entry["name"] for entry in state.get("classifiers", []) if raw.get(f"classifier[{entry['name']}]") == actions.CHECKED] if "ml" in on else []
+    return [profile for profile in offered if profile in on], classifiers
+
+
+def graph_model(state, raw, visited):
+    """The graph What happens to it draws for its switches (`switched`), in the shape `templates/_graph.html` takes, every step planned, plus `runs`: what will run, in order (one line per step with a profile: the profile, and `--classifier <name>` for a classifier's step). The loads read lingua's output as the Databases step's boxes say, or as setup does by default before that step was answered."""
+    profiles, classifiers = switched(state, raw, visited)
+    answers = {"ml_classifiers": classifiers}
+    databases = state["raw"].get("databases")
+    if databases is not None:
+        for key in ("pg_prefer_lingua", "sr_prefer_lingua"):
+            answers[key] = databases.get(key) == actions.CHECKED
+    built = graph.build({"profiles": profiles, "answers": answers})
+    runs = [node["profile"] + (f" --classifier {node['classifier']}" if node["classifier"] else "") for node in built["nodes"] if node["profile"]]
+    return {
+        "block": {"ok": True}, "layout": graph.layout(built), "states": {node["id"]: PLANNED for node in built["nodes"]}, "selected": None,
+        "caption": "Redrawn as you switch steps on and off.", "runs": runs,
+    }
+
+
+def checked_classifiers(result):
+    """The GPU classifiers from an answer of `source.classifiers` (`sdp.get_source_classifiers`, wrapped as `{"data": ...}` by the broker): {"classifiers": [{"name", "description"}], "problem": None or the getter's line why the base configuration could not be read}. Raises ValueError for another shape."""
+    data = result.get("data") if isinstance(result, dict) else None
+    if not isinstance(data, dict) or not isinstance(data.get("classifiers"), list) or len(data["classifiers"]) > CLASSIFIERS_MAX:
+        raise ValueError("shape")
+    problem = data.get("not_readable")
+    if problem is not None and (not isinstance(problem, str) or len(problem) > 300 or actions.has_control_character(problem)):
+        raise ValueError("shape")
+    classifiers = []
+    for entry in data["classifiers"]:
+        description = entry.get("description") if isinstance(entry, dict) else None
+        if not isinstance(entry, dict) or not actions.is_plain_name(entry.get("name")) or (description is not None and (not isinstance(description, str) or len(description) > DESCRIPTION_MAX or actions.has_control_character(description))):
+            raise ValueError("shape")
+        classifiers.append({"name": entry["name"], "description": description})
+    if len({entry["name"] for entry in classifiers}) != len(classifiers):
+        raise ValueError("shape")
+    return {"classifiers": classifiers, "problem": problem}
+
+
+def classifiers_read(answer):
+    """(classifiers, problem) for the wizard from the call of `source.classifiers` (`("ok", result)` or `("error", error)`): the classifiers offered, and None or the line that says why none could be read. A failure is never the wizard's end: the step then offers no classifier."""
+    kind, value = answer
+    if kind == "ok":
+        try:
+            block = checked_classifiers(value)
+        except ValueError:
+            return [], "The GPU classifiers could not be read: " + pages.SHAPE_SENTENCE
+        return block["classifiers"], ("The GPU classifiers could not be read: " + block["problem"]) if block["problem"] else None
+    return [], "The GPU classifiers could not be read: " + _refusal_text(value)
 
 
 def try_answers(state, upto):
@@ -626,10 +702,12 @@ def install(api, ctx):
             "wizard_id": wizard.id, "step": step, "platform": state["platform"], "stepper": stepper(step, needed, mode), "line": line,
             "raw": state["raw"].get(step, {}), "visited": step in state["raw"], "answers": answers.fields, "offered": offered_profiles(state["databases"]),
             "databases": state["databases"], "reddit_kinds": REDDIT_KINDS, "default_pattern": DEFAULT_REMOVE_PATTERN, "token_kept": isinstance(state["raw"].get("classifiers", {}).get("hf_token"), actions.Hidden),
-            "cli": cli_lines(answers.fields, answers.download, mode), "scope_names": _split(state["raw"].get("classifiers", {}).get("ml_classifiers", "")),
+            "cli": cli_lines(answers.fields, answers.download, mode), "scope_names": _split(state["raw"].get("classifiers", {}).get("ml_classifiers", "")) if mode == "classifiers" else answers.fields.get("ml_classifiers", []),
             "review": None, "rail": rail(state["existing"]),
             "hf": state.get("hf"), "dataset_token_kept": isinstance(state["raw"].get("files", {}).get("dataset_token"), actions.Hidden), "download": answers.download, "sql_choices": [(name, name) for name in HF_SQL_TYPES],
         }
+        if step == "what":
+            model["what"] = what_model(state)
         if step == "review":
             try:
                 fields = final_fields(state)
@@ -659,7 +737,7 @@ def install(api, ctx):
 
         def plan():
             answers = {}
-            for key, verb in (("status", "db.status"), ("list", "source.list")):
+            for key, verb in (("status", "db.status"), ("list", "source.list"), ("classifiers", "source.classifiers")):
                 answers[key] = call_broker(lambda: ctx.broker(token=session.token, timeout=limits.read_seconds), lambda made, verb=verb: actions.call(made, verb, {}))
                 if answers[key][0] == "error" and session_ends(answers[key][1]):
                     break
@@ -678,7 +756,7 @@ def install(api, ctx):
             return frame(session, 502, wizard_id=None, step="origin", platform=None, stepper=stepper("origin", list(STEP_KEYS)), line=None, failure=failed, raw={}, visited=False, cli=[("python sdp.py source add", "<name>")])
         databases = blocks["status"]["configured"]
         names = [row["name"] for row in blocks["list"]["rows"]]
-        return databases, names
+        return databases, names, classifiers_read(answers["classifiers"])
 
     async def read_dataset(request, session_id, session, wizard, dataset):
         """Read the dataset's schema from the Hub through the broker (`source.hf_inspect`, with the token typed on Files) when the wizard has none for this dataset or a new token was typed, in a worker of the pages' bound; keep it in the wizard (the Fields step's answers of another dataset are dropped). None when it was read or kept, else the response to send: the Files step with the line of the refusal, or the login page for an ended session."""
@@ -730,8 +808,8 @@ def install(api, ctx):
         made = await facts(request, session_id, session)
         if not isinstance(made, tuple):
             return made
-        databases, names = made
-        state = {"platform": platform, "raw": {}, "databases": databases, "existing": names}
+        databases, names, (classifiers, problem) = made
+        state = {"platform": platform, "raw": {}, "databases": databases, "existing": names, "classifiers": classifiers, "classifiers_problem": problem}
         wizard = session.work.add_pending("source.add", state, ctx.clock(), weight=_weight(state), wizard=True)
         return RedirectResponse(f"/add-source/{wizard.id}/files", status_code=303)
 
@@ -765,6 +843,19 @@ def install(api, ctx):
         name = wizard.fields.get("name") if wizard is not None and wizard.fields.get("mode", "add") != "add" else None
         session.work.drop_wizard(wizard_id)
         return RedirectResponse(f"/sources/{name}" if name and actions.is_plain_name(name) else "/sources", status_code=303)
+
+    @api.post("/add-source/{wizard_id}/what/graph")
+    async def what_graph(request: Request, wizard_id: str):
+        """The graph and what will run for the switches posted (htmx, on every change): read-only, the wizard is neither changed nor kept longer, and the broker is not asked."""
+        if not re.fullmatch(ID_PATTERN, wizard_id):
+            return not_found()
+        session_id, session, wizard = wizard_of(request, wizard_id)
+        if session is None:
+            return ctx.to_login(request, clear_cookie=bool(session_id))
+        if wizard is None or "what" not in steps_of(wizard.fields):
+            return not_found()
+        form = dict(request.scope.get("sdp.form", {}))
+        return ctx.render("_wizard_graph.html", what=what_model(wizard.fields, form), source_name=wizard.fields.get("name") or "the new source")
 
     @api.post("/add-source/{wizard_id}/{step}")
     async def post_step(request: Request, wizard_id: str, step: str):
@@ -820,7 +911,7 @@ def install(api, ctx):
                     kept["hf_token"] = previous
             old_names = _split(state["raw"].get("classifiers", {}).get("ml_classifiers", "")) if step == "classifiers" else None
             state["raw"][step] = kept
-            if step == "classifiers" and nav == "next":
+            if step == "classifiers" and nav == "next" and state.get("mode") == "classifiers":
                 answers, _ = try_answers(state, "files")
                 new_names = _split(kept.get("ml_classifiers", ""))
                 if "ml" in answers.profiles and new_names and new_names != old_names and len(answers.data_types) > 1:
@@ -868,6 +959,22 @@ def steps_of(state):
     if mode == "configure":
         return STEP_KEYS[1:]
     return STEP_KEYS
+
+
+def what_model(state, posted=None):
+    """The model of What happens to it: `graph` (`graph_model`) for the switches kept, or for `posted` (the redraw's form), `classifiers` (the boxes offered), `problem` (why none could be read, or None), `results` (the classifier-results loads of the databases set up), `results_on` and `ml_on` (the two switches as drawn) and `mongo` (whether MongoDB is set up, which has none). On Add source the classifier results follow ml: a redraw whose ml switch differs from the one the results switch was drawn with (`ml_drawn`) sets the results to it and sends the results switch again (`results_again`, swapped out of band), so a click on any other switch never redraws the one clicked."""
+    raw = state["raw"].get("what", {}) if posted is None else dict(posted)
+    visited = "what" in state["raw"] if posted is None else True
+    offered = offered_profiles(state["databases"])
+    ml_on = visited and raw.get("profiles[ml]") == actions.CHECKED
+    again = posted is not None and state.get("mode", "add") == "add" and ml_on != (raw.get("ml_drawn") == actions.CHECKED)
+    if again:
+        raw["results"] = actions.CHECKED if ml_on else ""
+    return {
+        "graph": graph_model(state, raw, visited), "classifiers": state.get("classifiers", []), "problem": state.get("classifiers_problem"),
+        "results": [RESULT_PROFILES[profile] for profile in offered if profile in RESULT_PROFILES], "mongo": "mongo_ingest" in offered,
+        "results_on": visited and raw.get("results") == actions.CHECKED, "ml_on": ml_on, "results_again": again,
+    }
 
 
 def title_of(model):

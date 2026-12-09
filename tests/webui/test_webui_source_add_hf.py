@@ -41,7 +41,8 @@ HF_GROUPS = [
     {"configs": ["posts-2023", "posts-2024"], "data_type": "posts", "fields": [{"name": "id", "sql_type": "text"}, {"name": "lang", "sql_type": "text"}, {"name": "embedding", "sql_type": "text"}], "excluded": ["likes"]},
     {"configs": ["users"], "data_type": "people", "fields": [{"name": "id", "sql_type": "bigint"}, {"name": "followers", "sql_type": "integer"}, {"name": "avatar", "sql_type": "bigint"}]},
 ]
-HF_FILES = {"name": "bsky", "dataset": DATASET, "dataset_token": PLANTED, "file_format": "parquet", "parquet_row_group_size": "", "profiles[parse]": "yes", "profiles[mongo_ingest]": "yes", "parse_workers": "4"}
+HF_FILES = {"name": "bsky", "dataset": DATASET, "dataset_token": PLANTED, "file_format": "parquet", "parquet_row_group_size": "", "parse_workers": "4"}
+HF_WHAT = {"profiles[parse]": "yes", "profiles[mongo_ingest]": "yes"}
 HF_FIELDS = {"configs[0]": "", "dt[0]": "", "field[0][id]": "yes", "field[0][lang]": "yes", "cast[0][embedding]": "text", "configs[1]": "", "dt[1]": "people", "field[1][id]": "yes", "field[1][followers]": "yes", "cast[1][avatar]": "bigint"}
 HF_DATABASES = {"mongo_collection_strategy": "per_data_type", "mongo_db_name": "", "collection[posts]": "", "collection[people]": "users", "mongo_indexes[posts]": "", "mongo_indexes[people]": "id"}
 EXPECTED_ADD = {
@@ -69,7 +70,7 @@ def client(app, make_client, broker):
 
 def walk(client, token, files=HF_FILES):
     base = start(client, token, platform="hf")
-    for name, data, following in (("files", files, "fields"), ("fields", HF_FIELDS, "databases"), ("databases", HF_DATABASES, "review")):
+    for name, data, following in (("files", files, "fields"), ("fields", HF_FIELDS, "what"), ("what", HF_WHAT, "databases"), ("databases", HF_DATABASES, "review")):
         response = step(client, base, name, token, **data)
         assert response.status_code == 303, (name, main_html(response.text))
         assert response.headers["location"] == f"{base}/{following}"

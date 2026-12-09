@@ -129,7 +129,7 @@ def test_the_prefilled_reconfigure_posts_back_the_current_answers_unchanged(clie
     base, first = location.rsplit("/", 1)
     assert first == "files"
     assert client.get(f"{base}/origin").status_code == 404
-    for step, following in (("files", "fields"), ("fields", "classifiers"), ("classifiers", "databases"), ("databases", "review")):
+    for step, following in (("files", "fields"), ("fields", "what"), ("what", "classifiers"), ("classifiers", "databases"), ("databases", "review")):
         response = post(client, f"{base}/{step}", token, nav="next", **as_drawn(client, base, step))
         assert response.status_code == 303, (step, main_html(response.text))
         assert response.headers["location"] == f"{base}/{following}"
@@ -185,7 +185,7 @@ def test_a_confirm_refused_because_a_run_of_the_source_is_alive_shows_the_run_an
     token = form_token(client)
     location = start(client, token, "reconfigure")
     base = location.rsplit("/", 1)[0]
-    for step in ("files", "fields", "classifiers", "databases"):
+    for step in ("files", "fields", "what", "classifiers", "databases"):
         post(client, f"{base}/{step}", token, nav="next", **as_drawn(client, base, step))
     pending = confirm(client, broker, f"{base}/review", token)
 

@@ -566,6 +566,11 @@ VERBS = _registry(
         action="get_source_settings",
     ),
     Verb(
+        name="source.classifiers", cls="read", cli=("source", "classifiers"),
+        socket_enabled=True,
+        action="get_source_classifiers",
+    ),
+    Verb(
         name="db.create_indexes", cls="step_up", cli=("db", "create-indexes"),
         cli_inputs={"source"},
         # What the command asks: which database, the tables and their fields, BITMAP or bloom filter (StarRocks), whether to save them to platform.yaml, and the admin password.

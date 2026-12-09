@@ -2,7 +2,7 @@
 
 `settings` is shaped as the answer of `source.settings` (`setup.source_change.settings_read`): `profiles` (the source's profiles, one per file of its settings folder) and `answers`, of which `ml_classifiers` (the classifiers' names), `sr_prefer_lingua` and `pg_prefer_lingua` are read here. A missing `*_prefer_lingua` is what setup writes by default: true when the source has lingua.
 
-The steps: the source's files (`dumps`, always), `parse`, `lingua`, one step per classifier of `ml` (`ml.<name>`; `ml` alone when no classifier is named), each database load (`sr_ingest`, `mongo_ingest`, `postgres_ingest`) and each load of the classifier results (`sr_ml`, `postgres_ml`). What feeds what: parse reads the files; lingua reads the parsed files; the classifiers read lingua's output when the source has lingua, else the parsed files; StarRocks and PostgreSQL load lingua's output when the source prefers it, else the parsed files; MongoDB loads the extracted files, so it hangs off parse; a classifier-results load reads every classifier's output (a solid edge from each) into the table its database's load made (a dashed edge from that load)."""
+The steps: the source's files (`dumps`, always), `parse`, `lingua`, one step per classifier of `ml` (`ml.<name>`; `ml` alone when no classifier is named), each database load (`sr_ingest`, `mongo_ingest`, `postgres_ingest`) and each load of the classifier results (`sr_ml`, `postgres_ml`). What feeds what: parse reads the files; lingua reads the parsed files; the classifiers read lingua's output when the source has lingua, else the parsed files; StarRocks and PostgreSQL load lingua's output when the source prefers it, else the parsed files; MongoDB loads the extracted files, so it hangs off parse; a classifier-results load reads every classifier's output (a solid edge from each) and, when the source has lingua and that database's load does not read lingua's output, lingua's output as a table of its own (`core.config.resolve_classifier_runs`), into the table its database's load made (a dashed edge from that load)."""
 
 COLUMNS = ("Input", "Prepare", "Language", "Classify", "Load", "Classifier results")
 # Each database: its load, the source's setting that makes it read lingua's output, its load of the classifier results (None: MongoDB has none).
@@ -64,6 +64,8 @@ def build(settings):
             add(results, 5, results, "db", results)
             for node_id in classifiers:
                 edge(node_id, results)
+            if lingua and answers.get(prefer, lingua) is not True:
+                edge("lingua", results)
             if load in profiles:
                 edge(load, results, dashed=True)
     return {"nodes": nodes, "edges": edges}

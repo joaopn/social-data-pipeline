@@ -68,6 +68,7 @@
     </div>
   </form>
   {%- endif %}
+  {%- set edit_graph = "/sources/" ~ source_name ~ "/reconfigure" %}
   {%- include "_graph.html" %}
 
   <section class="mt-l" aria-labelledby="progress-title">

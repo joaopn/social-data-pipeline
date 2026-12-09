@@ -58,15 +58,17 @@ def step(client, base, which, token, nav="next", **data):
     return post(client, f"{base}/{which}", token, nav=nav, **data)
 
 
-CUSTOM_FILES = {"name": "forum", "data_types": "posts, replies", "dumps_path": "/srv/dumps/forum", "file_format": "parquet", "parquet_row_group_size": "1000000", "profiles[parse]": "yes", "profiles[lingua]": "yes", "profiles[sr_ingest]": "yes", "parse_workers": "", "input_format": "csv", "csv_delimiter": "tab"}
+CUSTOM_FILES = {"name": "forum", "data_types": "posts, replies", "dumps_path": "/srv/dumps/forum", "file_format": "parquet", "parquet_row_group_size": "1000000", "parse_workers": "", "input_format": "csv", "csv_delimiter": "tab"}
 CUSTOM_FIELDS = {"glob[posts]": "posts_*.csv.zst", "compression[posts]": "", "fields[posts]": "id, body", "glob[replies]": "replies_*.bin", "compression[replies]": "xz", "fields[replies]": "id, text"}
+# The switches of What happens to it as a browser posts them: lingua, two of the four classifiers, StarRocks (MongoDB and PostgreSQL off) with its classifier results. The old profile boxes ticked the same way gave the profiles and classifiers of EXPECTED_FIELDS.
+CUSTOM_WHAT = {"profiles[parse]": "yes", "profiles[lingua]": "yes", "profiles[ml]": "yes", "classifier[toxic_roberta]": "yes", "classifier[xlmr_toxicity]": "yes", "profiles[sr_ingest]": "yes", "results": "yes"}
 CUSTOM_CLASSIFIERS = {"text_columns[posts]": "body", "text_columns[replies]": "", "remove_strings": "", "remove_patterns": r"https?://\S+", "gpu_fields": "", "lingua_workers": "4", "lingua_file_workers": "", "lingua_batch_size": ""}
 CUSTOM_DATABASES = {"sr_prefer_lingua": "yes", "sr_buckets": "", "sr_indexes[posts]": "id", "sr_indexes[replies]": "", "primary_key": "id"}
 
 EXPECTED_FIELDS = {
     "platform": "custom", "name": "forum", "data_types": ["posts", "replies"],
     "dumps_path": "/srv/dumps/forum",
-    "file_format": "parquet", "parquet_row_group_size": 1000000, "profiles": ["parse", "lingua", "sr_ingest"], "input_format": "csv", "csv_delimiter": "tab",
+    "file_format": "parquet", "parquet_row_group_size": 1000000, "profiles": ["parse", "lingua", "ml", "sr_ingest", "sr_ml"], "ml_classifiers": ["toxic_roberta", "xlmr_toxicity"], "input_format": "csv", "csv_delimiter": "tab",
     "dump_globs": {"posts": "posts_*.csv.zst", "replies": "replies_*.bin"}, "compressions": {"replies": "xz"}, "fields": {"posts": ["id", "body"], "replies": ["id", "text"]},
     "text_columns": {"posts": ["body"]}, "remove_patterns": [r"https?://\S+"], "lingua_workers": 4, "lingua_low_accuracy": False,
     "sr_indexes": {"posts": ["id"]}, "primary_key": "id", "sr_prefer_lingua": True,
@@ -75,7 +77,7 @@ EXPECTED_FIELDS = {
 
 def walk_custom(client, token):
     base = start(client, token)
-    for name, data, following in (("files", CUSTOM_FILES, "fields"), ("fields", CUSTOM_FIELDS, "classifiers"), ("classifiers", CUSTOM_CLASSIFIERS, "databases"), ("databases", CUSTOM_DATABASES, "review")):
+    for name, data, following in (("files", CUSTOM_FILES, "fields"), ("fields", CUSTOM_FIELDS, "what"), ("what", CUSTOM_WHAT, "classifiers"), ("classifiers", CUSTOM_CLASSIFIERS, "databases"), ("databases", CUSTOM_DATABASES, "review")):
         response = step(client, base, name, token, **data)
         assert response.status_code == 303, (name, main_html(response.text))
         assert response.headers["location"] == f"{base}/{following}"
@@ -122,9 +124,12 @@ def test_a_steps_answers_are_kept_across_back_and_next(client):
     assert back.headers["location"] == f"{base}/files"
     files = main_html(client.get(f"{base}/files").text)
     assert 'value="forum"' in files and 'value="posts, replies"' in files and 'value="/srv/dumps/forum"' in files
-    assert re.search(r'name="profiles\[ml\]" value="yes">', files) and re.search(r'name="profiles\[sr_ingest\]" value="yes" checked>', files)
     fields = main_html(client.get(f"{base}/fields").text)
     assert 'value="kept_*.zst"' in fields
+    assert step(client, base, "what", token, nav="back", **{"profiles[parse]": "yes", "profiles[ml]": "yes", "classifier[go_emotions]": "yes"}).headers["location"] == f"{base}/fields"
+    what = main_html(client.get(f"{base}/what").text)
+    assert 'name="profiles[ml]" value="yes" checked>' in what and 'name="classifier[go_emotions]" value="yes" checked>' in what
+    assert 'name="profiles[lingua]" value="yes">' in what and 'name="classifier[toxic_roberta]" value="yes">' in what
 
 
 def test_a_refused_answer_keeps_the_step_and_an_existing_name_is_refused(client, broker):
@@ -182,14 +187,16 @@ def test_every_step_posts_fewer_fields_than_the_guard_takes(client):
     base = start(client, token)
     types = ", ".join(f"t{i}" for i in range(8))
     every = {f"profiles[{profile}]": "yes" for profile in actions.VALID_PROFILES}
-    files = {**CUSTOM_FILES, "data_types": types, **every}
+    files = {**CUSTOM_FILES, "data_types": types}
     assert step(client, base, "files", token, **files).status_code == 303
     fields = {f"{kind}[t{i}]": value for i in range(8) for kind, value in (("glob", f"t{i}_*.zst"), ("fields", "id"))}
     assert step(client, base, "fields", token, **fields).status_code == 303
-    scope = {"ml_classifiers": "toxic_roberta"}
-    step(client, base, "classifiers", token, **scope)
-    for name in ("files", "fields", "classifiers", "databases", "review"):
-        page = client.get(f"{base}/{name}").text
+    classifiers = {f"classifier[{name}]": "yes" for name in ("toxic_roberta", "go_emotions", "multilingual_sentiment", "xlmr_toxicity")}
+    assert step(client, base, "what", token, **every, **classifiers, results="yes").status_code == 303
+    for name in ("files", "fields", "what", "classifiers", "databases", "review"):
+        response = client.get(f"{base}/{name}")
+        assert response.status_code == 200, name
+        page = response.text
         count = len(_named_controls(main_html(page))) + 1
         assert count < 64, (name, count)
         assert inline_code(page) == []
@@ -215,9 +222,10 @@ def test_a_reddit_wizard_is_the_source_reddit_and_shows_both_commands(client, br
     """Bug class: a Reddit wizard that sends another name (the platform comes from the name), or hides that its field and index answers are what `source configure reddit` writes."""
     token = form_token(client)
     base = start(client, token, platform="reddit")
-    files = {"data_types": "submissions, comments", "file_format": "parquet", "profiles[parse]": "yes"}
+    files = {"data_types": "submissions, comments", "file_format": "parquet"}
     assert step(client, base, "files", token, **files).headers["location"] == f"{base}/fields"
-    assert step(client, base, "fields", token, **{"removed[submissions]": "domain"}).headers["location"] == f"{base}/databases"
+    assert step(client, base, "fields", token, **{"removed[submissions]": "domain"}).headers["location"] == f"{base}/what"
+    assert step(client, base, "what", token, **{"profiles[parse]": "yes"}).headers["location"] == f"{base}/databases"
     assert step(client, base, "databases", token, **{"reddit_index[comments]": "author"}).headers["location"] == f"{base}/review"
     review = main_html(client.get(f"{base}/review").text)
     assert "source configure <b>reddit</b>" in review
@@ -296,12 +304,12 @@ def test_a_wizard_with_its_folders_left_empty_writes_what_the_terminals_enter_wr
     assert "Empty: the same default the terminal offers, DATA_PATH/dumps/&lt;name&gt; (DATA_PATH as .env sets it, ./data when it sets none)." in files_page
     files = drawn(files_page, f"{base}/files")
     assert all(files[f"{stage}_path"] == "" for stage in ("dumps", "extracted", "parsed", "output"))
-    files = {key: value for key, value in files.items() if not key.startswith("profiles[")}
-    files.update({"name": "forum", "data_types": "posts", "profiles[parse]": "yes"})
+    files.update({"name": "forum", "data_types": "posts"})
     assert step(client, base, "files", token, **files).headers["location"] == f"{base}/fields"
     fields = drawn(main_html(client.get(f"{base}/fields").text), f"{base}/fields")
     fields.update({"glob[posts]": "posts_*.json.gz", "fields[posts]": "id, text"})
-    assert step(client, base, "fields", token, **fields).headers["location"] == f"{base}/review"
+    assert step(client, base, "fields", token, **fields).headers["location"] == f"{base}/what"
+    assert step(client, base, "what", token, **{"profiles[parse]": "yes"}).headers["location"] == f"{base}/review"
     pending = step(client, base, "review", token, nav="confirm").headers["location"]
     assert post(client, pending + "/confirm", token, management_password=PASSWORD).status_code == 303
     wait_until(lambda: state_changing_requests(broker))
@@ -333,3 +341,47 @@ def test_the_pages_copy_of_the_written_path_rule_is_the_hosts(path):
     from social_data_pipeline.setup import utils
 
     assert actions.as_written_path(path) == utils.written_path(path)
+
+
+# ── What happens to it: the classifiers offered, and the graph redrawn ─────
+
+
+def test_the_what_step_offers_the_classifiers_the_real_getter_answers_through_the_broker(client, broker):
+    """Bug class: the step's parser and the stand-in broker agreeing on a shape the broker never sends (B102), so the step offers no classifier on every real deployment: the real getter's output on this tree's base configuration goes through the broker's own wrapping."""
+    import json
+    from types import SimpleNamespace
+
+    import sdp
+    from social_data_pipeline.control.broker import Broker
+
+    child = SimpleNamespace(stdout=json.dumps(sdp.get_source_classifiers()).encode(), stderr=b"", trimmed={})
+    reply = Broker._getter_reply(None, "exited", 0, child)
+    assert reply["ok"] is True
+    broker.answers["source.classifiers"] = reply["result"]
+    token = form_token(client)
+    base = start(client, token)
+
+    page = main_html(client.get(f"{base}/what").text)
+
+    assert "could not be read" not in page
+    assert re.findall(r'name="classifier\[([^\]]+)\]"', page) == ["toxic_roberta", "go_emotions", "multilingual_sentiment", "xlmr_toxicity"]
+
+
+def test_the_redraw_draws_the_posted_switches_and_changes_nothing(client, broker):
+    """Bug class: a redraw that asks the broker or keeps the switches it was sent (the wizard would take answers the operator never posted with Next), or a graph and run list that do not follow the switches: classifier results drawn without ml, a classifier's step missing, the loads in another order than they run."""
+    token = form_token(client)
+    base = start(client, token)
+    assert step(client, base, "files", token, **CUSTOM_FILES).status_code == 303
+    before = list(broker.calls)
+
+    drawn = post(client, f"{base}/what/graph", token, **CUSTOM_WHAT)
+    without_ml = post(client, f"{base}/what/graph", token, **{"profiles[parse]": "yes", "profiles[sr_ingest]": "yes", "results": "yes"})
+
+    assert drawn.status_code == 200 and without_ml.status_code == 200
+    runs = re.findall(r"<li><code>([^<]+)</code></li>", drawn.text)
+    assert runs == ["parse", "lingua", "ml --classifier toxic_roberta", "ml --classifier xlmr_toxicity", "sr_ingest", "sr_ml"]
+    assert '<g class="gn plan gpu">' in drawn.text and "href=" not in drawn.text and inline_code(drawn.text) == []
+    assert re.findall(r"<li><code>([^<]+)</code></li>", without_ml.text) == ["parse", "sr_ingest"]
+    assert broker.calls == before
+    page = main_html(client.get(f"{base}/what").text)
+    assert 'name="profiles[ml]" value="yes">' in page, "the redraw kept the switches it was sent"

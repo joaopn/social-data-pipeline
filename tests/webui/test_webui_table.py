@@ -63,7 +63,7 @@ def test_every_entry_is_a_verb_of_the_registry_with_its_class_and_inputs():
         "source.add", "source.hf_inspect", "source.download",
         "db.setup", "db.settings",
         "db.index_targets", "db.create_indexes",
-        "source.configure", "source.add_classifiers", "source.settings",
+        "source.configure", "source.add_classifiers", "source.settings", "source.classifiers",
         "chat.settings", "chat.query_limit", "chat.auto_title", "chat.prompt", "chat.claude_code",
     }
     for action in verb_entries:

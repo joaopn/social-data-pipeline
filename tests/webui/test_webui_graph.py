@@ -30,3 +30,11 @@ def test_without_lingua_the_classifiers_and_loads_read_the_parsed_files():
     assert [node["id"] for node in built["nodes"]] == ["dumps", "parse", "ml.toxic_roberta", "sr_ingest"]
     assert edges_of(built) == {("dumps", "parse", False), ("parse", "ml.toxic_roberta", False), ("parse", "sr_ingest", False)}
     assert [column["label"] for column in graph.layout(built)["columns"]] == ["Input", "Prepare", "Classify", "Load"]
+
+
+def test_a_results_load_reads_lingua_when_its_database_does_not():
+    """Bug class: a classifier-results load drawn without its lingua input although it loads lingua's language columns as their own table when the database's load does not read lingua's output (`core.config.resolve_classifier_runs`), so the graph of a source with lingua and sr_ml but no ml shows a load fed by nothing."""
+    built = graph.build({"profiles": ["parse", "lingua", "sr_ingest", "sr_ml"], "answers": {"sr_prefer_lingua": False}})
+    assert edges_of(built) == {("dumps", "parse", False), ("parse", "lingua", False), ("parse", "sr_ingest", False), ("lingua", "sr_ml", False), ("sr_ingest", "sr_ml", True)}
+    preferring = graph.build({"profiles": ["parse", "lingua", "sr_ingest", "sr_ml"], "answers": {"sr_prefer_lingua": True}})
+    assert ("lingua", "sr_ml", False) not in edges_of(preferring)

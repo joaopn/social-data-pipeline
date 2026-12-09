@@ -17,6 +17,7 @@ How to install and use Social Data Pipeline, from adding a data source to queryi
 | [Parsing](parsing.md) | The parse profile: decompressing dumps and parsing them into typed files |
 | [Language detection and classifiers](classifiers.md) | Lingua language detection and the GPU classifiers |
 | [Custom classifiers](custom-classifiers.md) | Adding your own classifier |
+| [A GPU worker](gpu-worker.md) | Running the classifiers on another machine with GPUs, through a folder both machines share |
 | [Databases](databases.md) | Ingesting into PostgreSQL, MongoDB and StarRocks, and choosing between them |
 | [AI access](ai-access.md) | The read-only MCP servers that let AI agents query the databases |
 | [Query scheduler](query-scheduler.md) | The jobs profile: agents queue queries, you approve them, results land as files |

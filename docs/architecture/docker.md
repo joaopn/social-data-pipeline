@@ -70,17 +70,18 @@ flowchart TD
 | `chat_starrocks_mcp` | `chat-starrocks-mcp` | The image of `starrocks-mcp` (`ghcr.io/joaopn/sdp-starrocks-mcp:<tag>`), never pulled or built by this service | The chat's copy of the StarRocks MCP server, with the query time limit; no published port | `python sdp.py chat start` |
 | `jobs` | `jobs` | Built: `Dockerfile.jobs` | Query scheduler: page, MCP and runner | `python sdp.py db start jobs`, or `python sdp.py db start` when one of its targets' databases is being started |
 
-Three more containers live outside the Compose file:
+Four more containers live outside the Compose file:
 
 | Container | Image | Built by | Started by |
 |---|---|---|---|
 | `sdp-webui` | `sdp-webui` from `Dockerfile.webui` | `python sdp.py webui setup` or `webui rebuild` | `python sdp.py webui start` |
 | `sdp-gateway` | `sdp-gateway` from `Dockerfile.gateway` | `python sdp.py chat setup` or `chat rebuild` | `python sdp.py chat start` |
 | `sdp-sandbox` | `sdp-sandbox` from `Dockerfile.sandbox` | `python sdp.py chat setup` or `chat rebuild` | `python sdp.py chat start` |
+| `sdp-worker-<name>`, on a GPU machine | `ghcr.io/joaopn/sdp-worker:<version>` at a release, else `sdp-worker:local` from `Dockerfile.worker` | Published by a release, or the `docker build` line `python sdp.py worker add` prints | The `docker run` line `worker add` prints, run on the GPU machine; it builds and runs the GPU image there (see [A GPU worker](../user-guide/gpu-worker.md)) |
 
 ### Published images
 
-Each release (a git tag `v<version>`) publishes SDP's images to the GitHub container registry for `linux/amd64`, as `ghcr.io/joaopn/<image>:<version>` and `:latest`, through `.github/workflows/images.yml`: `sdp-core` (from `Dockerfile`, shared by `parse`, `lingua`, `postgres-ingest` and `postgres-ml`), `sdp-starrocks-ingest` (`Dockerfile.starrocks`, shared by `sr-ingest` and `sr-ml`), `sdp-mongo-ingest`, `sdp-postgres`, `sdp-jobs`, `sdp-mongo-mcp`, `sdp-starrocks-mcp`, `sdp-webui`, `sdp-gateway` and `sdp-sandbox`. The GPU image (`Dockerfile.gpu`) is not published, because the terms of its NVIDIA base image do not allow it: `ml-gpu` keeps `build:` only and is always built locally.
+Each release (a git tag `v<version>`) publishes SDP's images to the GitHub container registry for `linux/amd64`, as `ghcr.io/joaopn/<image>:<version>` and `:latest`, through `.github/workflows/images.yml`: `sdp-core` (from `Dockerfile`, shared by `parse`, `lingua`, `postgres-ingest` and `postgres-ml`), `sdp-starrocks-ingest` (`Dockerfile.starrocks`, shared by `sr-ingest` and `sr-ml`), `sdp-mongo-ingest`, `sdp-postgres`, `sdp-jobs`, `sdp-mongo-mcp`, `sdp-starrocks-mcp`, `sdp-webui`, `sdp-gateway`, `sdp-sandbox` and `sdp-worker`. The GPU image (`Dockerfile.gpu`) is not published, because the terms of its NVIDIA base image do not allow it: `ml-gpu` keeps `build:` only and is always built locally.
 
 Every other built service has both `image: ghcr.io/joaopn/sdp-<image>:${SDP_IMAGE_TAG:-local}` and its `build:`. `sdp` sets `SDP_IMAGE_TAG` in the environment of each `docker compose` call that can start or build a service (never in `.env`): the version in `social_data_pipeline/__init__.py` when the deployment folder is a git checkout whose HEAD is the tag `v<version>` with no change to a tracked file, or is no git checkout at all; `local` otherwise, also when git is missing or fails. Compose pulls a missing image when the registry has it and builds it when the pull fails, and `local` is never published, so every checkout that is not exactly a release builds from its own code. `--build` always builds; `db start` passes it for the scheduler only outside a release. Without `sdp`, a hand-run `docker compose` uses `local`. The web UI's and the chat's commands do the same by hand: at a version they `docker pull` the published image and `docker tag` it with the local name (`sdp-webui`, `sdp-gateway`, `sdp-sandbox`), then remove the registry name so that unsetup's removal of the local name removes the image, and build it when that fails.
 
@@ -98,6 +99,7 @@ The databases restart only on request (`restart: "no"`) and get long stop grace 
 | `Dockerfile.postgres` | `postgres:18` | none | `pg_parquet`, the first-start scripts in `config/postgres/initdb.d/` |
 | `Dockerfile.mcp-mongo` | `oven/bun:1` build, `node:22-slim` runtime | none | `mcp-mongo-server` at a pinned commit with four patches from `config/mcp/` |
 | `Dockerfile.mcp-starrocks` | `python:3.13-slim` | `mcp-server-starrocks==0.3.0` | One patch from `config/mcp/`, applied with `patch`, which is removed again |
+| `Dockerfile.worker` | `python:3.13-slim` | PyYAML | The Docker client at a pinned version and checksum, and SDP's package, `config/`, `Dockerfile.gpu` and `requirements-gpu.txt`, from which it builds the GPU image on its own machine; runs as user 65534 unless started with `--user` |
 | `Dockerfile.webui` | `python:3.13-slim` | `requirements-webui.txt`: FastAPI, uvicorn, Jinja2 | `openssl`; htmx 2.0.4, Vega 6.4.0, Vega-Lite 6.5.0 and vega-embed 7.3.0, each checked against a SHA-256 sum |
 | `Dockerfile.gateway` | `python:3.13-slim` | none | The gateway package only |
 | `Dockerfile.sandbox` | `python:3.13-slim` | `requirements-sandbox.txt`: pandas, NumPy, Matplotlib, PyArrow, Altair and vl-convert (pinned), the `mcp` SDK | Claude Code at a pinned version, checked against a SHA-256 sum |

@@ -32,6 +32,7 @@ This is the web UI, which you run on your own Linux machine (the Codespaces demo
 - **Sources.** The [Reddit dumps](https://github.com/ArthurHeitmann/arctic_shift) from Arctic Shift (with Reddit-specific deletion detection, id deduplication, base-36 ids and schema conversion across years), [Hugging Face](https://huggingface.co/datasets) datasets, or any JSON, CSV or Parquet records of your own.
 - **Parsing.** Detects and decompresses `.zst`, `.gz`, `.xz` and `.tar.gz` dumps and parses them into typed Parquet or CSV files with the fields you choose.
 - **Classifiers.** Language detection on CPU (Lingua) and transformer classifiers on GPU, with multi-GPU parallelization and language filtering; add your own through YAML or Python.
+- **GPU worker.** Run the GPU classifiers on another machine than the databases, through a folder both machines share ([A GPU worker](https://joaopn.github.io/social-data-pipeline/user-guide/gpu-worker.html)).
 - **Databases.** StarRocks for fast analytical queries, PostgreSQL with tuned settings and duplicate handling, and MongoDB for the raw records, each with optional admin and read-only users.
 - **AI access.** Read-only MCP servers for each database, for agentic clients such as Claude Code, Codex or Cursor.
 - **Query scheduler.** Agents queue heavy queries over MCP, you approve each one on a page, and the results land as Parquet, CSV or NDJSON files.

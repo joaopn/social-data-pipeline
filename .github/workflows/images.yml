@@ -38,6 +38,8 @@ jobs:
             dockerfile: Dockerfile.gateway
           - image: sdp-sandbox
             dockerfile: Dockerfile.sandbox
+          - image: sdp-worker
+            dockerfile: Dockerfile.worker
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
       # The image tag is the release tag without its `v`; a run on anything but a `v*` tag (a manual run from a branch) publishes nothing.

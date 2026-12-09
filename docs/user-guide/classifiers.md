@@ -22,6 +22,8 @@ python sdp.py run lingua --source reddit --filter "*2024*"    # Only classify 20
 
 The GPU profile requires the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html).
 
+To run the GPU classifiers on another machine than the databases, see [A GPU worker](gpu-worker.md).
+
 ## Lingua language detection
 
 Lingua is fast language detection through a Rust-based library (Rayon parallelism). It detects up to 54 languages, organized in 5 tiers by Reddit user volume. Before detection, the text is cleaned (see [Classifiers](../architecture/classifiers.md#text-cleaning-pipeline)); texts shorter than `min_chars` (default 5) after cleaning are skipped and get empty language values.

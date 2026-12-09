@@ -1,14 +1,14 @@
 ---
 title: "CLI reference"
 parent: "User guide"
-nav_order: 15
+nav_order: 16
 ---
 # CLI reference
 
-Every operation goes through `sdp.py`, in seven command groups. This page lists every command and flag; the other pages explain when to use them.
+Every operation goes through `sdp.py`, in eight command groups. This page lists every command and flag; the other pages explain when to use them.
 
 ```bash
-python sdp.py <db|source|run|runs|broker|webui|chat> [options]
+python sdp.py <db|source|run|runs|worker|broker|webui|chat> [options]
 python sdp.py <group> <command> --help      # the options of one command
 ```
 
@@ -86,6 +86,7 @@ With a `pipx` install (see [Install](install.md)) the same commands are `sdp <gr
 | `python sdp.py run <profile> --filter <pattern>` | Only process files matching the pattern (`-f`; an fnmatch glob on the file ID, e.g. `"*2024*"`, `"RS_2024-*"`) |
 | `python sdp.py run parse --skip-lingua-files` | Parse only: also skip files that already have a lingua output (`<OUTPUT_PATH>/lingua/<data_type>/<id>_lingua.{csv,parquet}`), so you can delete old extracted and parsed files without re-decompressing on the next run |
 | `python sdp.py run <profile> --classifier <name>` | `ml`, `lingua` and `sr_ml` only: run a single classifier from the configured list (`-c`; e.g. `toxic_roberta`) instead of all of them |
+| `python sdp.py run ml --worker <name>` | `ml` only: run the classifiers on a GPU worker added with `worker add` instead of on this machine. The source's parsed and output folders must be inside the worker's shared folder. The worker's output is followed here until the run ends and the exit code is the run's; Ctrl-C cancels the run on the worker. Refused with `--build` and `--skip-lingua-files`. See [A GPU worker](gpu-worker.md) |
 
 Valid profiles: `parse`, `lingua`, `ml`, `postgres_ingest`, `postgres_ml`, `mongo_ingest`, `sr_ingest`, `sr_ml`. The `jobs` profile starts with `python sdp.py db start jobs`, not `run`. `--build` is needed after code or dependency changes; it always builds locally, also at a release tag, where `sdp` otherwise pulls the release's published images (see [Install steps](install.md#install-steps)).
 
@@ -98,7 +99,17 @@ Valid profiles: `parse`, `lingua`, `ml`, `postgres_ingest`, `postgres_ml`, `mong
 | `python sdp.py runs logs <run_id> [--offset BYTES] [--limit BYTES]` | For a recorded run, start at byte `--offset` of its log (default 0) and print at most `--limit` bytes (default: to its end); for the output Docker holds, `--limit` keeps its end (default 65536 bytes) |
 | `python sdp.py runs cancel <run_id>` | Cancel a run: its container is sent the interrupt signal |
 
-A run started with `python sdp.py run` in a terminal is found through Docker while its container is running, with an id of the form `live-<12 hex digits>`; a recorded run has an id of the form `r<date>T<time>-<6 hex digits>`. `runs logs` and `runs cancel` take both. A pipeline started with `docker compose up` instead of `python sdp.py run` is not listed, and neither is a run that is still in its checks or its image build (it has no container yet). The output of a run started in a terminal is at most its last 500 lines. `runs cancel` sends the run's container the interrupt signal, so the stage ends through its own interrupt handling instead of being killed. The `runs` commands refuse a `.sdp/` folder in the deployment folder that belongs to another user, with the message `the run state folder cannot be used`.
+A run started with `python sdp.py run` in a terminal is found through Docker while its container is running, with an id of the form `live-<12 hex digits>`; a recorded run has an id of the form `r<date>T<time>-<6 hex digits>`. `runs logs` and `runs cancel` take both. A pipeline started with `docker compose up` instead of `python sdp.py run` is not listed, and neither is a run that is still in its checks or its image build (it has no container yet) or a run sent to a GPU worker from a terminal (`run ml --worker`), which runs no container here. The output of a run started in a terminal is at most its last 500 lines. `runs cancel` sends the run's container the interrupt signal, so the stage ends through its own interrupt handling instead of being killed. The `runs` commands refuse a `.sdp/` folder in the deployment folder that belongs to another user, with the message `the run state folder cannot be used`.
+
+## GPU workers (`python sdp.py worker`)
+
+| Command | What it does |
+|---|---|
+| `python sdp.py worker add <name> --shared-folder <path>` | Add a GPU worker: make its folder `<path>/.sdp-workers/<name>/`, record it in `.sdp/workers.json` and print the lines that start it on the GPU machine. The name is 1 to 32 characters from `a-z`, `0-9`, `_` and `-`, starting with a letter or digit; the shared folder is an absolute path, mounted on this machine and at the same path on the worker's machine |
+| `python sdp.py worker list` | List the GPU workers: shared folder, last check-in, SDP version, GPU image and the run in hand |
+| `python sdp.py worker remove <name>` | Remove a GPU worker: its record here and its folder in the shared folder. Refused while a run of it is alive. Prints the `docker rm -f sdp-worker-<name>` to run on its machine |
+
+A worker runs the `ml` profile's classifiers on another machine, through a folder both machines share; send it a run with `python sdp.py run ml --worker <name>`. See [A GPU worker](gpu-worker.md).
 
 ## Broker (`python sdp.py broker`)
 

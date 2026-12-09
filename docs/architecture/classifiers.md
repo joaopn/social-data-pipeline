@@ -43,6 +43,8 @@ Both profiles run the same module, `orchestrators/ml.py`, switched by the `PROFI
 | Base config | `config/lingua/pipeline.yaml`, `cpu_classifiers.yaml` | `config/ml/pipeline.yaml`, `gpu_classifiers.yaml` |
 | Source override | `config/sources/<name>/lingua.yaml` | `config/sources/<name>/ml.yaml` |
 
+A run of `ml` can also go to a GPU worker on another machine, which runs the same stage there on the source's folders in a shared folder (see [A GPU worker](../user-guide/gpu-worker.md)).
+
 `--filter "<glob>"` narrows the input files and `--classifier <name>` runs only one classifier from the list. Each entry of the run list is a name (all data types) or `{name, data_types}` (only those data types). Every classifier other than `lingua` must have a `suffix` and a `model`, and `lingua` a `suffix` and `languages`, or the run stops with a config error; a name in the run list with no settings at all is skipped with a message.
 
 ## Text cleaning pipeline

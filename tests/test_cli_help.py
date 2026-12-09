@@ -63,6 +63,11 @@ SUBCOMMANDS = [
     ["runs", "list", "--help"],
     ["runs", "logs", "--help"],
     ["runs", "cancel", "--help"],
+    # worker group
+    ["worker", "--help"],
+    ["worker", "add", "--help"],
+    ["worker", "list", "--help"],
+    ["worker", "remove", "--help"],
     # broker group
     ["broker", "--help"],
     ["broker", "start", "--help"],

@@ -786,12 +786,18 @@ def is_task(entry):
     return entry.get("task") is not None
 
 
+def is_worker_run(entry):
+    """Whether a record or an entry of a listing is that of a pipeline run sent to a GPU worker (its flags name the worker): its child follows the run on the worker's machine and no container of it runs here, so, as for a task, Docker is never asked about it."""
+    flags = entry.get("flags")
+    return isinstance(flags, dict) and isinstance(flags.get("worker"), str)
+
+
 def _unreadable_entry(run_id):
     return {"id": run_id, "kind": KIND_RECORDED, "profile": None, "source": None, "flags": None, "started_by": None, "state": STATE_UNREADABLE, "started": None, "ended": None, "exit_code": None}
 
 
 def _recorded_entry(run_fd, run_id, containers_of):
-    """The entry of a recorded run: its record, with the state computed for a run that has not ended. While the run's lock is held, the process that supervises it is alive and the recorded state stands. With the lock free that process is gone: the run is `detached` when a container carries its label and `lost` when none does, `unknown` when Docker cannot be asked. A task has no container of its own (what it does runs in its supervisor's child), so with the lock free it is `lost`, and Docker is not asked. `containers_of(run_id)` returns the container ids, or None for "cannot be asked"; it is not called for a run that has ended, whose lock is held, or that is a task."""
+    """The entry of a recorded run: its record, with the state computed for a run that has not ended. While the run's lock is held, the process that supervises it is alive and the recorded state stands. With the lock free that process is gone: the run is `detached` when a container carries its label and `lost` when none does, `unknown` when Docker cannot be asked. A task has no container of its own (what it does runs in its supervisor's child), and neither has a run sent to a GPU worker (`is_worker_run`), so with the lock free either is `lost`, and Docker is not asked. `containers_of(run_id)` returns the container ids, or None for "cannot be asked"; it is not called for a run that has ended, whose lock is held, or that is a task."""
     record = _read_record(run_fd, run_id)
     if record is None:
         return _unreadable_entry(run_id)
@@ -804,7 +810,7 @@ def _recorded_entry(run_fd, run_id, containers_of):
             return entry
     except OSError:
         return _unreadable_entry(run_id)
-    if task:
+    if task or is_worker_run(record):
         entry["state"] = STATE_LOST
         return entry
     containers = containers_of(run_id)
@@ -1083,8 +1089,8 @@ def cancel_run(root, service_profiles, run_id):
                 raise CancelRefused(RECORD_NOT_READABLE)
             if record["state"] in FINAL_STATES:
                 raise CancelRefused(RUN_ENDED)
-            if is_task(record):
-                # A task's supervisor ended between the look and now without recording an end: the task is lost, as a look made now would say, and nothing is written.
+            if is_task(record) or is_worker_run(record):
+                # A task's (or a worker run's) supervisor ended between the look and now without recording an end: the run is lost, as a look made now would say, and nothing is written.
                 raise CancelRefused(RUN_LOST)
             containers = _labelled_containers(root, run_id)
             _request_cancel(run_fd)

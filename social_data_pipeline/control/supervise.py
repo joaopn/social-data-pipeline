@@ -15,6 +15,8 @@ An end is recorded only when it is established: when Docker does not answer, or 
 
 A task (a recorded run whose record names a verb of `control.tasks` instead of a profile) is a CLI action that runs in the child itself and starts no container of the run: Docker is never asked about it. It is `finished` with the child's exit code once the child's whole process group has ended. A cancel sends that group TERM, and KILL once the grace time is over (a group that is still not gone a grace time after KILL is counted as gone, as for a pipeline run); the run is then `cancelled` with the child's exit code (the negative number of the signal), and a line in the log says what a cancel does not undo: files the action wrote stay, and work it handed to a database through `docker compose exec` (an index being built) is not undone and may go on inside the database, since ending the `docker compose exec` client does not end what it started there.
 
+A run sent to a GPU worker (`runstore.is_worker_run`: its flags name the worker) starts no container here either: its child writes the task into the shared folder and follows the worker's state and log, so it is supervised as a task is, and Docker is never asked about it. Its cancel sends the child's process group TERM, on which the child writes the cancel file and waits for the worker to report the run cancelled (at most `worker.protocol.CANCEL_WAIT_SECONDS`); KILL comes only after WORKER_GRACE_SECONDS, which is longer than that wait. The run is then `cancelled` with the child's exit code.
+
 The supervisor's own problems (the child cannot be started, the record cannot be written) are plain lines in the run's log that begin with `[run supervisor]`; no traceback is written, since its frames hold the request. `start_run` also gives the supervisor the run's log as its standard output and standard error, so a supervisor that cannot even be loaded (a damaged installation) leaves the interpreter's own error there; at that point nothing of the request has been read. Every Docker call is made by the run store. A supervisor that is killed with KILL records nothing: the run store then reports the run as `detached` while its container lives and as `lost` afterwards.
 
 Linux is assumed: the lock is a `flock` lock that travels with the inherited descriptor, the child is ended through its process group, and `/proc/<pid>/stat` is read to tell whether a process of that group is still running.
@@ -31,12 +33,15 @@ import time
 
 from social_data_pipeline import runstore
 from social_data_pipeline.control import REQUEST_MAX_BYTES
+from social_data_pipeline.worker import protocol
 
 CHILD_ARGV = (sys.executable, "-u", "-m", "social_data_pipeline.control.child")
 # How often the supervisor looks for a cancel request.
 POLL_SECONDS = 0.5
 # How long a process is given to end after TERM before it is sent KILL, and how long the compose process is given to end by itself once its container is gone.
 GRACE_SECONDS = 10
+# The same for the child of a run sent to a GPU worker, which on TERM waits for the worker to report the run cancelled: KILL must not come before that wait is over.
+WORKER_GRACE_SECONDS = protocol.CANCEL_WAIT_SECONDS + 30
 # How many times in a row Docker may fail to answer, or to stop a container, before the supervisor gives up on establishing the end of the run.
 DOCKER_ATTEMPTS = 10
 # How long the following of a container's output is given to write its last lines once the container has ended.
@@ -52,13 +57,14 @@ EXIT_NO_RUN = 2
 class _Run:
     """What the steps of one supervision share: where the run is, its log, and whether a cancel was asked."""
 
-    def __init__(self, root, run_id, log_fd, interrupted, poll_seconds, grace_seconds):
+    def __init__(self, root, run_id, log_fd, interrupted, poll_seconds, grace_seconds, worker_grace_seconds):
         self.root = root
         self.run_id = run_id
         self.log_fd = log_fd
         self.interrupted = interrupted
         self.poll_seconds = poll_seconds
         self.grace_seconds = grace_seconds
+        self.worker_grace_seconds = worker_grace_seconds
         self.cancelled = False
 
     def say(self, text):
@@ -310,39 +316,41 @@ def _watch(run, processes, feed):
 
 
 TASK_CANCELLED_LINE = "cancelled: the action's processes were sent TERM, and KILL after the grace time. What it had done until then is not undone: files it wrote stay, and work it handed to a database (an index being built through docker compose exec) may go on inside the database."
+WORKER_CANCELLED_LINE = "cancelled: the process that follows the run on the GPU worker was sent TERM and asked the worker to stop the run (a cancel file in the shared folder); the worker's report is in the lines above. What the run wrote until then stays in the source's output folder."
 
 
-def _stop_task(run, processes):
+def _stop_task(run, processes, grace_seconds, cancelled_line):
     """A cancel of a task was asked: end the child's process group, TERM first and KILL once the grace time is over, and return the end as (state, exit code)."""
     processes.signal(signal.SIGTERM)
     term_at = time.monotonic()
     kill_at = None
     while processes.alive():
         now = time.monotonic()
-        if kill_at is None and now - term_at >= run.grace_seconds:
+        if kill_at is None and now - term_at >= grace_seconds:
             processes.signal(signal.SIGKILL)
             kill_at = now
-        elif kill_at is not None and now - kill_at >= run.grace_seconds:
+        elif kill_at is not None and now - kill_at >= grace_seconds:
             processes.give_up()
             break
         processes.wait(run.poll_seconds)
-    run.say(TASK_CANCELLED_LINE)
+    run.say(cancelled_line)
     return runstore.STATE_CANCELLED, processes.child.returncode
 
 
-def _watch_task(run, processes, feed):
-    """Wait for a task to end: the child and everything in its process group. Returns the end as (state, exit code)."""
+def _watch_task(run, processes, feed, *, worker=False):
+    """Wait for a task, or a run sent to a GPU worker (`worker`), to end: the child and everything in its process group. Returns the end as (state, exit code)."""
+    grace_seconds, cancelled_line = (run.worker_grace_seconds, WORKER_CANCELLED_LINE) if worker else (run.grace_seconds, TASK_CANCELLED_LINE)
     while processes.child_running():
         feed.push()
         if run.cancel_seen():
             feed.close()
-            return _stop_task(run, processes)
+            return _stop_task(run, processes, grace_seconds, cancelled_line)
         processes.wait(run.poll_seconds)
     feed.close()
     # A process the action started in the child's group can outlive the child; the task has ended when the group has.
     while processes.alive():
         if run.cancel_seen():
-            return _stop_task(run, processes)
+            return _stop_task(run, processes, grace_seconds, cancelled_line)
         time.sleep(run.poll_seconds)
     return runstore.STATE_FINISHED, processes.child.returncode
 
@@ -394,7 +402,13 @@ def _supervise(run, lock_fd, request, child_argv):
             runstore.update_record(run.root, run.run_id, state=runstore.STATE_RUNNING)
         except (runstore.StoreError, ValueError, OSError):
             run.say("the record of the run could not be written: it still says starting")
-        end = (_watch_task if runstore.is_task(record) else _watch)(run, _Processes(child), feed)
+        processes = _Processes(child)
+        if runstore.is_worker_run(record):
+            end = _watch_task(run, processes, feed, worker=True)
+        elif runstore.is_task(record):
+            end = _watch_task(run, processes, feed)
+        else:
+            end = _watch(run, processes, feed)
     finally:
         feed.close()
     if end is None:
@@ -406,14 +420,14 @@ def _supervise(run, lock_fd, request, child_argv):
 def supervise(root, run_id, lock_fd, request, *, child_argv=None, interrupted=None, poll_seconds=None, grace_seconds=None):
     """Supervise the recorded run `run_id` of the deployment in `root` until it has ended, and return the exit code of the supervisor: 0 when the end of the run is in its record, 1 when something kept it from that (the line that says what is in the run's log), 2 when the run has no log to write to.
 
-    `lock_fd` is the inherited descriptor that holds the run's lock; `request` the bytes of the JSON for the child. `child_argv` replaces the command of the child (CHILD_ARGV), `interrupted` is a function that answers whether this process was told to end (a cancel request), `poll_seconds` and `grace_seconds` replace POLL_SECONDS and GRACE_SECONDS.
+    `lock_fd` is the inherited descriptor that holds the run's lock; `request` the bytes of the JSON for the child. `child_argv` replaces the command of the child (CHILD_ARGV), `interrupted` is a function that answers whether this process was told to end (a cancel request), `poll_seconds` and `grace_seconds` replace POLL_SECONDS and GRACE_SECONDS (`grace_seconds` replaces WORKER_GRACE_SECONDS too).
     """
     root = os.fspath(root)
     try:
         log_fd = runstore.open_run_log(root, run_id)
     except runstore.StoreError:
         return EXIT_NO_RUN
-    run = _Run(root, run_id, log_fd, interrupted or (lambda: False), POLL_SECONDS if poll_seconds is None else poll_seconds, GRACE_SECONDS if grace_seconds is None else grace_seconds)
+    run = _Run(root, run_id, log_fd, interrupted or (lambda: False), POLL_SECONDS if poll_seconds is None else poll_seconds, GRACE_SECONDS if grace_seconds is None else grace_seconds, WORKER_GRACE_SECONDS if grace_seconds is None else grace_seconds)
     try:
         return _supervise(run, lock_fd, request, CHILD_ARGV if child_argv is None else child_argv)
     except Exception as error:

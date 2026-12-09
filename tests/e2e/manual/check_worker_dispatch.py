@@ -1,0 +1,225 @@
+#!/usr/bin/env python3
+"""A check of sending classifier runs to a GPU worker from a deployment, against a real Docker, run by hand: `python tests/e2e/manual/check_worker_dispatch.py` (the same needs as `check_worker.py` beside it, whose builds, stand-in classifier and helpers it reuses; Linux only: it reads `/proc`).
+
+It is not collected by pytest. It builds a throwaway deployment in a temp folder (a copy of the CLI, the package and the base configuration, and a source `demo` whose parsed and output folders are inside a throwaway shared folder), adds a worker with `sdp worker add`, starts the worker container on the same Docker the way the printed line does (with the stand-in image and no GPUs), and then drives everything through the CLI and `control.runs.start_run`. What it shows:
+
+1. `sdp worker add` makes the worker's folder and prints a `docker run` line with the container's name, the restart policy, the user and Docker group expansions, the socket, the shared folder at the same path, the settings, the token by name only and the folder argument; `sdp worker list` shows the worker in contact, at this version, with the stand-in image built.
+2. `sdp run ml --worker` follows a run to its end: exit code 0, the worker's and the stand-in's lines in its output, every parsed file classified, and the snapshot in the run's folder holds only the ml configuration and the source's two files.
+3. A source whose parsed folder is outside the shared folder is refused before anything is written (no task, no snapshot); `--worker` on another profile is refused.
+4. Ctrl-C (SIGINT) on a terminal run with the slow classifier: the run is cancelled on the worker, the command exits with 130 and the container is gone.
+5. A recorded run started with `start_run` and `worker` is listed by `sdp runs list` as running with the worker in its flags, its log follows the worker's; `sdp runs cancel` makes the supervisor TERM the follower, which writes the cancel file; the record ends `cancelled`, the log says so, and no container of the run is left on the worker's Docker.
+6. `sdp worker remove` is refused while a recorded run on the worker is alive.
+7. With the worker container stopped during a slow terminal run, the command ends with "lost contact" once the heartbeat is older than the set time (about a minute).
+8. `sdp worker remove` then removes the record and the worker's folder.
+
+Everything it makes is removed in `finally`, also when the check is interrupted: the processes that run in the deployment folder, the worker container and every container labelled with one of the worker's runs, the three images (by their throwaway names) and the temp folders; nothing is pruned.
+"""
+
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO_ROOT = HERE.parents[2]
+sys.path.insert(0, str(REPO_ROOT))
+sys.path.insert(0, str(HERE))
+
+import check_worker as base  # noqa: E402
+
+from social_data_pipeline import __version__ as SDP_VERSION  # noqa: E402
+from social_data_pipeline.worker import protocol  # noqa: E402
+
+WORKER = "check"
+STARTER = "import json, os, sys\nfrom social_data_pipeline.control import errors, runs\ntry:\n    print(runs.start_run(os.getcwd(), json.load(sys.stdin), started_by='check'))\nexcept errors.RunNotStarted as error:\n    print(error.code)\n    sys.exit(3)\n"
+check = base.check
+wait_for = base.wait_for
+
+
+class Deployment:
+    def __init__(self, shared):
+        self.root = Path(tempfile.mkdtemp(prefix="sdp-worker-dispatch-check-")).resolve()
+        shutil.copy(REPO_ROOT / "sdp.py", self.root / "sdp.py")
+        shutil.copytree(REPO_ROOT / "social_data_pipeline", self.root / "social_data_pipeline", ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copytree(REPO_ROOT / "config", self.root / "config", ignore=shutil.ignore_patterns("sources", "db", "*.local.*"))
+        self.env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+        for name, parsed in (("demo", shared / "parsed/demo"), ("far", self.root / "data/parsed/far")):
+            folder = self.root / "config/sources" / name
+            folder.mkdir(parents=True)
+            paths = {"parsed": str(parsed), "output": str(shared / "output" / name)}
+            (folder / "platform.yaml").write_text(json.dumps({"data_types": ["submissions"], "file_format": "parquet", "paths": paths}) + "\n")
+            (folder / "ml.yaml").write_text("{}\n")
+            (folder / "parse.yaml").write_text("{}\n")
+            (parsed / "submissions").mkdir(parents=True)
+        for name in ("RS_2024-01.parquet", "RS_2024-02.parquet"):
+            (shared / "parsed/demo/submissions" / name).write_text("stand-in\n")
+        (self.root / ".env").write_text("HF_TOKEN=made-up-deployment-token\n")
+
+    def cli(self, *argv, timeout=300):
+        result = subprocess.run([sys.executable, str(self.root / "sdp.py"), *argv], cwd=self.root, env=self.env, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+        return result.returncode, result.stdout + result.stderr
+
+    def popen(self, *argv):
+        return subprocess.Popen([sys.executable, str(self.root / "sdp.py"), *argv], cwd=self.root, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, text=True)
+
+    def start(self, fields):
+        result = subprocess.run([sys.executable, "-c", STARTER], cwd=self.root, env=self.env, input=json.dumps(fields), capture_output=True, text=True, timeout=120)
+        return result.returncode, result.stdout.strip() + result.stderr
+
+    def record(self, run_id):
+        return json.loads((self.root / ".sdp/runs" / run_id / "record.json").read_text())
+
+    def log(self, run_id):
+        path = self.root / ".sdp/runs" / run_id / "log"
+        return path.read_text(errors="replace") if path.exists() else ""
+
+    def kill_processes(self):
+        for name in os.listdir("/proc"):
+            if name.isdigit() and int(name) != os.getpid():
+                try:
+                    if os.readlink(f"/proc/{name}/cwd") == str(self.root):
+                        os.kill(int(name), signal.SIGKILL)
+                except OSError:
+                    pass
+
+
+def newest_task(folder, known):
+    ids = [run_id for run_id in protocol.pending_task_ids(folder) + protocol.run_ids_with_state(folder) if run_id not in known]
+    return ids[-1] if ids else None
+
+
+def start_worker(shared, folder):
+    socket_group = os.stat("/var/run/docker.sock").st_gid
+    base.docker(
+        "run", "--detach", "--name", base.WORKER_CONTAINER,
+        "--user", f"{os.getuid()}:{os.getgid()}", "--group-add", str(socket_group),
+        "-v", "/var/run/docker.sock:/var/run/docker.sock",
+        "-v", f"{shared}:{shared}",
+        "-e", f"SDP_WORKER_SHARED_FOLDER={shared}", "-e", f"SDP_WORKER_NAME={WORKER}",
+        "-e", f"SDP_WORKER_HF_CACHE={shared / 'hf'}", "-e", "SDP_WORKER_HF_TOKEN",
+        "-e", "SDP_WORKER_POLL_SECONDS=0.5",
+        "-e", f"SDP_WORKER_TEST_IMAGE={base.STANDIN_IMAGE}", "-e", "SDP_WORKER_TEST_NO_GPUS=1",
+        base.WORKER_IMAGE, folder,
+    )
+
+
+def main():
+    shared = Path(tempfile.mkdtemp(prefix="sdp-worker-dispatch-shared-")).resolve()
+    standin_context = Path(tempfile.mkdtemp(prefix="sdp-worker-standin-")).resolve()
+    (shared / "hf").mkdir()
+    deployment = Deployment(shared)
+    folder = protocol.worker_folder(shared, WORKER)
+    seen = set()
+    try:
+        base.build(base.WORKER_IMAGE, REPO_ROOT / "Dockerfile.worker", REPO_ROOT)
+        base.build(base.CPU_IMAGE, REPO_ROOT / "Dockerfile", REPO_ROOT)
+        (standin_context / "ml.py").write_text(base.STANDIN)
+        (standin_context / "Dockerfile").write_text(f"FROM {base.CPU_IMAGE}\nCOPY ml.py /app/social_data_pipeline/orchestrators/ml.py\n")
+        base.build(base.STANDIN_IMAGE, standin_context / "Dockerfile", standin_context)
+
+        print("1. worker add and list")
+        code, out = deployment.cli("worker", "add", WORKER, "--shared-folder", str(shared))
+        check(code == 0 and os.path.isdir(os.path.join(folder, protocol.TASKS_FOLDER)), "the worker is added and its folder made")
+        for part in (f"--name sdp-worker-{WORKER}", "--restart unless-stopped", '--user "$(id -u):$(id -g)"', '--group-add "$(stat -c %g /var/run/docker.sock)"', "-v /var/run/docker.sock:/var/run/docker.sock", f"-v {shared}:{shared}", f"-e SDP_WORKER_SHARED_FOLDER={shared}", "-e SDP_WORKER_HF_TOKEN \\", folder):
+            check(part in out, f"the printed line holds {part}")
+        start_worker(shared, folder)
+        wait_for("the first heartbeat", lambda: protocol.read_heartbeat(folder)[0], 30)
+        code, out = deployment.cli("worker", "list")
+        check(code == 0 and "in contact" in out and f"{SDP_VERSION} (matches" in out and f"{base.STANDIN_IMAGE} (built)" in out, "worker list shows it in contact, at this version, with the image built")
+
+        print("2. a terminal run that ends")
+        code, out = deployment.cli("run", "ml", "--source", "demo", "--worker", WORKER)
+        run_id = newest_task(folder, seen)
+        seen.add(run_id)
+        check(code == 0 and "ended on the worker check with exit code 0" in out, f"it ends with exit code 0 (exit {code})")
+        check("[sdp-worker] took the run" in out and "standin: profile ml source demo" in out, "its output holds the worker's and the stand-in's lines")
+        outputs = sorted(p.name for p in (shared / "output/demo/standin/submissions").iterdir())
+        check(outputs == ["RS_2024-01.parquet.out", "RS_2024-02.parquet.out"], "every parsed file has its output")
+        snapshot = Path(protocol.config_folder(folder, run_id))
+        files = sorted(str(p.relative_to(snapshot)) for p in snapshot.rglob("*") if p.is_file())
+        check(files == ["ml/gpu_classifiers.yaml", "ml/pipeline.yaml", "sources/demo/ml.yaml", "sources/demo/platform.yaml"], f"the snapshot holds only the ml configuration: {files}")
+
+        print("3. refusals")
+        before = sorted(str(p) for p in shared.rglob("*"))
+        code, out = deployment.cli("run", "ml", "--source", "far", "--worker", WORKER)
+        check(code != 0 and "is not inside the shared folder" in out, "a source outside the shared folder is refused")
+        code, out = deployment.cli("run", "parse", "--source", "demo", "--worker", WORKER)
+        check(code != 0 and "applies only to the profile ml" in out, "--worker on another profile is refused")
+        check(sorted(str(p) for p in shared.rglob("*")) == before, "nothing was written into the shared folder")
+
+        print("4. Ctrl-C on a terminal run")
+        process = deployment.popen("run", "ml", "--source", "demo", "--classifier", "slow", "--worker", WORKER)
+        run_id = wait_for("the slow run's task", lambda: newest_task(folder, seen), 30)
+        seen.add(run_id)
+        wait_for("the slow run's output", lambda: "standin: working 2" in base.log_text(folder, run_id), 60)
+        process.send_signal(signal.SIGINT)
+        out, _ = process.communicate(timeout=120)
+        check(process.returncode == 130 and "cancelled on the worker check" in out, f"the run is cancelled on the worker and the command exits with 130 (exit {process.returncode})")
+        check(wait_for("the container's removal", lambda: base.run_containers(run_id) == [] or None, 30), "its container is gone")
+
+        print("5. a recorded run, cancelled")
+        code, run_id = deployment.start({"profile": "ml", "source": "demo", "classifier": "slow", "worker": WORKER})
+        check(code == 0 and protocol.is_run_id(run_id), f"start_run started it: {run_id}")
+        seen.add(run_id)
+        wait_for("the recorded run's output", lambda: "standin: working 2" in deployment.log(run_id), 90)
+        code, out = deployment.cli("runs", "list", "--json")
+        listed = next(run for run in json.loads(out)["runs"] if run["id"] == run_id)
+        check((listed["kind"], listed["profile"], listed["state"], listed["flags"].get("worker")) == ("web", "ml", "running", WORKER), f"runs list shows it running with the worker: {listed['state']}")
+        code, out = deployment.cli("runs", "logs", run_id)
+        check(code == 0 and "standin: working" in out, "runs logs reads the worker's output from the run's log")
+
+        print("6. worker remove while a run is alive")
+        code, out = deployment.cli("worker", "remove", WORKER)
+        check(code != 0 and f"the run {run_id} on the worker {WORKER} is alive" in out and os.path.isdir(folder), "it is refused and the folder stays")
+
+        code, out = deployment.cli("runs", "cancel", run_id)
+        check(code == 0 and "cancel requested" in out, "runs cancel hands the cancel to the supervisor")
+        wait_for("the recorded run's end", lambda: deployment.record(run_id)["state"] in ("finished", "cancelled") or None, 150)
+        record = deployment.record(run_id)
+        log = deployment.log(run_id)
+        check(record["state"] == "cancelled" and record["exit_code"] == 130, f"the record ends cancelled with exit code 130: {record['state']}, {record['exit_code']}")
+        check(protocol.cancel_requested(folder, run_id) and "cancelled on the worker check" in log and "[run supervisor] cancelled: the process that follows the run on the GPU worker" in log, "the follower wrote the cancel file and the log says how it ended")
+        check(protocol.read_state(folder, run_id)[0]["state"] == protocol.STATE_CANCELLED, "the worker reports it cancelled")
+        check(wait_for("the container's removal", lambda: base.run_containers(run_id) == [] or None, 30), "no container of the run is left")
+
+        print("7. lost contact")
+        process = deployment.popen("run", "ml", "--source", "demo", "--classifier", "slow", "--worker", WORKER)
+        run_id = wait_for("the slow run's task", lambda: newest_task(folder, seen), 30)
+        seen.add(run_id)
+        wait_for("the slow run's output", lambda: "standin: working 2" in base.log_text(folder, run_id), 60)
+        base.docker("stop", base.WORKER_CONTAINER)
+        out, _ = process.communicate(timeout=protocol.HEARTBEAT_STALE_SECONDS + 90)
+        check(process.returncode == 1 and "lost contact: the worker check has not checked in" in out, f"the command ends with lost contact (exit {process.returncode})")
+
+        print("8. worker remove")
+        for cid in base.run_containers(run_id):
+            base.docker("rm", "--force", cid, check_exit=False)
+        code, out = deployment.cli("worker", "remove", WORKER)
+        check(code == 0 and not os.path.lexists(folder) and "docker rm -f sdp-worker-check" in out, "the worker and its folder are removed")
+        code, out = deployment.cli("worker", "list")
+        check(code == 0 and "No GPU workers" in out, "worker list shows none")
+        print("all checks passed")
+        return 0
+    finally:
+        deployment.kill_processes()
+        logs = base.docker("logs", base.WORKER_CONTAINER, check_exit=False)
+        if logs.returncode == 0:
+            print("--- the worker's own output ---")
+            print((logs.stdout + logs.stderr).strip()[-4000:])
+        base.docker("rm", "--force", base.WORKER_CONTAINER, check_exit=False)
+        for run_id in seen | set(protocol.run_ids_with_state(folder)):
+            for cid in base.run_containers(run_id):
+                base.docker("rm", "--force", cid, check_exit=False)
+        for image in (base.STANDIN_IMAGE, base.CPU_IMAGE, base.WORKER_IMAGE):
+            base.docker("rmi", image, check_exit=False)
+        # The stand-in wrote its outputs as root with umask 0000, so this user can remove them.
+        for path in (shared, standin_context, deployment.root):
+            shutil.rmtree(path, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

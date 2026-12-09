@@ -37,9 +37,14 @@ Usage:
     sdp.py source error-logs [name]          Show database ingestion error logs
 
     sdp.py run <profile> [--source <name>]   Run pipeline for a source (--build to rebuild, --filter to select files)
+    sdp.py run ml --worker <name>            Run the classifiers on a GPU worker instead of this machine, following its output
     sdp.py runs list [--limit N] [--json]    List the pipeline runs that are alive now, and the recorded ones
     sdp.py runs logs <run_id> [--follow]     Print the output of a run (--tail for its last lines)
     sdp.py runs cancel <run_id>              Cancel a run by sending its container the interrupt signal
+
+    sdp.py worker add <name> --shared-folder <path>  Add a GPU worker and print the lines that start it on its machine
+    sdp.py worker list                       List the GPU workers: last check-in, SDP version, GPU image, run in hand
+    sdp.py worker remove <name>              Remove a GPU worker (its record and its folder in the shared folder)
 
     sdp.py broker start [--foreground]       Start the broker, the host process that serves the web UI's socket
     sdp.py broker stop [--force]             Stop the broker (--force ends the action that runs instead of waiting)
@@ -6887,6 +6892,7 @@ def cmd_run(args):
             filter=args.filter,
             skip_lingua_files=getattr(args, "skip_lingua_files", False),
             classifier=getattr(args, "classifier", None),
+            worker=getattr(args, "worker", None),
             _ask_password=lambda: _prompt_db_password(tag="sdp_db_password"),
         )
     except ActionError as e:
@@ -6894,11 +6900,15 @@ def cmd_run(args):
         return e.exit_code
 
 
-def do_run_start(*, profile, source, build=False, filter=None, skip_lingua_files=False, classifier=None, admin_password=None, _ask_password=None, _run_id=None):
+def do_run_start(*, profile, source, build=False, filter=None, skip_lingua_files=False, classifier=None, worker=None, admin_password=None, _ask_password=None, _run_id=None):
     """Run a pipeline profile for a source. Asks nothing itself; returns the exit code.
 
     `source` may be None, which selects the only configured source (a terminal convenience). The admin password is taken from `admin_password`, else from the `_ask_password` callback at the point where the terminal asks today, and only for a profile whose database has authentication on: a password passed otherwise is ignored.
+
+    With `worker`, the name of a GPU worker added with `worker add`, the run goes to that worker instead (`_run_on_worker`): only for the profile `ml`, and nothing below is done.
     """
+    if worker is not None:
+        return _run_on_worker(profile=profile, source=source, worker=worker, build=build, filter=filter, skip_lingua_files=skip_lingua_files, classifier=classifier, run_id=_run_id)
     from social_data_pipeline.setup.utils import resolve_source_name, load_source_config
 
     _profile_auth = {
@@ -7037,6 +7047,283 @@ def do_run_start(*, profile, source, build=False, filter=None, skip_lingua_files
         print(f"  Classifier: {classifier} (single)")
     result = docker_compose(*compose_args)
     return result.returncode
+
+
+def _one_line(text):
+    """A message the setup helpers wrote for print() (blank lines, indentation, an `Error: ` prefix) as one line."""
+    return " ".join(line.strip() for line in str(text).splitlines() if line.strip()).removeprefix("Error: ")
+
+
+def _catch_stop_signals(received):
+    """Note SIGINT and SIGTERM in the list `received` instead of ending the process, while a run on a worker is followed; returns the handlers to put back (none when this is not the main thread, where no handler can be set)."""
+    import signal
+    import threading
+
+    if threading.current_thread() is not threading.main_thread():
+        return {}
+    return {signum: signal.signal(signum, lambda number, frame: received.append(number)) for signum in (signal.SIGINT, signal.SIGTERM)}
+
+
+def _restore_signals(previous):
+    import signal
+
+    for signum, handler in previous.items():
+        signal.signal(signum, signal.SIG_DFL if handler is None else handler)
+
+
+def _write_raw(data):
+    """Write bytes of a worker's log to standard output as they are, after what was printed before."""
+    sys.stdout.flush()
+    sys.stdout.buffer.write(data)
+    sys.stdout.buffer.flush()
+
+
+def _run_on_worker(*, profile, source, worker, build, filter, skip_lingua_files, classifier, run_id):
+    """`run ml --worker <name>`: send the run to a GPU worker and follow it until it ends; the exit code (`worker.dispatch.follow`). Asks nothing.
+
+    Refused, before anything is written, with ActionError: a profile other than `ml`, `--build`, a worker not added here, a source without its `ml` configuration, a worker whose heartbeat is missing, older than `protocol.HEARTBEAT_STALE_SECONDS` or names another SDP version, and a source whose `parsed` or `output` folder is not inside the worker's shared folder after `os.path.realpath` (or whose parsed folder does not exist). Then the source's output folder is made when missing, the configuration snapshot is written into the run's folder in the shared folder, then the task. `run_id` is the id of the recorded run this call belongs to (the supervisor's `_run_id`), else a new id is made. SIGINT and SIGTERM while the run is followed write the cancel file and wait for the worker's report.
+    """
+    from social_data_pipeline.control import names
+    from social_data_pipeline.setup.utils import read_source_config, resolve_source_name
+
+    dispatch = _worker_dispatch()
+    protocol = dispatch.protocol
+    if profile != "ml":
+        raise ActionError(f"--worker applies only to the profile ml (got '{profile}'): the other profiles run on this machine")
+    if build:
+        raise ActionError("--build does not apply to a run on a worker: the worker builds its GPU image on its own machine")
+    if skip_lingua_files:
+        raise ActionError("--skip-lingua-files only applies to the 'parse' profile (got 'ml')")
+    if run_id is not None and not protocol.is_run_id(run_id):
+        raise ActionError("the run id is not the id of a recorded run")
+    try:
+        record, folder = dispatch.worker_record(ROOT, worker)
+    except dispatch.DispatchError as e:
+        raise ActionError(e.message) from None
+    shared = record["shared_folder"]
+    try:
+        source = resolve_source_name(source)
+    except ValueError as e:
+        raise ActionError(_one_line(e)) from None
+    if not names.is_source_name_component(source):
+        raise ActionError(_SOURCE_NAME_NOT_VALID)
+    if not (CONFIG_DIR / "sources" / source / "ml.yaml").exists():
+        raise ActionError(f"source '{source}' has no 'ml' configuration (config/sources/{source}/ml.yaml): run 'sdp source configure {source}' to add it")
+    try:
+        dispatch.snapshot_sources(CONFIG_DIR, source)
+    except dispatch.DispatchError as e:
+        raise ActionError(e.message) from None
+    if not os.path.isdir(folder):
+        raise ActionError(f"the worker's folder {folder} is missing: is the shared folder mounted here? (`sdp worker remove {worker}` and `sdp worker add` make it again)")
+    why = dispatch.heartbeat_refusal(worker, dispatch.heartbeat_status(folder))
+    if why:
+        raise ActionError(why)
+    config, warning = read_source_config(source)
+    if not isinstance(config, dict):
+        raise ActionError(_one_line(warning) if warning else f"config/sources/{source}/platform.yaml cannot be read")
+    paths = config.get("paths") if isinstance(config.get("paths"), dict) else {}
+    folders = {}
+    for key in ("parsed", "output"):
+        given = paths.get(key, f"./data/{key}/{source}")
+        if not isinstance(given, str) or not given:
+            raise ActionError(f"the source's {key} folder in config/sources/{source}/platform.yaml is not a path")
+        path = Path(given) if Path(given).is_absolute() else ROOT / given
+        inside = dispatch.path_in_shared_folder(str(path), shared)
+        if inside is None:
+            raise ActionError(f"the source's {key} folder {path} is not inside the shared folder {shared} of the worker {worker}, so the worker cannot reach it: move the source's parsed and output folders into the shared folder (sdp source configure {source})")
+        folders[key] = inside
+    if not os.path.isdir(folders["parsed"]):
+        raise ActionError(f"the source's parsed folder {folders['parsed']} does not exist: run 'sdp run parse --source {source}' first")
+    run_id = run_id or protocol.new_run_id()
+    task = protocol.make_task(sdp_version=dispatch.SDP_VERSION, run_id=run_id, source=source, classifier=classifier or None, file_filter=filter or None, parsed=folders["parsed"], output=folders["output"], config=protocol.config_folder(folder, run_id))
+    why = protocol.task_refusal(task, run_id)
+    if why:
+        raise ActionError(f"the run cannot be sent to a worker: {why}")
+
+    # From here on files are written into the shared folder: the output folder, the snapshot, then the task, which the worker takes as soon as it appears.
+    try:
+        os.makedirs(folders["output"], exist_ok=True)
+        dispatch.write_snapshot(CONFIG_DIR, source, folder, run_id)
+    except dispatch.DispatchError as e:
+        raise ActionError(e.message) from None
+    except OSError as e:
+        raise ActionError(f"the source's output folder {folders['output']} could not be made ({e.strerror or type(e).__name__})") from None
+    received = []
+    previous = _catch_stop_signals(received)
+    try:
+        try:
+            protocol.write_task(folder, task)
+        except OSError as e:
+            raise ActionError(f"the task could not be written into the shared folder ({e.strerror or type(e).__name__})") from None
+        print(f"  Source: {source}")
+        if filter:
+            print(f"  Filter: {filter}")
+        if classifier:
+            print(f"  Classifier: {classifier} (single)")
+        print(f"  Worker: {worker} (run {run_id}); its output follows. Ctrl-C cancels the run on the worker.", flush=True)
+        return dispatch.follow(folder, run_id, name=worker, write=_write_raw, say=lambda text: print(f"  [worker {worker}] {text}", flush=True), signals=lambda: len(received))
+    finally:
+        _restore_signals(previous)
+
+
+# ============================================================================
+# sdp worker
+# ============================================================================
+
+
+def _worker_dispatch():
+    """The main deployment's side of the GPU workers. Imported at first use, so that loading the CLI loads nothing more than before."""
+    from social_data_pipeline.worker import dispatch
+
+    return dispatch
+
+
+def get_worker_list():
+    """List the GPU workers added here. Prints nothing and returns `sdp_version` (this deployment's), `stale_seconds` (a heartbeat older than this counts as no contact) and `workers`, by name, each with `name`, `shared_folder`, `added`, `folder_present` (whether its folder in the shared folder is there), `heartbeat_age` (whole seconds since it last checked in, None when it never did or its heartbeat cannot be read), `heartbeat_problem` (`never checked in`, or why the heartbeat cannot be read; None when it can), `alive` (checked in within `stale_seconds`), `sdp_version` (the worker's), `version_matches`, `image` (`missing`, `building`, `built`) and `image_tag` (the GPU image it runs classifiers from), `run` (the run id in hand); the last five are None without a heartbeat. Raises ActionError when the list of workers cannot be read."""
+    dispatch = _worker_dispatch()
+    try:
+        workers = dispatch.read_workers(ROOT)
+    except dispatch.DispatchError as e:
+        raise ActionError(e.message) from None
+    listed = []
+    for name, record in sorted(workers.items()):
+        folder = dispatch.protocol.worker_folder(record["shared_folder"], name)
+        status = dispatch.heartbeat_status(folder)
+        heartbeat = status["heartbeat"] or {}
+        listed.append({
+            "name": name, "shared_folder": record["shared_folder"], "added": record["added"], "folder_present": os.path.isdir(folder),
+            "heartbeat_age": status["age"], "heartbeat_problem": status["why"], "alive": status["alive"],
+            "sdp_version": heartbeat.get("sdp_version"), "version_matches": None if not heartbeat else heartbeat["sdp_version"] == dispatch.SDP_VERSION,
+            "image": heartbeat.get("image"), "image_tag": heartbeat.get("image_tag"), "run": heartbeat.get("run"),
+        })
+    return {"sdp_version": dispatch.SDP_VERSION, "stale_seconds": dispatch.protocol.HEARTBEAT_STALE_SECONDS, "workers": listed}
+
+
+def print_worker_list(data):
+    """Print the text of `worker list` from the data of `get_worker_list`."""
+    if not data["workers"]:
+        print("\n  No GPU workers. Add one with: sdp worker add <name> --shared-folder <path>\n")
+        return
+    print()
+    print("  Social Data Pipeline - GPU workers")
+    print("  ==================================")
+    for worker in data["workers"]:
+        print()
+        print(f"  {worker['name']}")
+        print(f"    Shared folder: {worker['shared_folder']}" + ("" if worker["folder_present"] else " (the worker's folder is missing here: is the shared folder mounted?)"))
+        if worker["heartbeat_age"] is None:
+            print(f"    Last check-in: {worker['heartbeat_problem']}")
+            continue
+        contact = "in contact" if worker["alive"] else f"no contact: more than {data['stale_seconds']} s"
+        print(f"    Last check-in: {worker['heartbeat_age']} s ago ({contact})")
+        version = "matches this deployment" if worker["version_matches"] else f"this deployment runs {data['sdp_version']}: run the same version on both machines"
+        print(f"    SDP version:   {worker['sdp_version']} ({version})")
+        print(f"    GPU image:     {worker['image_tag']} ({worker['image']})")
+        print(f"    Run in hand:   {worker['run'] or 'none'}")
+    print()
+
+
+def do_worker_add(*, name, shared_folder):
+    """Add a GPU worker: check the shared folder (an absolute path to an existing folder this user can write, as mounted here and at the same path on the worker's machine), make the worker's folder `<shared folder>/.sdp-workers/<name>/` with its subfolders, record the worker in `.sdp/workers.json`, and print the lines that start it on its machine. Asks nothing; returns the exit code. Raises ActionError before anything is written for a name of the wrong shape, a name already added, a shared folder that cannot be used and a worker folder that exists already."""
+    dispatch = _worker_dispatch()
+    protocol = dispatch.protocol
+    if not protocol.is_worker_name(name):
+        raise ActionError("a worker name is 1 to 32 characters from a-z, 0-9, '_' and '-', starting with a letter or digit")
+    why = dispatch.shared_folder_refusal(shared_folder)
+    if why:
+        raise ActionError(why)
+    shared_folder = os.path.normpath(shared_folder)
+    try:
+        workers = dispatch.read_workers(ROOT)
+    except dispatch.DispatchError as e:
+        raise ActionError(e.message) from None
+    if name in workers:
+        raise ActionError(f"a worker named {name} is added already (shared folder {workers[name]['shared_folder']}): choose another name, or remove it first (sdp worker remove {name})")
+    folder = protocol.worker_folder(shared_folder, name)
+    if os.path.lexists(folder):
+        raise ActionError(f"{folder} exists already: another deployment may use a worker of this name in this shared folder. Choose another name, or remove that folder if nothing uses it")
+    try:
+        protocol.make_worker_folders(folder)
+    except OSError as e:
+        raise ActionError(f"the worker's folder {folder} could not be made ({e.strerror or type(e).__name__})") from None
+    try:
+        dispatch.write_workers(ROOT, {**workers, name: {"shared_folder": shared_folder, "added": protocol.now()}})
+    except dispatch.DispatchError as e:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise ActionError(e.message) from None
+    from social_data_pipeline import images
+
+    print(f"\n  Worker {name} added: its folder is {folder}.")
+    print("  On the GPU machine (Docker with the NVIDIA runtime, the shared folder mounted at the same path), run:\n")
+    for line in dispatch.start_lines(name, shared_folder, images.image_tag(str(ROOT))):
+        print(f"    {line}")
+    print("\n  The Hugging Face cache is a folder on that machine; change both $HOME/.cache/huggingface paths to use another. If the classifiers need a Hugging Face token, export SDP_WORKER_HF_TOKEN in that shell first: it goes to the container by name, never on the line.")
+    print(f"  Then `sdp worker list` shows it checking in, and `sdp run ml --worker {name}` sends it a run (the source's parsed and output folders must be inside {shared_folder}).\n")
+    return 0
+
+
+def do_worker_remove(*, name):
+    """Remove a GPU worker: its folder in the shared folder (its tasks, run states and logs) and its record here. Asks nothing; prints what to do on the worker's machine and returns the exit code. Raises ActionError, before anything is removed, for a worker not added here, while a recorded run on it is alive, and while its heartbeat is fresh and names a run in hand (a run followed in a terminal, which is not recorded); and when its folder cannot be removed, with the record kept so that the command can be run again."""
+    dispatch = _worker_dispatch()
+    try:
+        record, folder = dispatch.worker_record(ROOT, name)
+    except dispatch.DispatchError as e:
+        raise ActionError(e.message) from None
+    runstore = _run_store()
+    try:
+        runs = runstore.list_recorded_runs(ROOT, 2 ** 62)
+    except runstore.StoreError as e:
+        raise ActionError(e.message) from None
+    for run in runs:
+        if runstore.is_worker_run(run) and run["flags"]["worker"] == name and run["state"] in (runstore.STATE_STARTING, runstore.STATE_RUNNING):
+            raise ActionError(f"the run {run['id']} on the worker {name} is alive: cancel it first (sdp runs cancel {run['id']}), then remove the worker")
+    status = dispatch.heartbeat_status(folder)
+    if status["alive"] and status["heartbeat"]["run"] is not None:
+        raise ActionError(f"the worker {name} has the run {status['heartbeat']['run']} in hand: let it end, or cancel it (Ctrl-C in the terminal that follows it), then remove the worker")
+    if os.path.lexists(folder):
+        if os.path.islink(folder) or not os.path.isdir(folder):
+            raise ActionError(f"{folder} is not a folder: remove it by hand, then run 'sdp worker remove {name}' again")
+        try:
+            shutil.rmtree(folder)
+        except OSError as e:
+            raise ActionError(f"the worker's folder {folder} could not be removed ({e.strerror or type(e).__name__}): remove it by hand, then run 'sdp worker remove {name}' again") from None
+    try:
+        workers = dispatch.read_workers(ROOT)
+        workers.pop(name, None)
+        dispatch.write_workers(ROOT, workers)
+    except dispatch.DispatchError as e:
+        raise ActionError(e.message) from None
+    print(f"\n  Worker {name} removed (its folder in {record['shared_folder']} too).")
+    print(f"  On its machine, stop and remove its container: docker rm -f {dispatch.CONTAINER_PREFIX}{name}\n")
+    return 0
+
+
+def cmd_worker_add(args):
+    """Add a GPU worker."""
+    try:
+        return do_worker_add(name=args.name, shared_folder=args.shared_folder)
+    except ActionError as e:
+        print(f"\n  Error: {e.message}\n")
+        return e.exit_code
+
+
+def cmd_worker_list(args):
+    """List the GPU workers."""
+    try:
+        print_worker_list(get_worker_list())
+    except ActionError as e:
+        print(f"\n  Error: {e.message}\n")
+        return e.exit_code
+    return 0
+
+
+def cmd_worker_remove(args):
+    """Remove a GPU worker."""
+    try:
+        return do_worker_remove(name=args.name)
+    except ActionError as e:
+        print(f"\n  Error: {e.message}\n")
+        return e.exit_code
 
 
 # ============================================================================
@@ -7968,6 +8255,11 @@ def build_parser():
     run_parser.add_argument("--classifier", "-c", dest="classifier",
                             help="ml/lingua/sr_ml only: run a single classifier from the configured list "
                                  "(e.g. 'toxic_roberta') instead of all of them.")
+    run_parser.add_argument("--worker", dest="worker", metavar="NAME",
+                            help="ml only: run the classifiers on this GPU worker (see 'sdp worker') instead of on this machine. "
+                                 "The source's parsed and output folders must be inside the worker's shared folder. "
+                                 "The worker's output is followed here until the run ends, and the exit code is the run's; "
+                                 "Ctrl-C cancels the run on the worker.")
     run_parser.set_defaults(func=cmd_run)
 
     # ---- sdp runs ----
@@ -7990,6 +8282,24 @@ def build_parser():
     runs_cancel_p = runs_sub.add_parser("cancel", help="Cancel a run by sending its container the interrupt signal")
     runs_cancel_p.add_argument("run_id", help="Run id, as `runs list` shows it")
     runs_cancel_p.set_defaults(func=cmd_runs_cancel)
+
+    # ---- sdp worker ----
+    worker_parser = subparsers.add_parser("worker", help="GPU workers: other machines that run the ml profile's classifiers through a shared folder (sdp run ml --worker <name>)")
+    worker_sub = worker_parser.add_subparsers(dest="worker_command", help="Worker command")
+
+    worker_add_p = worker_sub.add_parser("add", help="Add a GPU worker: make its folder in the shared folder and print the lines that start it on its machine")
+    worker_add_p.add_argument("name", help="The worker's name: 1 to 32 characters from a-z, 0-9, '_' and '-', starting with a letter or digit")
+    worker_add_p.add_argument("--shared-folder", dest="shared_folder", required=True, metavar="PATH",
+                              help="The shared folder, as an absolute path mounted on this machine and at the same path on the worker's machine; "
+                                   "the sources whose classifiers run on the worker need their parsed and output folders inside it")
+    worker_add_p.set_defaults(func=cmd_worker_add)
+
+    worker_list_p = worker_sub.add_parser("list", help="List the GPU workers: shared folder, last check-in, SDP version, GPU image and the run in hand")
+    worker_list_p.set_defaults(func=cmd_worker_list)
+
+    worker_remove_p = worker_sub.add_parser("remove", help="Remove a GPU worker: its record here and its folder in the shared folder (refused while a run of it is alive)")
+    worker_remove_p.add_argument("name", help="The worker's name, as 'worker list' shows it")
+    worker_remove_p.set_defaults(func=cmd_worker_remove)
 
     # ---- sdp broker ----
     broker_parser = subparsers.add_parser("broker", help="The broker: the host process that serves the web UI's socket")
@@ -8107,6 +8417,9 @@ def main():
         return 0
     if args.command == "runs" and not getattr(args, "runs_command", None):
         parser.parse_args(["runs", "-h"])
+        return 0
+    if args.command == "worker" and not getattr(args, "worker_command", None):
+        parser.parse_args(["worker", "-h"])
         return 0
     if args.command == "broker" and not getattr(args, "broker_command", None):
         parser.parse_args(["broker", "-h"])

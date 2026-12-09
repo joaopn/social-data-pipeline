@@ -115,6 +115,11 @@ def _check_run_start(fields):
         raise FieldRefused("skip_lingua_files", "can be true only with the profile parse")
     if "classifier" in fields and profile not in ("ml", "lingua", "sr_ml"):
         raise FieldRefused("classifier", "is accepted only with the profiles ml, lingua and sr_ml")
+    # A GPU worker runs the classifiers only, and builds its GPU image on its own machine.
+    if "worker" in fields and profile != "ml":
+        raise FieldRefused("worker", "is accepted only with the profile ml")
+    if "worker" in fields and fields.get("build") is True:
+        raise FieldRefused("build", "cannot be true with a worker, which builds its GPU image itself")
 
 
 def _check_setup_jobs(fields):
@@ -417,10 +422,15 @@ VERBS = _registry(
         socket_enabled=True,
         action="get_db_settings",
     ),
+    Verb(
+        name="worker.list", cls="read", cli=("worker", "list"),
+        socket_enabled=True,
+        action="get_worker_list",
+    ),
     # ---- write ----
     Verb(
         name="run.start", cls="write", cli=("run",),
-        cli_inputs={"profile", "source", "build", "filter", "skip_lingua_files", "classifier"},
+        cli_inputs={"profile", "source", "build", "filter", "skip_lingua_files", "classifier", "worker"},
         prompted_inputs={"admin_password"},
         socket_inputs={
             "profile": Field(Enum(VALID_PROFILES), required=True),
@@ -430,6 +440,8 @@ VERBS = _registry(
             "filter": Field(FileFilter()),
             "skip_lingua_files": Field(Bool()),
             "classifier": Field(Name()),
+            # The name of a GPU worker added here (`worker add`): the run is sent to it and followed, and starts no container on this machine.
+            "worker": Field(Name()),
             "admin_password": Field(Secret()),
         },
         socket_enabled=True,
@@ -637,6 +649,23 @@ VERBS = _registry(
         check=_check_chat_prompt,
         note="Writes .sdp/chat/prompt/prompt.json (or removes it with reset); chats made afterwards start with it, each chat keeps the prompt it was made with, nothing is restarted.",
         action="do_chat_prompt",
+    ),
+    Verb(
+        name="worker.add", cls="step_up", cli=("worker", "add"),
+        cli_inputs={"name", "shared_folder"},
+        # The shared folder is a host path (a wide input): the action refuses one that does not exist, is not writable or holds characters a mount line cannot take.
+        socket_inputs={"name": Field(Name(), required=True), "shared_folder": Field(Path(), required=True)},
+        socket_enabled=True,
+        note="Records the worker in .sdp/workers.json, makes its folder in the shared folder and prints the lines that start it on its machine.",
+        action="do_worker_add",
+    ),
+    Verb(
+        name="worker.remove", cls="step_up", cli=("worker", "remove"),
+        cli_inputs={"name"},
+        socket_inputs={"name": Field(Name(), required=True)},
+        socket_enabled=True,
+        note="Refused while a run of the worker is alive; removes its record and its folder in the shared folder (its tasks, states and logs).",
+        action="do_worker_remove",
     ),
     Verb(
         name="db.recover_password", cls="step_up", cli=("db", "recover-password"),

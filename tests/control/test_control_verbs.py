@@ -43,6 +43,8 @@ WIDE_INPUTS = {
     ("source.configure", "remove_strings"), ("source.configure", "remove_patterns"), ("source.add_classifiers", "remove_strings"), ("source.add_classifiers", "remove_patterns"),
     # `chat prompt`: the two parts of the chat's starting prompt, free text with line breaks (the terminal reads them from files).
     ("chat.prompt", "instructions"), ("chat.prompt", "queue"),
+    # `worker add`: the shared folder as mounted here (the action refuses one that is missing, not writable or holds a character a mount line cannot take).
+    ("worker.add", "shared_folder"),
 }
 
 # The security classification of every verb: (class, accepted over the socket). Changing one is a decision, so it is made in two places.
@@ -87,6 +89,9 @@ CLASSIFICATION = {
     "chat.auto_title": ("write", True),
     "chat.prompt": ("write", True),
     "chat.claude_code": ("write", True),
+    "worker.list": ("read", True),
+    "worker.add": ("step_up", True),
+    "worker.remove": ("step_up", True),
 }
 
 # The wide inputs that may sit on a write verb (no management password again): decided with the maintainer, one by one.
@@ -97,7 +102,7 @@ ENABLED_VERBS = [name for name in ALL_VERBS if verbs.VERBS[name].socket_enabled]
 DISABLED_VERBS = [name for name in ALL_VERBS if not verbs.VERBS[name].socket_enabled]
 
 # Other fields a request needs so that a given field is admissible (a cross-field rule would refuse it otherwise).
-COMPANIONS = {("run.start", "classifier"): {"profile": "ml"}, ("source.add", "hf_dataset"): {"hf_groups": []}, ("source.add", "hf_groups"): {"hf_dataset": "org/dataset"}, ("chat.prompt", "instructions"): {"queue": "x"}, ("chat.prompt", "queue"): {"instructions": "x"}}
+COMPANIONS = {("run.start", "classifier"): {"profile": "ml"}, ("run.start", "worker"): {"profile": "ml"}, ("source.add", "hf_dataset"): {"hf_groups": []}, ("source.add", "hf_groups"): {"hf_dataset": "org/dataset"}, ("chat.prompt", "instructions"): {"queue": "x"}, ("chat.prompt", "queue"): {"instructions": "x"}}
 # The fields every request of a verb carries so that its cross-field rules take it, and the ones a given field cannot go with.
 BASES = {"chat.prompt": {"reset": True}, "db.setup": {"databases": ["postgres", "mongo", "starrocks"], "auth": True, "new_password": "correct horse", "new_password_confirm": "correct horse", "ro_user": True, "ro_password_mode": "typed", "ro_password": "correct-horse", "ro_password_confirm": "correct-horse"}}
 WITHOUT = {("db.setup", "add"): {"databases"}, ("db.setup", "ro_password_mode"): {"ro_password", "ro_password_confirm"}, ("chat.prompt", "instructions"): {"reset"}, ("chat.prompt", "queue"): {"reset"}}

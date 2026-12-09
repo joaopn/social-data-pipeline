@@ -9,6 +9,7 @@ One worker's exchange lives in `<shared folder>/.sdp-workers/<worker name>/`:
 | `cancel/<run id>` | main | empty; its presence asks the worker to stop that run |
 | `runs/<run id>/state.json` | worker | where the run is: accepted, refused, building image, running, cancelling, ended, cancelled, failed |
 | `runs/<run id>/log` | worker | the run's output, appended in pieces |
+| `runs/<run id>/config/` | main | the snapshot of the configuration the `ml` stage reads, written before the task; mounted read-only at `/app/config` |
 
 Each file has one writer. Every write other than an append to a log goes to a temporary file in the same folder that is then renamed into place (`os.replace`), so a reader on either machine sees the old content or the new and never a part of either, and no lock has to cross machines. Files are created with mode 0644 and folders with 0755 (less what the umask removes): the two sides may read each other's files as different users, and nothing here is secret.
 
@@ -41,8 +42,14 @@ RUNS_FOLDER = "runs"
 STATE_NAME = "state.json"
 LOG_NAME = "log"
 
+CONFIG_FOLDER = "config"
+
 # The worker writes its heartbeat at least this often; the main deployment judges it alive from the heartbeat's time.
 HEARTBEAT_SECONDS = 5
+# The main deployment sends no run to a worker whose heartbeat is older than this, and a run it follows ends as "lost contact" when the heartbeat gets older than this before the run has ended. Measured against the main deployment's clock, so the two machines' clocks must agree to a few seconds (NTP).
+HEARTBEAT_STALE_SECONDS = 60
+# How long the main deployment waits, after it wrote a cancel file, for the worker to report the run cancelled: the worker looks for the file about once a second, stops the container with the interrupt signal and up to 30 s of grace, and a shared folder over NFS can hold a new file back for a few seconds.
+CANCEL_WAIT_SECONDS = 90
 
 # A worker's name is a folder name under .sdp-workers/. Checked with re.fullmatch: re.match with "$" accepts a trailing newline.
 WORKER_NAME_PATTERN = r"[a-z0-9][a-z0-9_-]{0,31}"
@@ -151,6 +158,11 @@ def log_path(folder, run_id):
 
 def heartbeat_path(folder):
     return os.path.join(folder, HEARTBEAT_NAME)
+
+
+def config_folder(folder, run_id):
+    """`runs/<run id>/config`: the run's configuration snapshot, which the main deployment writes before the task."""
+    return os.path.join(run_folder(folder, run_id), CONFIG_FOLDER)
 
 
 # ── field checks ────────────────────────────────────────────────────────────
@@ -462,6 +474,22 @@ def write_task(folder, task):
 def write_cancel(folder, run_id):
     """Main side: ask the worker to stop a run."""
     _replace(cancel_path(folder, run_id), b"")
+
+
+def make_worker_folders(folder):
+    """Main side, when a worker is added: the worker's folder with `tasks/`, `cancel/` and `runs/`. Raises FileExistsError when the worker's folder exists already (another deployment may use it), OSError for anything else."""
+    os.makedirs(os.path.dirname(folder), _FOLDER_MODE, exist_ok=True)
+    os.mkdir(folder, _FOLDER_MODE)
+    for sub in (TASKS_FOLDER, CANCEL_FOLDER, RUNS_FOLDER):
+        os.mkdir(os.path.join(folder, sub), _FOLDER_MODE)
+
+
+def write_config_file(folder, run_id, relative, payload):
+    """Main side: put one file of the run's configuration snapshot at `runs/<run id>/config/<relative>` (made with its folders when missing). `relative` is a path of plain names such as `ml/pipeline.yaml`; ValueError for anything else."""
+    parts = relative.split("/") if isinstance(relative, str) else []
+    if not parts or any(part in ("", ".", "..") or has_line_break_or_control(part) for part in parts):
+        raise ValueError("a snapshot file's path must be plain names joined by '/'")
+    _replace(os.path.join(config_folder(folder, run_id), *parts), payload)
 
 
 def write_heartbeat(folder, heartbeat):

@@ -386,6 +386,10 @@ def generate_ml_user_yaml(settings):
         "text_columns": settings["text_columns"],
     }
 
+    # Without lingua there is no language column and no lingua output folder: read the parsed files and filter no language (the base default is true).
+    if "lingua" not in settings["profiles"]:
+        gpu_classifiers_config["use_lingua"] = False
+
     # Add platform-specific overrides for non-Reddit
     if settings["platform"] != "reddit":
         if settings["remove_strings"]:

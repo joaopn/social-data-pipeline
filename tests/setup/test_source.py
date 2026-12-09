@@ -3,6 +3,7 @@
 import pytest
 import yaml
 
+from social_data_pipeline.setup.classifiers import generate_ml_user_yaml
 from social_data_pipeline.setup.source import (
     carry_over_unprompted,
     generate_platform_yaml,
@@ -670,3 +671,12 @@ class TestUnpromptedCarryOver:
         config = yaml.safe_load(generate_platform_yaml(settings))
         assert config["ml_indexes"] == {"events_lingua": ["lang"]}
         assert config["sr_ml_indexes"] == {"events_lingua": ["lang"]}
+
+
+@pytest.mark.parametrize("profiles, written", [(["parse", "ml"], False), (["parse", "lingua", "ml"], None)])
+def test_ml_yaml_turns_the_language_filter_off_only_without_lingua(profiles, written):
+    """Without lingua the ml profile must read parsed files: the base `use_lingua: true` would send it to lingua's empty output folder."""
+    settings = {"platform": "reddit", "data_types": ["submissions"], "profiles": profiles, "gpu_ids": [0], "ml_file_workers": 1, "ml_tokenize_workers": 4, "ml_classifier_batch_size": 8, "text_columns": {"submissions": ["title"]}, "ml_classifiers": [{"name": "toxic_roberta", "data_types": None}]}
+    gpu = yaml.safe_load(generate_ml_user_yaml(settings))["gpu_classifiers"]
+    assert gpu.get("use_lingua") is written
+    assert ("use_lingua" in gpu) is (written is not None)

@@ -103,6 +103,8 @@ Each classifier writes a file per input file, in the same format as the input (P
 
 When `use_lingua: true`, a classifier only processes texts whose `lang` matches its `supported_languages`; with `lang2_fallback: true` it also checks `lang2`. Texts with fewer than `min_tokens` tokens after cleaning are skipped.
 
+A source set up without the `lingua` profile has no language detection: source setup writes `use_lingua: false` into its `ml.yaml`, so `ml` classifies its parsed files and applies no language filter (`supported_languages` and `lang2_fallback` have no effect). A source with `lingua` keeps the default `use_lingua: true` and reads lingua's output, so run `lingua` before `ml`.
+
 ### Default classifiers
 
 | Classifier | Model | Type | Activation | Languages | Output | Strategy |

@@ -37,6 +37,7 @@ from webui_helpers import (
     run_list,
     source_list,
     source_progress,
+    source_settings,
     source_status,
 )
 
@@ -120,7 +121,7 @@ def test_hostile_text_is_escaped_everywhere_and_never_an_attribute(client, broke
                 assert value in allowed_values, (route, value)
             if name in ("href", "hx-get", "action"):
                 assert value.startswith("/") and not value.startswith("//"), (route, value)
-        assert [value for name, value in attributes(page) if name == "href" and value.startswith(("/sources/", "/runs/r", "/runs/l"))] == [value for name, value in attributes(page) if name == "href" and re.fullmatch(r"/sources/demo(\?tab=[a-z]+|#run-[a-z_]+)?|/runs/(r[0-9]{8}T[0-9]{6}-[0-9a-f]{6}|live-[0-9a-f]{12})", value)], route
+        assert [value for name, value in attributes(page) if name == "href" and value.startswith(("/sources/", "/runs/r", "/runs/l"))] == [value for name, value in attributes(page) if name == "href" and re.fullmatch(r"/sources/demo(\?tab=[a-z]+(&step=[a-z_]+)?|#run-[a-z_]+)?|/runs/(r[0-9]{8}T[0-9]{6}-[0-9a-f]{6}|live-[0-9a-f]{12})", value)], route
     assert pages["/sources"].count(ESCAPED_MARK) >= 2
     assert pages["/sources/demo"].count("&lt;script&gt;") >= 15
     assert pages["/system"].count(ESCAPED_MARK) >= 5
@@ -292,6 +293,23 @@ def test_the_source_page_shows_state_progress_and_error_logs(client, broker):
     assert [request["fields"].get("profile") for request in broker.requests if request["verb"] == "source.error_logs"] == ["mongo_ingest"]
 
 
+def test_the_source_page_opens_on_its_graph_and_shows_a_selected_steps_details(client, broker):
+    """Bug class: the graph not the first tab (or the old `?tab=pipeline` link landing nowhere), a step of the source's settings not drawn or not a link, or a selected step's details naming another step's state, folder or command."""
+    profiles = ["parse", "lingua", "ml", "sr_ingest", "sr_ml"]
+    broker.answers["source.settings"] = lambda fields: source_settings(fields["name"], profiles=profiles, ml_classifiers=["toxic_roberta", "go_emotions"])
+    broker.answers["source.status"] = lambda fields: source_status(fields["name"], profiles=profiles, paths={"dumps": "./data/dumps/demo", "parsed": "./data/parsed/demo", "output": "./data/output/demo"})
+    broker.answers["run.list"] = run_list(a_run(profile="ml", source="demo"))
+    page = client.get("/sources/demo").text
+    assert '<a class="chipbtn on" href="/sources/demo?tab=graph" aria-current="page">Graph</a>' in page and 'class="gsvg"' in page and 'class="gdetail' not in page
+    for step in ("dumps", "parse", "lingua", "ml.toxic_roberta", "ml.go_emotions", "sr_ingest", "sr_ml"):
+        assert f'href="/sources/demo?tab=graph&amp;step={step}"' in page, step
+    page = client.get("/sources/demo?tab=pipeline&step=ml.toxic_roberta").text
+    assert '<a class="gn run gpu sel" href="/sources/demo?tab=graph&amp;step=ml.toxic_roberta" aria-current="true">' in page and '<h2 id="step-title" class="mono">toxic_roberta</h2>' in page
+    assert '<dt>Folder</dt><dd class="mono">./data/output/demo/toxic_roberta</dd>' in page and '<dt>Reads</dt><dd class="mono">./data/output/demo/lingua</dd>' in page
+    assert f'href="/runs/{RUN_ID}">Follow the run</a>' in page and 'href="#run-ml">Run ml…</a>' in page and 'id="run-ml"' in page
+    assert "python sdp.py run ml --source demo --classifier toxic_roberta" in page
+
+
 UNFINISHED_CASES = [
     pytest.param([], True, "1 unfinished file, left by a run that ended", "unfinished", id="no-run"),
     pytest.param([a_run(profile="parse", source="demo")], True, "1 being written", "muted", id="its-run"),
@@ -309,7 +327,7 @@ def test_an_unfinished_file_is_being_written_only_while_a_run_of_the_source_is_a
     broker.answers["run.list"] = run_list(*runs, docker_available=docker)
     page = client.get("/sources/demo").text
     assert f'<td class="unfinished">3 finished, {words_}</td>' in page if look == "unfinished" else f"<td>3 finished, {words_}</td>" in page
-    assert f'<span class="small {look}">{words_}</span>' in page
+    assert f'<span class="small {look}">{words_}</span>' in client.get("/sources/demo?step=parse").text
     assert ("being written" in page) is (words_ == "1 being written")
 
 

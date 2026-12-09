@@ -1,4 +1,4 @@
-/* The Management window's own rules, on the kit's tokens of app.css: the mock-up's Overview (its two cards and the grid of sources and profiles), the Sources tab (the rail, the pipeline's nodes and lanes), the Databases and System tabs, the Runs, and the confirm, outcome and refusal pages drawn as the mock-up's dialog (a card in the page: no height and no scroll box of its own, so an approval's whole statement stays on the page). The mock-up's inline styles are classes here. */
+/* The Management window's own rules, on the kit's tokens of app.css: the mock-up's Overview (its two cards and the grid of sources and profiles), the Sources tab (the rail, the execution graph), the Databases and System tabs, the Runs, and the confirm, outcome and refusal pages drawn as the mock-up's dialog (a card in the page: no height and no scroll box of its own, so an approval's whole statement stays on the page). The mock-up's inline styles are classes here. */
 
 [hidden] { display: none !important; }
 
@@ -51,18 +51,50 @@
 .pane { padding: 18px 22px 40px; }
 .pane > h1 { margin-bottom: 0; }
 @media (max-width: 900px) { .srcwin { grid-template-columns: 64px minmax(0, 1fr); } .srcbtn .small, .srcbtn .mini, .rail h4 { display: none; } .srcbtn b { overflow: hidden; text-overflow: ellipsis; } }
-.flow { display: flex; align-items: center; overflow-x: auto; padding: 4px 0 8px; }
-.node { min-width: 124px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--surface); padding: 9px 11px; display: flex; flex-direction: column; gap: 5px; color: var(--ink); text-align: left; }
-a.node:hover { border-color: var(--muted); text-decoration: none; }
-.node.run { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
-.node.fail { border-color: var(--crit); }
-.node.none { border-style: dashed; opacity: .55; background: none; }
-.node .nm { font-family: var(--mono); font-size: 12.5px; font-weight: 600; }
-.node .dir { font-size: 11px; color: var(--muted); font-family: var(--mono); overflow-wrap: anywhere; }
-.arrow { align-self: center; color: var(--muted); padding: 0 6px; flex: none; }
-.lanes { display: flex; gap: 10px; flex-wrap: wrap; }
-.lane { display: flex; flex-wrap: wrap; align-items: center; row-gap: 6px; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--surface-2); }
-.lane .db { flex: 0 0 100%; font-size: 12px; color: var(--ink-2); display: flex; gap: 6px; align-items: center; }
+/* A source's execution graph (_graph.html, the graph mock-up of 2026-12-09): an SVG drawn from attributes computed in Python, its look here. A node is a link: its box, its name and state icon, a line of what it does, its kind's chip, its figure and its bar. */
+.gcard { padding: 14px 16px; }
+.hf-download + .gcard { margin-top: 20px; }
+.graph { overflow-x: auto; padding: 2px 0 4px; }
+.gsvg { display: block; font-family: inherit; max-width: 100%; height: auto; }
+.gsvg .gch { font-size: 11px; letter-spacing: .06em; fill: var(--muted); }
+.gsvg .gchl { stroke: var(--line); stroke-width: 1; }
+.gsvg .gedge { fill: none; stroke: var(--line-2); stroke-width: 1.6; }
+.gsvg .gedge.dash { stroke-dasharray: 4 4; }
+.gsvg .gedge.hot { stroke: var(--accent); }
+.gsvg .gedge.ok { stroke: color-mix(in srgb, var(--good) 55%, var(--line-2)); }
+.gsvg a { cursor: pointer; }
+.gsvg a:focus { outline: none; }
+.gsvg .gbox { fill: var(--surface); stroke: var(--line-2); stroke-width: 1; }
+.gsvg a:hover .gbox { stroke: var(--muted); }
+.gsvg a:focus-visible .gbox, .gsvg .sel .gbox { stroke: var(--accent); stroke-width: 2.5; }
+.gsvg .gicon { font-size: 12px; fill: var(--ink-2); }
+.gsvg .gname { font-family: var(--mono); font-size: 12.5px; font-weight: 600; fill: var(--ink); }
+.gsvg .gsub { font-size: 11.5px; fill: var(--ink-2); }
+.gsvg .gfig { font-family: var(--mono); font-size: 11px; fill: var(--ink-2); text-anchor: end; }
+.gsvg .gchip { fill: var(--surface-3); }
+.gsvg .gchip.db { fill: var(--good-soft); }
+.gsvg .gchip.gpu { fill: color-mix(in srgb, var(--serious) 22%, transparent); }
+.gsvg .gchip.files { fill: none; stroke: var(--line-2); }
+.gsvg .gchipt { font-size: 10.5px; fill: var(--ink-2); text-anchor: middle; }
+.gsvg .gtrack { fill: var(--surface-3); }
+.gsvg .gfill { fill: var(--ink-2); }
+.gsvg .done .gbox { stroke: color-mix(in srgb, var(--good) 60%, var(--line-2)); }
+.gsvg .done .gfill, .gsvg .done .gicon { fill: var(--good); }
+.gsvg .run .gbox { stroke: var(--accent); stroke-width: 2; }
+.gsvg .run .gfill, .gsvg .run .gicon { fill: var(--accent); }
+.gsvg .fail .gbox { stroke: var(--crit); }
+.gsvg .fail .gfill, .gsvg .fail .gicon { fill: var(--crit); }
+.gsvg .queued .gfill, .gsvg .queued .gicon { fill: var(--warn); }
+.gsvg .idle .gbox { fill: var(--surface-2); stroke-dasharray: 4 3; }
+.gsvg .sel .gbox, .gsvg .run.sel .gbox, .gsvg .done.sel .gbox, .gsvg .fail.sel .gbox { stroke: var(--accent); stroke-width: 3.5; }
+.legend2 { display: flex; gap: 10px; font-size: 12px; color: var(--ink-2); flex-wrap: wrap; align-items: center; }
+.gkey { font-size: 10.5px; padding: 1px 6px; border-radius: 4px; background: var(--surface-3); color: var(--ink-2); white-space: nowrap; }
+.gkey.db { background: var(--good-soft); color: var(--ink); }
+.gkey.gpu { background: color-mix(in srgb, var(--serious) 22%, transparent); color: var(--ink); }
+.gkey.files { background: none; border: 1px solid var(--line-2); }
+.gdetail { max-width: 900px; padding: 14px 16px; }
+.gdetail h2 { margin: 0; }
+.gdetail .kv dd { overflow-wrap: anywhere; }
 .forms { margin-top: 10px; }
 .runform { scroll-margin-top: 12px; }
 .runform:target .action-form { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }

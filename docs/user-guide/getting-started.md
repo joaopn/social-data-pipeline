@@ -52,7 +52,7 @@ Open **Databases → Servers** and click **Start it now** on the card of a stopp
 
 ## Run the pipeline
 
-Open the source in **Sources** (or click **Run a profile…**) and stay on its **Pipeline** tab. Each profile has a small form: run `parse`, then optionally `lingua` and `ml`, then the ingest profile of your database (`sr_ingest`, `mongo_ingest` or `postgres_ingest`). When the source has `lingua`, run it before the ingest: by default the ingest loads only lingua's output, so the language columns land in the main table.
+Open the source in **Sources** (or click **Run a profile…**) and stay on its **Graph** tab. Under the source's execution graph, each profile has a small form: run `parse`, then optionally `lingua` and `ml`, then the ingest profile of your database (`sr_ingest`, `mongo_ingest` or `postgres_ingest`). When the source has `lingua`, run it before the ingest: by default the ingest loads only lingua's output, so the language columns land in the main table.
 
 ![The reddit source's Pipeline tab: dumps, parse, lingua and ml, then sr_ingest running into StarRocks](../assets/webui/source-pipeline.png)
 

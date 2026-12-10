@@ -656,8 +656,8 @@ def _chat_prompt_command(fields):
 # What `worker add` does (`sdp.py` `do_worker_add`, `worker.dispatch.shared_folder_refusal`, `start_lines`, `worker.protocol.make_worker_folders`), clause by clause.
 WORKER_ADD_SENTENCE = (
     "It checks the shared folder as this machine sees it: an absolute path holding no ':', ',', quote or control character, to an existing folder the broker's user can write; it refuses a worker name already added here, and a folder .sdp-workers/<name> that exists already in the shared folder (another deployment may use that name there). "
-    "Then it makes that folder with its subfolders tasks, cancel and runs, records the worker (its name, the shared folder and the time) in .sdp/workers.json, and prints the lines to run on the GPU machine, which the outcome page shows: a mkdir of the Hugging Face cache there, then the docker run line that starts the worker (on a deployment that is not a release checkout, a docker build of the worker image comes before it). "
-    "It reaches no other machine and starts nothing: the worker checks in once its container runs on the GPU machine, with the shared folder mounted at the same path."
+    "Then it makes that folder with its subfolders tasks, cancel and runs, records the worker (its name, the shared folder and the time) in .sdp/workers.json, and prints the lines to run on the GPU machine, which the outcome page shows: a line that sets SHARED to the path at which that machine mounts the shared folder (to be edited there), a mkdir of the Hugging Face cache there, then the docker run line that starts the worker (on a deployment that is not a release checkout, a docker build of the worker image comes before it). "
+    "It reaches no other machine and starts nothing: the worker checks in once its container runs on the GPU machine, with the shared folder mounted there."
 )
 
 

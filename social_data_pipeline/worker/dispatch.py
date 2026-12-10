@@ -1,6 +1,6 @@
 """The main deployment's side of a GPU worker: the record of the workers added here, the `docker run` line that starts one on its machine, the checks before a run is sent, the configuration snapshot a run takes with it, and the follower that turns the worker's state and log into this side's output and exit code.
 
-The workers are recorded in `<root>/.sdp/workers.json` (`{"workers": {<name>: {"shared_folder": <absolute path>, "added": <time>}}}`), written with the broker's file rules (`control.files`: folder 0700, file 0600, replaced in one step). The shared folder is kept as it was given, not resolved: it is the path the worker's machine mounts at the same place, so every path a task carries is written under it (a folder of a source is resolved with `os.path.realpath` and then expressed below the given path again).
+The workers are recorded in `<root>/.sdp/workers.json` (`{"workers": {<name>: {"shared_folder": <absolute path>, "added": <time>}}}`), written with the broker's file rules (`control.files`: folder 0700, file 0600, replaced in one step). The shared folder is kept as it was given, not resolved: it is the path at which this machine mounts it. The worker's machine may mount it at another path, so every path a task carries is relative to the shared folder (a folder of a source is resolved with `os.path.realpath`, checked to be inside the resolved shared folder and written relative to it); the worker joins it to its own path of the shared folder.
 
 A run sent to a worker takes a snapshot of exactly the configuration the `ml` stage reads (`core.config.load_profile_config("ml", ...)` and `load_platform_config`): `config/ml/pipeline.yaml`, `config/ml/gpu_classifiers.yaml`, `config/ml/user.yaml` when it exists (the stage's fallback when a source has no `ml.yaml`), and the source's `platform.yaml` and `ml.yaml`. Nothing else of `config/` is copied (no database settings, no other source) and nothing of `.env`: the worker's Hugging Face token is its own setting.
 
@@ -28,6 +28,7 @@ WORKER_IMAGE = "sdp-worker"
 CONTAINER_PREFIX = "sdp-worker-"
 # Suggested on the worker's machine; the operator's shell there expands it.
 HF_CACHE_SUGGESTION = "$HOME/.cache/huggingface"
+# The value of the printed `SHARED=` line, which the operator replaces with the worker machine's path of the shared folder.
 
 # The files of the snapshot, relative to `config/`: (path, whether it must exist). `{source}` is the source's name.
 SNAPSHOT_FILES = (
@@ -109,7 +110,7 @@ def worker_record(root, name):
 def shared_folder_refusal(path):
     """None when `path` can be a worker's shared folder here: absolute, holding none of the characters a mount line cannot take, an existing folder this user can write; else why not."""
     if not isinstance(path, str) or not path.startswith("/"):
-        return "the shared folder must be given as an absolute path, the path at which both machines mount it"
+        return "the shared folder must be given as an absolute path, the path at which this machine mounts it"
     if protocol.has_line_break_or_control(path) or any(ch in path for ch in _PATH_REFUSED_CHARACTERS):
         return "the shared folder's path must hold no ':', ',', quote or control character (Docker's mount options cannot take them)"
     if not os.path.isdir(path):
@@ -123,9 +124,12 @@ def shared_folder_refusal(path):
 
 
 def start_lines(name, shared_folder, image_tag):
-    """The lines to run on the worker's machine, as a list of text lines: make the Hugging Face cache, (on a checkout that is not a release) build the worker image from a clone at the same version, then `docker run`. `image_tag` is `images.image_tag` of this deployment: a version, or `images.LOCAL_TAG` for a checkout that is not a release."""
-    folder = protocol.worker_folder(shared_folder, name)
-    lines = [f'mkdir -p "{HF_CACHE_SUGGESTION}"']
+    """The lines to run on the worker's machine, as a list of text lines: set `SHARED` to the path at which that machine mounts the shared folder (this deployment's path by default; the operator edits it when the machine mounts the share elsewhere), make the Hugging Face cache, (on a checkout that is not a release) build the worker image from a clone at the same version, then `docker run`, which binds `"$SHARED"` at the same path in the worker's container. `shared_folder` is the path at which this deployment mounts it, named in the comment. `image_tag` is `images.image_tag` of this deployment: a version, or `images.LOCAL_TAG` for a checkout that is not a release."""
+    lines = [
+        "# The path at which this GPU machine mounts the shared folder: this deployment's path, edit it if the GPU machine mounts the share elsewhere",
+        f"SHARED={shlex.quote(shared_folder)}",
+        f'mkdir -p "{HF_CACHE_SUGGESTION}"',
+    ]
     if image_tag == images.LOCAL_TAG:
         image = f"{WORKER_IMAGE}:{images.LOCAL_TAG}"
         lines += [
@@ -134,18 +138,17 @@ def start_lines(name, shared_folder, image_tag):
         ]
     else:
         image = images.published(WORKER_IMAGE, image_tag)
-    quoted = shlex.quote(shared_folder)
     lines += [
         f"docker run -d --name {CONTAINER_PREFIX}{name} --restart unless-stopped \\",
         '  --user "$(id -u):$(id -g)" --group-add "$(stat -c %g /var/run/docker.sock)" \\',
         "  -v /var/run/docker.sock:/var/run/docker.sock \\",
-        f"  -v {shlex.quote(shared_folder + ':' + shared_folder)} \\",
-        f"  -e SDP_WORKER_SHARED_FOLDER={quoted} \\",
+        '  -v "$SHARED":"$SHARED" \\',
+        '  -e SDP_WORKER_SHARED_FOLDER="$SHARED" \\',
         f"  -e SDP_WORKER_NAME={name} \\",
         f'  -e SDP_WORKER_HF_CACHE="{HF_CACHE_SUGGESTION}" \\',
         "  -e SDP_WORKER_HF_TOKEN \\",
         f"  {image} \\",
-        f"  {shlex.quote(folder)}",
+        f'  "$SHARED"/{protocol.WORKERS_FOLDER}/{name}',
     ]
     return lines
 
@@ -181,12 +184,12 @@ def heartbeat_refusal(name, status):
 
 
 def path_in_shared_folder(path, shared_folder):
-    """`path` (absolute) resolved with `os.path.realpath` and written below `shared_folder` as given, when it lies inside the resolved shared folder (not the folder itself); None otherwise."""
+    """`path` (absolute) resolved with `os.path.realpath`, as a path relative to the resolved `shared_folder` (the form a task carries), when it lies inside it (not the folder itself); None otherwise."""
     resolved = os.path.realpath(path)
     root = os.path.realpath(shared_folder)
     if resolved == root or os.path.commonpath([root, resolved]) != root:
         return None
-    return os.path.join(shared_folder, os.path.relpath(resolved, root))
+    return os.path.relpath(resolved, root)
 
 
 def snapshot_sources(config_dir, source):

@@ -7122,7 +7122,7 @@ def _run_on_worker(*, profile, source, worker, build, filter, skip_lingua_files,
     if not isinstance(config, dict):
         raise ActionError(_one_line(warning) if warning else f"config/sources/{source}/platform.yaml cannot be read")
     paths = config.get("paths") if isinstance(config.get("paths"), dict) else {}
-    folders = {}
+    folders, relative = {}, {}
     for key in ("parsed", "output"):
         given = paths.get(key, f"./data/{key}/{source}")
         if not isinstance(given, str) or not given:
@@ -7131,11 +7131,12 @@ def _run_on_worker(*, profile, source, worker, build, filter, skip_lingua_files,
         inside = dispatch.path_in_shared_folder(str(path), shared)
         if inside is None:
             raise ActionError(f"the source's {key} folder {path} is not inside the shared folder {shared} of the worker {worker}, so the worker cannot reach it: move the source's parsed and output folders into the shared folder (sdp source configure {source})")
-        folders[key] = inside
+        relative[key] = inside
+        folders[key] = os.path.join(shared, inside)
     if not os.path.isdir(folders["parsed"]):
         raise ActionError(f"the source's parsed folder {folders['parsed']} does not exist: run 'sdp run parse --source {source}' first")
     run_id = run_id or protocol.new_run_id()
-    task = protocol.make_task(sdp_version=dispatch.SDP_VERSION, run_id=run_id, source=source, classifier=classifier or None, file_filter=filter or None, parsed=folders["parsed"], output=folders["output"], config=protocol.config_folder(folder, run_id))
+    task = protocol.make_task(sdp_version=dispatch.SDP_VERSION, run_id=run_id, source=source, classifier=classifier or None, file_filter=filter or None, parsed=relative["parsed"], output=relative["output"], config=os.path.relpath(protocol.config_folder(folder, run_id), shared))
     why = protocol.task_refusal(task, run_id)
     if why:
         raise ActionError(f"the run cannot be sent to a worker: {why}")
@@ -7224,7 +7225,7 @@ def print_worker_list(data):
 
 
 def do_worker_add(*, name, shared_folder):
-    """Add a GPU worker: check the shared folder (an absolute path to an existing folder this user can write, as mounted here and at the same path on the worker's machine), make the worker's folder `<shared folder>/.sdp-workers/<name>/` with its subfolders, record the worker in `.sdp/workers.json`, and print the lines that start it on its machine. Asks nothing; returns the exit code. Raises ActionError before anything is written for a name of the wrong shape, a name already added, a shared folder that cannot be used and a worker folder that exists already."""
+    """Add a GPU worker: check the shared folder (an absolute path to an existing folder this user can write, as mounted here; the worker's machine may mount it at another path), make the worker's folder `<shared folder>/.sdp-workers/<name>/` with its subfolders, record the worker in `.sdp/workers.json`, and print the lines that start it on its machine. Asks nothing; returns the exit code. Raises ActionError before anything is written for a name of the wrong shape, a name already added, a shared folder that cannot be used and a worker folder that exists already."""
     dispatch = _worker_dispatch()
     protocol = dispatch.protocol
     if not protocol.is_worker_name(name):
@@ -7254,7 +7255,7 @@ def do_worker_add(*, name, shared_folder):
     from social_data_pipeline import images
 
     print(f"\n  Worker {name} added: its folder is {folder}.")
-    print("  On the GPU machine (Docker with the NVIDIA runtime, the shared folder mounted at the same path), run:\n")
+    print("  On the GPU machine (Docker with the NVIDIA runtime, the shared folder mounted at any path: set SHARED to it in the first line), run:\n")
     for line in dispatch.start_lines(name, shared_folder, images.image_tag(str(ROOT))):
         print(f"    {line}")
     print("\n  The Hugging Face cache is a folder on that machine; change both $HOME/.cache/huggingface paths to use another. If the classifiers need a Hugging Face token, export SDP_WORKER_HF_TOKEN in that shell first: it goes to the container by name, never on the line.")
@@ -8290,7 +8291,7 @@ def build_parser():
     worker_add_p = worker_sub.add_parser("add", help="Add a GPU worker: make its folder in the shared folder and print the lines that start it on its machine")
     worker_add_p.add_argument("name", help="The worker's name: 1 to 32 characters from a-z, 0-9, '_' and '-', starting with a letter or digit")
     worker_add_p.add_argument("--shared-folder", dest="shared_folder", required=True, metavar="PATH",
-                              help="The shared folder, as an absolute path mounted on this machine and at the same path on the worker's machine; "
+                              help="The shared folder, as the absolute path at which this machine mounts it (the worker's machine may mount it at another path); "
                                    "the sources whose classifiers run on the worker need their parsed and output folders inside it")
     worker_add_p.set_defaults(func=cmd_worker_add)
 

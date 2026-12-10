@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """A check of sending classifier runs to a GPU worker from a deployment, against a real Docker, run by hand: `python tests/e2e/manual/check_worker_dispatch.py` (the same needs as `check_worker.py` beside it, whose builds, stand-in classifier and helpers it reuses; Linux only: it reads `/proc`).
 
-It is not collected by pytest. It builds a throwaway deployment in a temp folder (a copy of the CLI, the package and the base configuration, and a source `demo` whose parsed and output folders are inside a throwaway shared folder), adds a worker with `sdp worker add`, starts the worker container on the same Docker the way the printed line does (with the stand-in image and no GPUs), and then drives everything through the CLI and `control.runs.start_run`. What it shows:
+It is not collected by pytest. It builds a throwaway deployment in a temp folder (a copy of the CLI, the package and the base configuration, and a source `demo` whose parsed and output folders are inside a throwaway shared folder), adds a worker with `sdp worker add`, starts the worker container on the same Docker the way the printed line does (with the stand-in image and no GPUs, and the shared folder at another path than the deployment's: a symlink to it, standing in for the GPU machine's own mount point), and then drives everything through the CLI and `control.runs.start_run`. What it shows:
 
-1. `sdp worker add` makes the worker's folder and prints a `docker run` line with the container's name, the restart policy, the user and Docker group expansions, the socket, the shared folder at the same path, the settings, the token by name only and the folder argument; `sdp worker list` shows the worker in contact, at this version, with the stand-in image built.
-2. `sdp run ml --worker` follows a run to its end: exit code 0, the worker's and the stand-in's lines in its output, every parsed file classified, and the snapshot in the run's folder holds only the ml configuration and the source's two files.
+1. `sdp worker add` makes the worker's folder and prints a `docker run` line with the container's name, the restart policy, the user and Docker group expansions, the socket, the `SHARED=` line to edit (its comment naming this deployment's path) and the shared folder bound at `"$SHARED"`, the settings, the token by name only and the folder argument; `sdp worker list` shows the worker in contact, at this version, with the stand-in image built.
+2. `sdp run ml --worker` writes a task whose paths are relative to the shared folder and follows the run to its end: exit code 0, the worker's and the stand-in's lines in its output, every parsed file classified, and the snapshot in the run's folder holds only the ml configuration and the source's two files.
 3. A source whose parsed folder is outside the shared folder is refused before anything is written (no task, no snapshot); `--worker` on another profile is refused.
 4. Ctrl-C (SIGINT) on a terminal run with the slow classifier: the run is cancelled on the worker, the command exits with 130 and the container is gone.
 5. A recorded run started with `start_run` and `worker` is listed by `sdp runs list` as running with the worker in its flags, its log follows the worker's; `sdp runs cancel` makes the supervisor TERM the follower, which writes the cancel file; the record ends `cancelled`, the log says so, and no container of the run is left on the worker's Docker.
@@ -12,7 +12,7 @@ It is not collected by pytest. It builds a throwaway deployment in a temp folder
 7. With the worker container stopped during a slow terminal run, the command ends with "lost contact" once the heartbeat is older than the set time (about a minute).
 8. `sdp worker remove` then removes the record and the worker's folder.
 
-Everything it makes is removed in `finally`, also when the check is interrupted: the processes that run in the deployment folder, the worker container and every container labelled with one of the worker's runs, the three images (by their throwaway names) and the temp folders; nothing is pruned.
+Everything it makes is removed in `finally`, also when the check is interrupted: the processes that run in the deployment folder, the worker container and every container labelled with one of the worker's runs, the three images (by their throwaway names), the temp folders and the symlink; nothing is pruned.
 """
 
 import json
@@ -92,23 +92,30 @@ def newest_task(folder, known):
     return ids[-1] if ids else None
 
 
-def start_worker(shared, folder):
+def start_worker(gpu):
+    """The worker container, seeing the shared folder at `gpu` (the GPU machine's path of it), as the printed lines start it with SHARED set to that path."""
     socket_group = os.stat("/var/run/docker.sock").st_gid
     base.docker(
         "run", "--detach", "--name", base.WORKER_CONTAINER,
         "--user", f"{os.getuid()}:{os.getgid()}", "--group-add", str(socket_group),
         "-v", "/var/run/docker.sock:/var/run/docker.sock",
-        "-v", f"{shared}:{shared}",
-        "-e", f"SDP_WORKER_SHARED_FOLDER={shared}", "-e", f"SDP_WORKER_NAME={WORKER}",
-        "-e", f"SDP_WORKER_HF_CACHE={shared / 'hf'}", "-e", "SDP_WORKER_HF_TOKEN",
+        "-v", f"{gpu}:{gpu}",
+        "-e", f"SDP_WORKER_SHARED_FOLDER={gpu}", "-e", f"SDP_WORKER_NAME={WORKER}",
+        "-e", f"SDP_WORKER_HF_CACHE={gpu / 'hf'}", "-e", "SDP_WORKER_HF_TOKEN",
         "-e", "SDP_WORKER_POLL_SECONDS=0.5",
         "-e", f"SDP_WORKER_TEST_IMAGE={base.STANDIN_IMAGE}", "-e", "SDP_WORKER_TEST_NO_GPUS=1",
-        base.WORKER_IMAGE, folder,
+        base.WORKER_IMAGE, protocol.worker_folder(gpu, WORKER),
     )
 
 
 def main():
-    shared = Path(tempfile.mkdtemp(prefix="sdp-worker-dispatch-shared-")).resolve()
+    # The deployment's path of the shared folder (a real folder) and the worker's (a symlink to it, as if the GPU machine mounted it elsewhere).
+    # Both under a private parent folder: in a sticky, world-writable folder such as /tmp the kernel's protected-symlinks rule stops the Docker daemon (root) from following this user's symlink.
+    paths = Path(tempfile.mkdtemp(prefix="sdp-worker-dispatch-paths-")).resolve()
+    shared = paths / "main"
+    shared.mkdir()
+    gpu = paths / "gpu"
+    gpu.symlink_to(shared)
     standin_context = Path(tempfile.mkdtemp(prefix="sdp-worker-standin-")).resolve()
     (shared / "hf").mkdir()
     deployment = Deployment(shared)
@@ -124,9 +131,9 @@ def main():
         print("1. worker add and list")
         code, out = deployment.cli("worker", "add", WORKER, "--shared-folder", str(shared))
         check(code == 0 and os.path.isdir(os.path.join(folder, protocol.TASKS_FOLDER)), "the worker is added and its folder made")
-        for part in (f"--name sdp-worker-{WORKER}", "--restart unless-stopped", '--user "$(id -u):$(id -g)"', '--group-add "$(stat -c %g /var/run/docker.sock)"', "-v /var/run/docker.sock:/var/run/docker.sock", f"-v {shared}:{shared}", f"-e SDP_WORKER_SHARED_FOLDER={shared}", "-e SDP_WORKER_HF_TOKEN \\", folder):
+        for part in (f"edit it if the GPU machine mounts the share elsewhere\n    SHARED={shared}\n", f"--name sdp-worker-{WORKER}", "--restart unless-stopped", '--user "$(id -u):$(id -g)"', '--group-add "$(stat -c %g /var/run/docker.sock)"', "-v /var/run/docker.sock:/var/run/docker.sock", '-v "$SHARED":"$SHARED"', '-e SDP_WORKER_SHARED_FOLDER="$SHARED"', "-e SDP_WORKER_HF_TOKEN \\", f'"$SHARED"/.sdp-workers/{WORKER}\n'):
             check(part in out, f"the printed line holds {part}")
-        start_worker(shared, folder)
+        start_worker(gpu)
         wait_for("the first heartbeat", lambda: protocol.read_heartbeat(folder)[0], 30)
         code, out = deployment.cli("worker", "list")
         check(code == 0 and "in contact" in out and f"{SDP_VERSION} (matches" in out and f"{base.STANDIN_IMAGE} (built)" in out, "worker list shows it in contact, at this version, with the image built")
@@ -136,6 +143,8 @@ def main():
         run_id = newest_task(folder, seen)
         seen.add(run_id)
         check(code == 0 and "ended on the worker check with exit code 0" in out, f"it ends with exit code 0 (exit {code})")
+        written, _ = protocol.read_task(folder, run_id)
+        check((written["parsed"], written["output"], written["config"]) == ("parsed/demo", "output/demo", f".sdp-workers/{WORKER}/runs/{run_id}/config"), "the task's paths are relative to the shared folder")
         check("[sdp-worker] took the run" in out and "standin: profile ml source demo" in out, "its output holds the worker's and the stand-in's lines")
         outputs = sorted(p.name for p in (shared / "output/demo/standin/submissions").iterdir())
         check(outputs == ["RS_2024-01.parquet.out", "RS_2024-02.parquet.out"], "every parsed file has its output")
@@ -217,7 +226,9 @@ def main():
         for image in (base.STANDIN_IMAGE, base.CPU_IMAGE, base.WORKER_IMAGE):
             base.docker("rmi", image, check_exit=False)
         # The stand-in wrote its outputs as root with umask 0000, so this user can remove them.
-        for path in (shared, standin_context, deployment.root):
+        if gpu.is_symlink():
+            gpu.unlink()
+        for path in (paths, standin_context, deployment.root):
             shutil.rmtree(path, ignore_errors=True)
 
 

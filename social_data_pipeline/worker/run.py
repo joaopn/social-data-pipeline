@@ -4,7 +4,7 @@ Settings come from the worker's environment:
 
 | Variable | Meaning |
 |---|---|
-| `SDP_WORKER_SHARED_FOLDER` | The shared folder, at the same absolute path as on the main deployment (required) |
+| `SDP_WORKER_SHARED_FOLDER` | The shared folder, as an absolute path on this machine, mounted in this container at the same path; the main deployment may mount it at another path (required) |
 | `SDP_WORKER_NAME` | The worker's name; its folder is `<shared folder>/.sdp-workers/<name>` (required) |
 | `SDP_WORKER_HF_CACHE` | The Hugging Face cache on this machine, a host path mounted at `/root/.cache/huggingface` (required; it must exist) |
 | `SDP_WORKER_HF_TOKEN` | The Hugging Face token handed to the classifier container (optional) |
@@ -72,7 +72,7 @@ def settings_from_environment(folder_argument, environ):
     """The worker's settings, or SettingsError naming the one that is wrong."""
     root = environ.get(SHARED_FOLDER_ENV, "")
     if not root.startswith("/") or not os.path.isdir(root):
-        raise SettingsError(f"{SHARED_FOLDER_ENV} must be the absolute path of the shared folder, mounted in this container at the same path as on the main deployment")
+        raise SettingsError(f"{SHARED_FOLDER_ENV} must be the absolute path of the shared folder on this machine, mounted in this container at the same path")
     root = os.path.realpath(root)
     name = environ.get(NAME_ENV, "")
     try:
@@ -103,7 +103,7 @@ def settings_from_environment(folder_argument, environ):
 
 
 def check_task(task, *, shared_root, sdp_version):
-    """(folders, None) for a task this worker may run, folders being its parsed, output and config paths after `os.path.realpath`; (None, why) otherwise. The task has passed the protocol's shape check."""
+    """(folders, None) for a task this worker may run, folders being its parsed, output and config paths joined to `shared_root` and resolved with `os.path.realpath`; (None, why) otherwise. The task has passed the protocol's shape check (its paths are relative); one that leaves the shared folder (through '..' or a link) is refused here."""
     if task["sdp_version"] != sdp_version:
         return None, f"the task is for SDP {task['sdp_version']} and this worker runs SDP {sdp_version}: run the same version on both machines"
     if not names.is_source_name_component(task["source"]):
@@ -117,7 +117,7 @@ def check_task(task, *, shared_root, sdp_version):
     root = os.path.realpath(shared_root)
     folders = {}
     for key in ("parsed", "output", "config"):
-        resolved = os.path.realpath(task[key])
+        resolved = os.path.realpath(os.path.join(root, task[key]))
         if resolved == root or os.path.commonpath([root, resolved]) != root:
             return None, f"the task's {key} folder is not inside the shared folder {root}"
         if not os.path.isdir(resolved):

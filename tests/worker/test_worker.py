@@ -14,7 +14,7 @@ RUN_ID = "r20261209T120000-abc123"
 
 
 def _task(**changes):
-    task = protocol.make_task(sdp_version=run.SDP_VERSION, run_id=RUN_ID, source="demo", classifier="toxic_roberta", file_filter="RS_2024-*", parsed="/s/parsed/demo", output="/s/output/demo", config="/s/config")
+    task = protocol.make_task(sdp_version=run.SDP_VERSION, run_id=RUN_ID, source="demo", classifier="toxic_roberta", file_filter="RS_2024-*", parsed="parsed/demo", output="output/demo", config="config")
     return {**task, **changes}
 
 
@@ -59,24 +59,25 @@ def test_container_matches_the_ml_gpu_service():
 
 
 def test_worker_refuses_what_it_must_not_run(tmp_path):
-    """Bug class: a task (written by anyone who can write the shared folder) makes the worker mount a folder outside the shared folder or run another version or a name of the wrong shape."""
+    """Bug class: the worker mounting the task's relative paths somewhere other than below its own path of the shared folder; or a task (written by anyone who can write the shared folder) that makes it mount a folder outside the shared folder (through '..', an absolute path or a link inside pointing out) or run another version or a name of the wrong shape."""
     shared = tmp_path / "shared"
     for name in ("parsed/demo", "output/demo", "config"):
         (shared / name).mkdir(parents=True)
     (tmp_path / "outside").mkdir()
     (shared / "link").symlink_to(tmp_path / "outside")
-    good = _task(parsed=str(shared / "parsed/demo"), output=str(shared / "output/demo"), config=str(shared / "config"))
+    good = _task()
 
     def why(**changes):
         return run.check_task({**good, **changes}, shared_root=str(shared), sdp_version=run.SDP_VERSION)[1]
 
     folders, refusal = run.check_task(good, shared_root=str(shared), sdp_version=run.SDP_VERSION)
-    assert refusal is None and folders["output"] == os.path.realpath(shared / "output/demo")
+    assert refusal is None and folders == {key: os.path.realpath(shared / name) for key, name in (("parsed", "parsed/demo"), ("output", "output/demo"), ("config", "config"))}
     assert "is not inside the shared folder" in why(output=str(tmp_path / "outside"))
-    assert "is not inside the shared folder" in why(parsed=str(shared / "link"))
-    assert "is not inside the shared folder" in why(config=str(shared / "config/../.."))
-    assert "is not inside the shared folder" in why(config=str(shared))
-    assert "does not exist" in why(output=str(shared / "output/missing"))
+    assert "is not inside the shared folder" in why(parsed="link")
+    assert "is not inside the shared folder" in why(config="config/../..")
+    assert "is not inside the shared folder" in why(output="../outside")
+    assert "is not inside the shared folder" in why(config=".")
+    assert "does not exist" in why(output="output/missing")
     assert "this worker runs SDP" in why(sdp_version="0.0.1")
     assert why(source="../demo") and why(source="a\u2028b")
     assert why(classifier="-rm") and why(file_filter="a/b")
@@ -100,13 +101,16 @@ def test_readers_refuse_damaged_or_hostile_files(tmp_path):
         whole[: len(whole) // 2],
         b"",
         b"[1, 2]",
-        b'{"protocol": 1, "protocol": 1}',
-        whole.replace(b'"protocol": 1', b'"protocol": NaN'),
-        whole.replace(b'"protocol": 1', b'"protocol": true'),
-        whole.replace(b'"protocol": 1', b'"protocol": 2'),
+        b'{"protocol": 2, "protocol": 2}',
+        whole.replace(b'"protocol": 2', b'"protocol": NaN'),
+        whole.replace(b'"protocol": 2', b'"protocol": true'),
+        whole.replace(b'"protocol": 2', b'"protocol": 3'),
         json.dumps({**_task(), "extra": 1}).encode(),
         json.dumps(_task(run_id="r20261209T120000-ffffff")).encode(),
-        json.dumps(_task(parsed="relative/path")).encode(),
+        json.dumps(_task(parsed="/s/parsed/demo")).encode(),
+        json.dumps(_task(output="../output/demo")).encode(),
+        json.dumps(_task(config="runs//config")).encode(),
+        json.dumps(_task(config="./config")).encode(),
         json.dumps(_task(source=["demo"])).encode(),
         b"\xff\xfe{}",
         b"[" * 100000,
@@ -115,6 +119,9 @@ def test_readers_refuse_damaged_or_hostile_files(tmp_path):
         Path(path).write_bytes(content)
         task, why = protocol.read_task(folder, RUN_ID)
         assert task is None and why, content[:40]
+
+    Path(path).write_bytes(whole.replace(b'"protocol": 2', b'"protocol": 1'))
+    assert "run the same SDP version on both machines" in protocol.read_task(folder, RUN_ID)[1]
 
     os.unlink(path)
     assert protocol.read_task(folder, RUN_ID) == (None, protocol.NOT_FOUND)

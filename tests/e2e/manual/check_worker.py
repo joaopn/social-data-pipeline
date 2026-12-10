@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """A check of the GPU worker against a real Docker, run by hand: `python tests/e2e/manual/check_worker.py` (an interpreter with PyYAML, a Docker that can build images and reach Docker Hub and download.docker.com for the two builds; Linux only).
 
-It is not collected by pytest. It needs no GPU and no second machine: the worker runs as a container on the same Docker, with a throwaway shared folder under /tmp mounted at the same path, and a stand-in classifier image takes the place of `sdp-gpu`: the CPU image of `Dockerfile` with a tiny `social_data_pipeline.orchestrators.ml` that writes one output file per parsed file and prints a few lines (with the classifier `slow` it prints a line every second until it gets the interrupt signal, then exits with code 3). The worker gets it through `SDP_WORKER_TEST_IMAGE` and runs without GPUs (`SDP_WORKER_TEST_NO_GPUS=1`). Tasks are written by hand with the protocol module. What it shows:
+It is not collected by pytest. It needs no GPU and no second machine: the worker runs as a container on the same Docker, with a throwaway shared folder under /tmp that the worker sees at another path (a symlink to it, standing in for the GPU machine's own mount point: the worker's setting and bind use that path, the tasks' paths are relative), and a stand-in classifier image takes the place of `sdp-gpu`: the CPU image of `Dockerfile` with a tiny `social_data_pipeline.orchestrators.ml` that writes one output file per parsed file and prints a few lines (with the classifier `slow` it prints a line every second until it gets the interrupt signal, then exits with code 3). The worker gets it through `SDP_WORKER_TEST_IMAGE` and runs without GPUs (`SDP_WORKER_TEST_NO_GPUS=1`). Tasks are written by hand with the protocol module. What it shows:
 
 1. The worker's heartbeat is fresh, names the worker, its version and the stand-in image as built, and no run.
 2. A task goes accepted, running, ended with exit code 0; every parsed file has its output; the log holds the worker's lines and the stand-in's, which saw PROFILE=ml, the source, a read-only parsed folder and the token's length (never its value); the container is gone.
 3. A long run is cancelled with the cancel file: it ends as cancelled with exit code 3 (the stage saw the interrupt) within a few seconds, and its container is gone.
-4. A task whose parsed folder is outside the shared folder and one written for another SDP version are refused, each with its reason, and start no container.
+4. A task whose parsed folder is a link inside the shared folder pointing outside it and one written for another SDP version are refused, each with its reason, and start no container.
 5. A made-up Hugging Face token is in no file of the shared folder and in no argument list of a container; the heartbeat is still fresh afterwards.
 
-Everything it makes is removed in `finally`, also when the check is interrupted: the worker's container and any container labelled with one of its runs, the three images it built (by their throwaway names) and the temp folders; nothing is pruned.
+Everything it makes is removed in `finally`, also when the check is interrupted: the worker's container and any container labelled with one of its runs, the three images it built (by their throwaway names), the temp folders and the symlink; nothing is pruned.
 """
 
 import os
@@ -125,17 +125,23 @@ def log_text(folder, run_id):
     return (data or b"").decode("utf-8", "replace")
 
 
-def task(shared, run_id, **changes):
-    fields = dict(sdp_version=SDP_VERSION, run_id=run_id, source="demo", classifier=None, file_filter=None, parsed=str(shared / "parsed/demo"), output=str(shared / "output/demo"), config=str(shared / "config"))
+def task(run_id, **changes):
+    fields = dict(sdp_version=SDP_VERSION, run_id=run_id, source="demo", classifier=None, file_filter=None, parsed="parsed/demo", output="output/demo", config="config")
     return protocol.make_task(**{**fields, **changes})
 
 
 def main():
-    shared = Path(tempfile.mkdtemp(prefix="sdp-worker-check-")).resolve()
+    # The main side's path of the shared folder (a real folder) and the worker's (a symlink to it, as if the GPU machine mounted it elsewhere).
+    # Both under a private parent folder: in a sticky, world-writable folder such as /tmp the kernel's protected-symlinks rule stops the Docker daemon (root) from following this user's symlink.
+    paths = Path(tempfile.mkdtemp(prefix="sdp-worker-check-paths-")).resolve()
+    shared = paths / "main"
+    shared.mkdir()
+    gpu = paths / "gpu"
     outside = Path(tempfile.mkdtemp(prefix="sdp-worker-outside-")).resolve()
     standin_context = Path(tempfile.mkdtemp(prefix="sdp-worker-standin-")).resolve()
     run_ids = []
     try:
+        gpu.symlink_to(shared)
         folder = protocol.worker_folder(shared, WORKER_NAME)
         for sub in (protocol.TASKS_FOLDER, protocol.CANCEL_FOLDER):
             os.makedirs(os.path.join(folder, sub))
@@ -145,6 +151,7 @@ def main():
             (shared / "parsed/demo/submissions" / name).write_text("stand-in\n")
         (shared / "config/ml/pipeline.yaml").write_text("stand-in: true\n")
         (outside / "submissions").mkdir()
+        (shared / "outside-link").symlink_to(outside)
 
         build(WORKER_IMAGE, REPO_ROOT / "Dockerfile.worker", REPO_ROOT)
         build(CPU_IMAGE, REPO_ROOT / "Dockerfile", REPO_ROOT)
@@ -159,12 +166,12 @@ def main():
             "run", "--detach", "--name", WORKER_CONTAINER,
             "--user", f"{os.getuid()}:{os.getgid()}", "--group-add", str(socket_group),
             "-v", "/var/run/docker.sock:/var/run/docker.sock",
-            "-v", f"{shared}:{shared}",
-            "-e", f"SDP_WORKER_SHARED_FOLDER={shared}", "-e", f"SDP_WORKER_NAME={WORKER_NAME}",
-            "-e", f"SDP_WORKER_HF_CACHE={shared / 'hf'}", "-e", "SDP_WORKER_HF_TOKEN",
+            "-v", f"{gpu}:{gpu}",
+            "-e", f"SDP_WORKER_SHARED_FOLDER={gpu}", "-e", f"SDP_WORKER_NAME={WORKER_NAME}",
+            "-e", f"SDP_WORKER_HF_CACHE={gpu / 'hf'}", "-e", "SDP_WORKER_HF_TOKEN",
             "-e", "SDP_WORKER_POLL_SECONDS=0.5",
             "-e", f"SDP_WORKER_TEST_IMAGE={STANDIN_IMAGE}", "-e", "SDP_WORKER_TEST_NO_GPUS=1",
-            WORKER_IMAGE, folder,
+            WORKER_IMAGE, protocol.worker_folder(gpu, WORKER_NAME),
             env=env,
         )
 
@@ -177,7 +184,7 @@ def main():
         print("2. a run that ends")
         run_id = protocol.new_run_id()
         run_ids.append(run_id)
-        protocol.write_task(folder, task(shared, run_id))
+        protocol.write_task(folder, task(run_id))
         seen, state = follow_states(folder, run_id, 120)
         check(seen[-2:] == [protocol.STATE_RUNNING, protocol.STATE_ENDED] and set(seen) <= {protocol.STATE_ACCEPTED, protocol.STATE_RUNNING, protocol.STATE_ENDED}, f"states seen in order: {seen}")
         check(state["exit_code"] == 0 and state["started"] and state["ended"], "it ended with exit code 0, with its start and end times")
@@ -192,7 +199,7 @@ def main():
         print("3. a cancelled run")
         run_id = protocol.new_run_id()
         run_ids.append(run_id)
-        protocol.write_task(folder, task(shared, run_id, classifier="slow"))
+        protocol.write_task(folder, task(run_id, classifier="slow"))
         wait_for("the slow run's output", lambda: "standin: working 2" in log_text(folder, run_id), 60)
         protocol.write_cancel(folder, run_id)
         cancelled_at = time.monotonic()
@@ -206,12 +213,12 @@ def main():
         print("4. refusals")
         outside_id = protocol.new_run_id()
         run_ids.append(outside_id)
-        protocol.write_task(folder, task(shared, outside_id, parsed=str(outside)))
+        protocol.write_task(folder, task(outside_id, parsed="outside-link"))
         _, state = follow_states(folder, outside_id, 30)
-        check(state["state"] == protocol.STATE_REFUSED and "not inside the shared folder" in state["reason"], f"a folder outside the shared folder is refused: {state['reason']}")
+        check(state["state"] == protocol.STATE_REFUSED and "not inside the shared folder" in state["reason"], f"a link inside the shared folder to a folder outside it is refused: {state['reason']}")
         version_id = protocol.new_run_id()
         run_ids.append(version_id)
-        protocol.write_task(folder, task(shared, version_id, sdp_version="0.0.0"))
+        protocol.write_task(folder, task(version_id, sdp_version="0.0.0"))
         _, state = follow_states(folder, version_id, 30)
         check(state["state"] == protocol.STATE_REFUSED and "this worker runs SDP" in state["reason"], f"another version is refused: {state['reason']}")
         check(run_containers(outside_id) == [] and run_containers(version_id) == [], "neither started a container")
@@ -237,7 +244,9 @@ def main():
         for image in (STANDIN_IMAGE, CPU_IMAGE, WORKER_IMAGE):
             docker("rmi", image, check_exit=False)
         # The stand-in wrote its outputs as root with umask 0000, so this user can remove them.
-        for path in (shared, outside, standin_context):
+        if gpu.is_symlink():
+            gpu.unlink()
+        for path in (paths, outside, standin_context):
             shutil.rmtree(path, ignore_errors=True)
 
 

@@ -105,7 +105,7 @@ A run started with `python sdp.py run` in a terminal is found through Docker whi
 
 | Command | What it does |
 |---|---|
-| `python sdp.py worker add <name> --shared-folder <path>` | Add a GPU worker: make its folder `<path>/.sdp-workers/<name>/`, record it in `.sdp/workers.json` and print the lines that start it on the GPU machine. The name is 1 to 32 characters from `a-z`, `0-9`, `_` and `-`, starting with a letter or digit; the shared folder is an absolute path, mounted on this machine and at the same path on the worker's machine |
+| `python sdp.py worker add <name> --shared-folder <path>` | Add a GPU worker: make its folder `<path>/.sdp-workers/<name>/`, record it in `.sdp/workers.json` and print the lines that start it on the GPU machine. The name is 1 to 32 characters from `a-z`, `0-9`, `_` and `-`, starting with a letter or digit; the shared folder is the absolute path at which this machine mounts it; the worker's machine may mount it at another path, which the first printed line (`SHARED=`) asks for |
 | `python sdp.py worker list` | List the GPU workers: shared folder, last check-in, SDP version, GPU image and the run in hand |
 | `python sdp.py worker remove <name>` | Remove a GPU worker: its record here and its folder in the shared folder. Refused while a run of it is alive. Prints the `docker rm -f sdp-worker-<name>` to run on its machine |
 

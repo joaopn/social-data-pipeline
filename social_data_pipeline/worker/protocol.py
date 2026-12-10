@@ -31,7 +31,8 @@ from social_data_pipeline import runstore
 RUN_ID_PATTERN = runstore.RUN_ID_PATTERN
 new_run_id = runstore.new_run_id
 
-PROTOCOL_VERSION = 1
+# Version 2: the task's paths are relative to the shared folder (version 1 had absolute paths, the same on both machines).
+PROTOCOL_VERSION = 2
 
 WORKERS_FOLDER = ".sdp-workers"
 HEARTBEAT_NAME = "heartbeat.json"
@@ -83,7 +84,7 @@ FINAL_STATES = (STATE_REFUSED, STATE_ENDED, STATE_CANCELLED, STATE_FAILED)
 _REASON_STATES = (STATE_REFUSED, STATE_FAILED)
 _EXIT_CODE_STATES = (STATE_ENDED, STATE_CANCELLED)
 
-# protocol, sdp_version, run_id: who wrote it and for which run. source, classifier (None: every configured classifier), file_filter (None: every file): what the stage gets as SOURCE, CLASSIFIER, FILE_FILTER. parsed, output, config: absolute host paths of the source's parsed/ and output/ folders and of the configuration folder mounted at /app/config, all under the shared folder.
+# protocol, sdp_version, run_id: who wrote it and for which run. source, classifier (None: every configured classifier), file_filter (None: every file): what the stage gets as SOURCE, CLASSIFIER, FILE_FILTER. parsed, output, config: the source's parsed/ and output/ folders and the configuration folder mounted at /app/config, as paths relative to the shared folder (each machine joins them to the path at which it mounts the shared folder).
 TASK_FIELDS = ("protocol", "sdp_version", "run_id", "source", "classifier", "file_filter", "parsed", "output", "config")
 # time: when it was written. image: one of IMAGE_STATES, for image_tag (the image the worker runs classifiers from). run: the run id in hand, or None.
 HEARTBEAT_FIELDS = ("protocol", "time", "sdp_version", "worker", "image", "image_tag", "run")
@@ -189,8 +190,9 @@ def _is_version(value):
     return isinstance(value, str) and re.fullmatch(_VERSION_PATTERN, value) is not None
 
 
-def _is_path(value):
-    return _is_text(value, PATH_MAX_CHARS) and value.startswith("/")
+def _is_relative_path(value):
+    """A normalized relative path: plain names joined by '/', none of them empty, '.' or '..'."""
+    return _is_text(value, PATH_MAX_CHARS) and all(part not in ("", ".", "..") for part in value.split("/"))
 
 
 def _is_int(value):
@@ -204,12 +206,12 @@ def _shape_refusal(value, fields, what):
     if set(value) != set(fields):
         return f"the {what} does not have exactly the fields {', '.join(fields)}"
     if value["protocol"] != PROTOCOL_VERSION or not _is_int(value["protocol"]):
-        return f"the {what} is of another protocol version than {PROTOCOL_VERSION}"
+        return f"the {what} is of another protocol version than {PROTOCOL_VERSION}: run the same SDP version on both machines"
     return None
 
 
 def task_refusal(task, run_id):
-    """None when task is a well-formed task of run_id, else why not. Only the shape is checked here: the worker also compares the version and resolves the paths."""
+    """None when task is a well-formed task of run_id, else why not. Only the shape is checked here: the worker also compares the version, joins the paths to its shared folder and resolves them."""
     why = _shape_refusal(task, TASK_FIELDS, "task")
     if why:
         return why
@@ -224,8 +226,8 @@ def task_refusal(task, run_id):
     if not _is_text(task["file_filter"], 128, optional=True):
         return "the task's file_filter is neither a pattern nor null"
     for key in ("parsed", "output", "config"):
-        if not _is_path(task[key]):
-            return f"the task's {key} is not an absolute path"
+        if not _is_relative_path(task[key]):
+            return f"the task's {key} is not a path relative to the shared folder (no leading '/', no empty, '.' or '..' part)"
     return None
 
 

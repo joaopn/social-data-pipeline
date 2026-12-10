@@ -17,7 +17,7 @@ flowchart LR
         CLI["python sdp.py run ml --worker name, or the web UI"]
         DB[("Databases: sr_ml, postgres_ml")]
     end
-    subgraph SHARED["Shared folder, same path on both machines"]
+    subgraph SHARED["Shared folder, mounted on both machines"]
         EX[".sdp-workers/name/: task, configuration copy, cancel, heartbeat, state, log"]
         DATA["The source's parsed/ and output/"]
     end
@@ -39,13 +39,13 @@ flowchart LR
 
 | Where | What |
 |---|---|
-| Both machines | The shared folder mounted at the same absolute path (an NFS mount, for instance). The same SDP version. The same user id, or a shared folder whose permissions let each machine's user write the worker's folder. Clocks that agree to a few seconds (NTP): this machine judges the worker's heartbeat by its own clock. |
+| Both machines | The shared folder mounted on both (an NFS mount, for instance), at any path on each. The same SDP version. The same user id, or a shared folder whose permissions let each machine's user write the worker's folder. Clocks that agree to a few seconds (NTP): this machine judges the worker's heartbeat by its own clock. |
 | This machine | The source's `parsed/` and `output/` folders inside the shared folder (the `paths` of `config/sources/<name>/platform.yaml`, set with `python sdp.py source add` or `source configure`), and the source's `ml` configuration (`config/sources/<name>/ml.yaml`). |
 | The GPU machine | Docker with the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html). A folder for the Hugging Face cache. Network access to pull the worker image (at a release) and NVIDIA's PyTorch base image when the GPU image is built. No SDP clone is needed at a release. |
 
 ## Set it up
 
-**1. Add the worker here.** Give it a name (1 to 32 characters from `a-z`, `0-9`, `_` and `-`, starting with a letter or digit) and the shared folder as an absolute path. It must be an existing folder this user can write, and its path may not hold `:`, `,`, a quote or a control character. The command makes the worker's folder in the shared folder, records the worker in `.sdp/workers.json` and prints the lines to run on the GPU machine.
+**1. Add the worker here.** Give it a name (1 to 32 characters from `a-z`, `0-9`, `_` and `-`, starting with a letter or digit) and the shared folder as the absolute path at which this machine mounts it. It must be an existing folder this user can write, and its path may not hold `:`, `,`, a quote or a control character. The command makes the worker's folder in the shared folder, records the worker in `.sdp/workers.json` and prints the lines to run on the GPU machine.
 
 ```bash
 python sdp.py worker add gpu-01 --shared-folder /mnt/shared
@@ -53,9 +53,9 @@ python sdp.py worker add gpu-01 --shared-folder /mnt/shared
 
 In the web UI: **Management → Workers → Add a worker**, with the management password. The outcome page shows the same lines; copy them then, since no page shows them again.
 
-**2. Run the printed lines on the GPU machine.** They make the Hugging Face cache folder (`$HOME/.cache/huggingface`; change both places to use another) and start the worker container `sdp-worker-<name>`. At a release the image is `ghcr.io/joaopn/sdp-worker:<version>`; on a checkout that is not a release, the lines first build `sdp-worker:local` with `docker build -f Dockerfile.worker` in a clone of the same SDP version on that machine. If the classifiers need a Hugging Face token (gated models), export `SDP_WORKER_HF_TOKEN` in that shell first: the line passes it to the container by name, never as text.
+**2. Run the printed lines on the GPU machine.** The first line sets `SHARED`: replace its value with the path at which the GPU machine mounts the shared folder (the comment above it names this machine's path, which may differ). The lines then make the Hugging Face cache folder (`$HOME/.cache/huggingface`; change both places to use another) and start the worker container `sdp-worker-<name>`. At a release the image is `ghcr.io/joaopn/sdp-worker:<version>`; on a checkout that is not a release, the lines first build `sdp-worker:local` with `docker build -f Dockerfile.worker` in a clone of the same SDP version on that machine. If the classifiers need a Hugging Face token (gated models), export `SDP_WORKER_HF_TOKEN` in that shell first: the line passes it to the container by name, never as text.
 
-The container runs as your user with the Docker socket's group, mounts the Docker socket and the shared folder, and restarts unless you stop it.
+The container runs as your user with the Docker socket's group, mounts the Docker socket and the shared folder (at `$SHARED`, the same path inside the container), and restarts unless you stop it.
 
 **3. Check that it checks in.** The worker writes a heartbeat every few seconds. `worker list` shows each worker's shared folder, its last check-in, its SDP version, its GPU image and the run it has in hand; the web UI's **Workers** tab shows the same.
 
@@ -76,7 +76,7 @@ The worker's output follows in the terminal (or on the run's page) until the run
 
 | Crosses | Does not cross |
 |---|---|
-| The task: the run id, the source's name, the classifier (or all), the file filter, the paths of the source's `parsed/` and `output/` and of the configuration copy | `.env` and every password |
+| The task: the run id, the source's name, the classifier (or all), the file filter, the paths of the source's `parsed/` and `output/` and of the configuration copy, relative to the shared folder | `.env` and every password |
 | A copy of only the configuration the `ml` stage reads: `ml/pipeline.yaml`, `ml/gpu_classifiers.yaml`, `ml/user.yaml` when it exists, and the source's `platform.yaml` and `ml.yaml` | Database settings, credentials, and the configuration of other sources |
 | The worker's heartbeat (time, SDP version, GPU image state, the run in hand) | The Hugging Face token: it is a setting of the worker (`SDP_WORKER_HF_TOKEN`), never written to the shared folder |
 | The run's state and log, and a cancel file | Access to either machine's Docker |
@@ -87,9 +87,9 @@ The classifier container on the GPU machine mounts the source's `parsed/` read-o
 
 The worker writes why in the run's state, and the run ends with that sentence:
 
-- a task of another SDP version than its own;
+- a task of another SDP version than its own (or of another version of the file format);
 - a source name that is not a single folder name, or a classifier or file filter of the wrong form;
-- a `parsed`, `output` or configuration folder that is not inside the shared folder (after resolving links) or does not exist;
+- a `parsed`, `output` or configuration path that is not relative to the shared folder, that leaves the shared folder once joined to the worker's path of it (through `..` or a link), or that does not exist;
 - a task file it cannot read.
 
 Before anything is written, `run ml --worker` here refuses a profile other than `ml`, `--build` (the worker builds its own GPU image) and `--skip-lingua-files`; a worker not added here, or one that never checked in, last checked in more than 60 seconds ago or runs another SDP version; a source without `ml.yaml`; and a source whose `parsed/` or `output/` is not inside the shared folder, or whose `parsed/` does not exist.
@@ -113,7 +113,6 @@ To move both machines to a new SDP version, update this deployment, remove the w
 
 ## Limits
 
-- The shared folder must be at the same absolute path on both machines; there is no path mapping.
 - Each machine's user must be able to write the worker's folder: use the same user id on both, or set the shared folder's permissions so that both can.
 - A run goes to the worker you name; there is no scheduling across workers.
 - A run started in a terminal with `--worker` is followed only by that terminal. It is not a recorded run: `runs list` does not show it, and the Workers tab shows it as the worker's run in hand while the worker reports it.
@@ -126,7 +125,7 @@ The `docker run` line sets them; you change them only by hand.
 
 | Variable | Meaning |
 |---|---|
-| `SDP_WORKER_SHARED_FOLDER` | The shared folder, at the same absolute path as on this machine (required) |
+| `SDP_WORKER_SHARED_FOLDER` | The shared folder as the GPU machine mounts it (`$SHARED` in the printed lines), mounted in the worker's container at the same path (required) |
 | `SDP_WORKER_NAME` | The worker's name; its folder is `<shared folder>/.sdp-workers/<name>` (required) |
 | `SDP_WORKER_HF_CACHE` | The Hugging Face cache on the GPU machine, mounted into the classifier container (required) |
 | `SDP_WORKER_HF_TOKEN` | The Hugging Face token handed to the classifier container (optional) |

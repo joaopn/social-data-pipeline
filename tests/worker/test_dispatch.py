@@ -85,6 +85,34 @@ def test_a_run_on_a_worker_is_refused_before_anything_is_written_when_the_source
     assert not (shared / "output").exists()
 
 
+def test_a_run_on_a_worker_writes_paths_relative_to_the_shared_folder_and_the_lines_ask_for_the_gpu_machine_path(tmp_path, monkeypatch, capsys):
+    """Bug class: a task carrying this machine's absolute paths (which the GPU machine, mounting the shared folder elsewhere, cannot use), or printed lines that bind this machine's path on the GPU machine instead of the path set there."""
+    root = tmp_path / "project"
+    shared = tmp_path / "shared"
+    (shared / "parsed" / "demo").mkdir(parents=True)
+    root.mkdir()
+    _config_tree(root / "config", {"demo": {"platform.yaml": {"data_types": ["submissions"], "paths": {"parsed": str(shared / "parsed" / "demo"), "output": str(shared / "output" / "demo")}}, "ml.yaml": {}}})
+    for module in (sdp, utils):
+        monkeypatch.setattr(module, "ROOT", root)
+        monkeypatch.setattr(module, "CONFIG_DIR", root / "config")
+    monkeypatch.setattr(utils, "SOURCES_DIR", root / "config" / "sources")
+    monkeypatch.setattr(dispatch, "follow", lambda *args, **kwargs: 0)
+    assert sdp.do_worker_add(name="gpu", shared_folder=str(shared)) == 0
+    printed = [line.strip() for line in capsys.readouterr().out.splitlines()]
+    shared_line = printed.index(f"SHARED={shared}")
+    assert printed[shared_line - 1].startswith("# The path at which this GPU machine mounts the shared folder")
+    assert {'-v "$SHARED":"$SHARED" \\', '-e SDP_WORKER_SHARED_FOLDER="$SHARED" \\', '"$SHARED"/.sdp-workers/gpu'} <= set(printed)
+    assert not [line for line in printed[shared_line + 1:] if str(shared) in line and not line.startswith("Then")]
+    folder = protocol.worker_folder(shared, "gpu")
+    protocol.write_heartbeat(folder, protocol.make_heartbeat(sdp_version=dispatch.SDP_VERSION, worker="gpu", image=protocol.IMAGE_BUILT, image_tag="sdp-gpu:test", run=None))
+
+    assert sdp.do_run_start(profile="ml", source="demo", worker="gpu", _run_id=RUN_ID) == 0
+
+    task, why = protocol.read_task(folder, RUN_ID)
+    assert why is None
+    assert (task["parsed"], task["output"], task["config"]) == ("parsed/demo", "output/demo", f".sdp-workers/gpu/runs/{RUN_ID}/config")
+
+
 def _write_state(folder, state, **fields):
     protocol.write_state(folder, protocol.make_state(run_id=RUN_ID, state=state, taken=protocol.now(), **fields))
 

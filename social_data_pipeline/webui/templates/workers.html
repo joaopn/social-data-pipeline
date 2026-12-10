@@ -42,11 +42,11 @@
 
 <section class="card mt-l narrow" aria-labelledby="add-worker-title">
   <h3 id="add-worker-title">Add a worker</h3>
-  <p class="muted small">The shared folder must be mounted on this machine and on the GPU machine at the same path. Adding the worker makes its folder there and shows the lines to run on the GPU machine (Docker with the NVIDIA runtime), the <code>docker run</code> line that starts it among them.</p>
+  <p class="muted small">The shared folder must be mounted on this machine and on the GPU machine, at any path on each. Adding the worker makes its folder there and shows the lines to run on the GPU machine (Docker with the NVIDIA runtime), the <code>docker run</code> line that starts it among them.</p>
   {%- call forms.action("worker.add", "Add the worker…") %}
   {{ forms.field("name", add_inputs["name"], hint="") }}
   <span class="muted small">1 to 32 characters from a-z, 0-9, _ and -, starting with a letter or digit.</span>
-  {{ forms.field("shared_folder", add_inputs["shared_folder"], hint="Absolute: the path at which this machine and the GPU machine both mount it.") }}
+  {{ forms.field("shared_folder", add_inputs["shared_folder"], hint="Absolute: the path at which this machine mounts it.") }}
   {%- endcall %}
   <div class="cli mt"><span>python sdp.py worker add <b>&lt;name&gt;</b> --shared-folder <b>&lt;path&gt;</b></span></div>
 </section>

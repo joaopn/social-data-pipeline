@@ -715,3 +715,30 @@ var sdpTabStore = {
     }
   });
 })();
+
+// The Run card of a source's page (`.runcard`): an item of its profile switch (`[data-run-pick]`, a link that reloads the page with that profile chosen) shows that profile's form in place instead, hides the others, and puts the link's address in the location bar, so that a reload keeps the choice. A click with a modifier key opens the link as the browser would.
+(function () {
+  document.addEventListener("click", function (event) {
+    var pick = event.target.closest ? event.target.closest("[data-run-pick]") : null;
+    var card = pick ? pick.closest(".runcard") : null;
+    if (!card || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) {
+      return;
+    }
+    event.preventDefault();
+    var profile = pick.getAttribute("data-run-pick");
+    card.querySelectorAll("[data-run-pick]").forEach(function (item) {
+      item.classList.toggle("on", item === pick);
+      if (item === pick) {
+        item.setAttribute("aria-current", "true");
+      } else {
+        item.removeAttribute("aria-current");
+      }
+    });
+    card.querySelectorAll("[data-run-form]").forEach(function (form) {
+      form.hidden = form.getAttribute("data-run-form") !== profile;
+    });
+    try {
+      history.replaceState(history.state, "", pick.getAttribute("href"));
+    } catch (error) {}
+  });
+})();

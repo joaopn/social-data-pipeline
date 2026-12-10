@@ -2,12 +2,10 @@
 
 [hidden] { display: none !important; }
 
-/* The mock-up's "Run a profile…" at the right of the tab bar: the frame's tab bar has no slot for a page's own button, so the button sits in the page and is placed over the bar's right end. */
-
 /* Unfinished files that no alive run writes (or whose run cannot be told): a muted warning, never an error. */
 .unfinished { color: var(--warn); opacity: .85; }
 
-/* Sources: the rail of sources and the chosen source */
+/* Sources: the rail of sources and the chosen source (the Add source and Reconfigure pages; the source page's own look is in its section at the end) */
 .srcwin { display: grid; grid-template-columns: 236px minmax(0, 1fr); flex: 1; min-height: 0; }
 .srcwin > * { min-height: 0; min-width: 0; }
 .rail { background: var(--surface); border-right: 1px solid var(--line); overflow: auto; padding: 10px 8px; display: flex; flex-direction: column; gap: 2px; }
@@ -15,12 +13,9 @@
 .srcbtn { display: flex; flex-direction: column; gap: 3px; padding: 8px 10px; border-radius: 6px; border: 1px solid transparent; color: var(--ink); text-align: left; }
 .srcbtn:hover { background: var(--surface-2); text-decoration: none; }
 .srcbtn.on { background: var(--accent-soft); border-color: var(--line-2); }
-.mini { display: flex; gap: 3px; }
-.mini i { width: 14px; height: 5px; border-radius: 2px; background: var(--surface-3); }
-.mini i.s { background: var(--muted); } .mini i.r { background: var(--accent); }
 .pane { padding: 18px 22px 40px; }
 .pane > h1 { margin-bottom: 0; }
-@media (max-width: 900px) { .srcwin { grid-template-columns: 64px minmax(0, 1fr); } .srcbtn .small, .srcbtn .mini, .rail h4 { display: none; } .srcbtn b { overflow: hidden; text-overflow: ellipsis; } }
+@media (max-width: 900px) { .srcwin { grid-template-columns: 64px minmax(0, 1fr); } .srcbtn .small, .rail h4 { display: none; } .srcbtn b { overflow: hidden; text-overflow: ellipsis; } }
 /* A source's execution graph (_graph.html, the graph mock-up of 2026-12-09): an SVG drawn from attributes computed in Python, its look here. A node is a link: its box, its name and state icon, a line of what it does, its kind's chip, its figure and its bar. */
 .gcard { padding: 14px 16px; }
 .hf-download + .gcard { margin-top: 20px; }
@@ -67,18 +62,12 @@
 .gkey.gpu { background: color-mix(in srgb, var(--serious) 22%, transparent); color: var(--ink); }
 .gkey.files { background: none; border: 1px solid var(--line-2); }
 .gkey.worker { background: var(--accent-soft); color: var(--ink); border: 1px solid var(--accent); }
-.gdetail { max-width: 900px; padding: 14px 16px; }
-.gdetail h2 { margin: 0; }
-.gdetail .kv dd { overflow-wrap: anywhere; }
 .forms { margin-top: 10px; }
-.runform { scroll-margin-top: 12px; }
-.runform:target .action-form { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
 .action-form h3 { font-size: 12.5px; }
 .action-form input[type="text"], .action-form input[type="password"], .action-form select { width: 100%; }
 .action-form.inline { display: inline-flex; padding: 0; border: 0; background: none; min-width: 0; }
 .errlog + .errlog { margin-top: 22px; }
 .errlog .log { white-space: pre-wrap; overflow-wrap: anywhere; }
-table.detail td, table.detail th { font-size: 12px; }
 
 /* Databases and System */
 .tabs-h { margin-left: 10px; }
@@ -175,8 +164,6 @@ ul.writes { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: 
 .gsvg .plan .gbox { fill: var(--surface-2); stroke-dasharray: 4 3; }
 .gsvg .plan .gicon { fill: var(--accent); }
 @media (max-width: 1100px) { .wiz { grid-template-columns: minmax(0, 1fr); } .wiz-side { position: static; } }
-/* The ml run form: no rebuild box while a GPU worker is chosen in "Run on" (the worker builds its GPU image itself; `run.start` refuses the two together). */
-.runform:has(select[name="worker"] option:checked:not([value=""])) .build-box { display: none; }
 
 /* A confirm page's text that is a list of short items (`actions.worker_add_sentence`), and a line with its Copy button (the Workers tab's start lines, the outcome of Add a worker). */
 ul.notice.bullets { padding-left: 28px; display: flex; flex-direction: column; gap: 4px; }
@@ -255,3 +242,68 @@ section > .ov-badges { margin-top: 0; }
 .ov-line .sub { display: block; color: var(--muted); font-size: 11.5px; }
 .ov-line .right { margin-left: auto; color: var(--muted); font-size: 12px; }
 .ov-line > .btn { flex: none; }
+
+/* ── The source page (source.html, the approved mock-up's variant A): a narrower rail of compact rows (a dot, the name, "N profiles · size" under it), the header with its buttons, the strip of five figures, the chip tabs; under the graph the Run card (a switch of profiles, one form per profile, the chosen one shown) beside the selected step's card; Files & loads as two cards of compact tables. ── */
+.srcpage { grid-template-columns: 210px minmax(0, 1fr); }
+.srcpage .rail-h { display: flex; align-items: center; padding: 4px 8px 8px; }
+.srcpage .rail-h a { margin-left: auto; }
+.srow { display: grid; grid-template-columns: 10px minmax(0, 1fr); column-gap: 8px; align-items: center; padding: 7px 8px; border-radius: 6px; border: 1px solid transparent; color: var(--ink); }
+.srow:hover { background: var(--surface-2); text-decoration: none; }
+.srow.on { background: var(--accent-soft); border-color: var(--line-2); }
+.srow b { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.srow .sub { grid-column: 2; color: var(--muted); font-size: 12px; }
+.shead { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.shead h1 { font-size: 22px; }
+.shead > .right { gap: 8px; }
+.sstats { display: flex; margin-top: 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.sstat { flex: 1; min-width: 0; padding: 9px 14px; border-left: 1px solid var(--line); }
+.sstat:first-child { border-left: 0; }
+.sstat small { display: block; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .5px; }
+.sstat b { font-size: 17px; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sstat b.bad { color: var(--crit); } .sstat b.run { color: var(--accent); }
+.pane > .stabs { margin: 16px 0 14px; }
+.pane > .stabs + * { margin-top: 0; }
+.slower { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 14px; margin-top: 14px; align-items: start; }
+.slower > .card { padding: 14px 16px; }
+@media (max-width: 1100px) { .slower { grid-template-columns: minmax(0, 1fr); } }
+.runcard { scroll-margin-top: 12px; }
+.rc-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--line-2); border-radius: 8px; overflow: hidden; }
+.seg a { display: flex; gap: 6px; align-items: center; padding: 6px 11px; border-left: 1px solid var(--line-2); color: var(--ink-2); font: 12.5px var(--mono); }
+.seg a:first-child { border-left: 0; }
+.seg a:hover { background: var(--surface-2); text-decoration: none; }
+.seg a.on { background: var(--accent); color: var(--accent-ink); }
+.seg i { font-style: normal; font-size: 10px; }
+.seg i.done { color: var(--good); } .seg i.run { color: var(--accent); } .seg i.fail { color: var(--crit); } .seg i.queued { color: var(--warn); }
+.seg a.on i { color: var(--accent-ink); }
+/* One profile's form: the what, the fields three to a row, the boxes on one line, then a line across and the command beside the Run button. */
+.rc-form .action-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 10px; align-items: center; border: 0; padding: 0; background: none; min-width: 0; }
+.rc-form .action-form > * { grid-column: 1 / -1; }
+.rc-form .action-form > .cli, .rc-form .action-form > button { grid-column: auto; }
+.rc-what { color: var(--muted); font-size: 12.5px; margin-top: 10px; }
+.rc-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 12px; align-items: start; }
+.rc-fields:empty { display: none; }
+.rc-fields input, .rc-fields select { width: 100%; }
+.rc-fields .hint { color: var(--muted); font-size: 11px; }
+.rc-form .action-form > p.small { margin-top: 8px; }
+.rc-checks { display: flex; gap: 18px; flex-wrap: wrap; margin-top: 12px; font-size: 13px; color: var(--ink-2); }
+.rc-checks label { display: flex; gap: 6px; align-items: center; }
+.rc-line { border-top: 1px solid var(--line); margin-top: 14px; height: 12px; }
+.rc-form .action-form > .cli { margin: 0; }
+@media (max-width: 800px) { .rc-fields { grid-template-columns: minmax(0, 1fr); } }
+/* The ml form: no rebuild box while a GPU worker is chosen in "Run on" (the worker builds its GPU image itself; `run.start` refuses the two together). */
+.rc-form:has(select[name="worker"] option:checked:not([value=""])) .build-box { display: none; }
+.stepcard h3 { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.stepcard .kv dd { overflow-wrap: anywhere; }
+.stwo { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 14px; align-items: start; }
+.stwo > .card { padding: 14px 16px; min-width: 0; overflow-x: auto; }
+.stwo h3 { margin-bottom: 8px; }
+table.matrix td { vertical-align: top; }
+table.matrix .nw { white-space: nowrap; }
+table.matrix th, table.matrix td { padding-left: 8px; padding-right: 8px; }
+table.matrix td[rowspan] { vertical-align: middle; }
+table.matrix td.mono > span { display: block; font-family: var(--sans); margin-top: 2px; overflow-wrap: anywhere; }
+table.matrix td.n b { display: block; font-size: 14px; }
+table.matrix td.n span { display: block; color: var(--muted); font-size: 11.5px; }
+table.matrix td.n span.unfinished { color: var(--warn); }
+table.matrix td.bad b { color: var(--crit); }

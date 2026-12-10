@@ -129,7 +129,7 @@ def load_figure(status, profile):
 
 
 def source_progress_block(result, writing):
-    """`found`, `warnings`, `not_readable`, `stages` (each with `stage`, `path`, `not_readable` and `data_types`: `data_type`, `state` as text, `unfinished` (True when that text names files a run left unfinished, or whose run cannot be told), `newest`) and `output` from a `source.progress` answer for one source. `writing(profile)` says whether a run may be writing that stage's files now (`overview.writing_of`): the `.temp` files of a stage are "being written" only then. Raises ShapeError."""
+    """`found`, `warnings`, `not_readable`, `stages` (each with `stage`, `path`, `not_readable` and `data_types`: `data_type`, `state` as text, `count` (the finished files as text, None when not counted) and `note` (the rest of `state`, or None), `unfinished` (True when that text names files a run left unfinished, or whose run cannot be told), `newest`, and its parts `newest_name` and `newest_when`) and `output` from a `source.progress` answer for one source. `writing(profile)` says whether a run may be writing that stage's files now (`overview.writing_of`): the `.temp` files of a stage are "being written" only then. Raises ShapeError."""
     entry, warnings = _one_source(result)
     block = {"found": entry["found"], "warnings": warnings, "not_readable": value_text(entry["not_readable"]) if entry.get("not_readable") else None, "stages": [], "output": None}
     for stage in _list(entry.get("stages", [])):
@@ -139,23 +139,27 @@ def source_progress_block(result, writing):
         for item in _list(stage.get("data_types", [])):
             _dict(item)
             unfinished = False
+            finished, note = None, None
             if item.get("not_readable"):
-                state = "not readable (" + value_text(item["not_readable"]) + ")"
+                state = note = "not readable (" + value_text(item["not_readable"]) + ")"
             elif item.get("exists") is not True:
-                state = "no folder yet"
+                state = note = "no folder yet"
             else:
-                state = value_text(item.get("finished")) + " finished"
+                finished = value_text(item.get("finished"))
+                state = finished + " finished"
                 count = item.get("being_written")
                 if count:
                     written = writing(profile) if profile else None
                     shown = count if isinstance(count, int) and not isinstance(count, bool) and count > 0 else value_text(count)
-                    state += ", " + unfinished_words(shown, written)
+                    note = unfinished_words(shown, written)
+                    state += ", " + note
                     unfinished = written is not True
             newest = item.get("newest")
-            newest_text = None
+            newest_text = newest_name = newest_when = None
             if isinstance(newest, dict):
-                newest_text = value_text(newest.get("name")) + " (" + value_text(newest.get("modified")) + ")"
-            items.append({"data_type": value_text(item.get("data_type")), "state": state, "unfinished": unfinished, "newest": newest_text})
+                newest_name, newest_when = value_text(newest.get("name")), value_text(newest.get("modified"))
+                newest_text = newest_name + " (" + newest_when + ")"
+            items.append({"data_type": value_text(item.get("data_type")), "state": state, "count": finished, "note": note, "unfinished": unfinished, "newest": newest_text, "newest_name": newest_name, "newest_when": newest_when})
         block["stages"].append({"stage": value_text(stage.get("stage")), "path": value_text(stage.get("path")), "not_readable": value_text(stage["not_readable"]) if stage.get("not_readable") else None, "data_types": items})
     output = entry.get("output")
     if isinstance(output, dict):

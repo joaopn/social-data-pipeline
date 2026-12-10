@@ -1,11 +1,11 @@
-{#- The Sources tab, as the mock-up draws it: the rail of sources on the left, the chosen source on the right (its header with "Remove…", the chip tabs Graph, Configuration and Errors as links `?tab=`, every tab rendered and the others hidden). The Graph tab is the execution graph (`_graph.html`) with the selected step's details, then the files per stage, the loads and the run forms (the `ml` form with "Run on" its GPU workers when any was added, `workers`). `/sources` shows the first source with a plain name, or an empty state. -#}
+{#- The Sources tab, as the approved mock-up (variant A) draws it: the rail of sources on the left (a dot and the name, "N profiles" under it; each size and the dot of failed loads come from `GET /sources/_rail` once the page has loaded), the chosen source on the right: its header (Run…, Reconfigure…, Remove…), the strip of its figures, and the chip tabs Pipeline, Files & loads, Configuration and Errors as links `?tab=` (every tab rendered, the others hidden). Pipeline is the execution graph (`_graph.html`), then the Run card (one form per profile that can be run, `run_forms`, the chosen one shown: `run_chosen`) beside the selected step's details (`graph.selected`). Files & loads holds the finished files per stage and data type and the loads per database. `/sources` shows the first source with a plain name, or an empty state. -#}
 {% extends "frame.html" %}
 {% import "_forms.html" as forms with context %}
 
 {% block shell %}
-<div class="srcwin">
+<div class="srcwin srcpage">
 <aside class="rail" aria-label="Sources">
-  <h4>Sources</h4>
+  <div class="rail-h"><h4>Sources</h4><a class="btn ghost sm" href="/add-source" title="Add source">+ Add</a></div>
   {%- if not block.ok %}
   {%- include "_failure.html" %}
   {%- elif not rail %}
@@ -13,15 +13,16 @@
   {%- endif %}
   {%- for row in rail %}
   {%- if row.href %}
-  <a class="srcbtn{{ ' on' if row.name == source_name else '' }}" href="{{ row.href }}"{% if row.name == source_name %} aria-current="page"{% endif %}>
+  <a class="srow{{ ' on' if row.name == source_name else '' }}" href="{{ row.href }}"{% if row.name == source_name %} aria-current="page"{% endif %}>
   {%- else %}
-  <span class="srcbtn">
+  <span class="srow">
   {%- endif %}
-    <b>{{ row.name }}</b><span class="small muted">{{ row.set_up }} of {{ row.cells | length }} profiles set up</span>
-    <span class="mini">{% for cell in row.cells %}<i class="{{ {'run': 'r', 'setup': 's', 'none': ''}[cell.state] }}" title="{{ cell.profile }}: {{ {'run': 'running', 'setup': 'set up', 'none': 'not set up'}[cell.state] }}"></i>{% endfor %}</span>
+    <span class="dot{{ ' run' if row.running }}"{% if row.key %} id="rd-{{ row.key }}"{% endif %}{% if row.running %} title="running"{% endif %}></span><b>{{ row.name }}</b><span class="sub"{% if row.key %} id="rs-{{ row.key }}"{% endif %}>{{ row.profiles }}</span>
   {%- if row.href %}</a>{% else %}</span>{% endif %}
   {%- endfor %}
-  <a class="btn sm add-source" href="/add-source">+ Add source</a>
+  {%- if rail | selectattr("key") | list %}
+  <span hx-get="/sources/_rail" hx-trigger="load" hx-swap="outerHTML"></span>
+  {%- endif %}
 </aside>
 <main class="main pane">
 {%- if source_name is none %}
@@ -30,13 +31,18 @@
 {%- else %}
 {%- set status = source_status %}
 {%- set known = status.ok and status.found %}
-<div class="row wrap">
+{%- set keep_step = "&step=" ~ step if step else "" %}
+<div class="shead">
   <h1>{{ source_name }}</h1>
   {%- if known %}
-  <span class="tag">{{ status.platform }}</span>
-  <span class="muted small">{{ status.data_types | join(", ") or "no data types" }} · {{ status.profiles | length }} profile{{ "s" if status.profiles | length != 1 }} set up</span>
+  <span class="tag">{{ platform_titles.get(status.platform, status.platform) }}</span>
+  <span class="muted small">{{ status.data_types | join(" · ") or "no data types" }}</span>
   {%- endif %}
-  <span class="right row">{{ forms.button("source.remove", "Remove…", {"name": source_name}, "danger", "Remove this source") }}</span>
+  <span class="right row">
+    {%- if run_forms %}<a class="btn sm primary" href="/sources/{{ source_name }}?tab=graph{{ keep_step }}{{ '&run=' ~ run_chosen if run_chosen }}#run">Run…</a>{% endif %}
+    {%- if known %}<form method="post" action="/sources/{{ source_name }}/reconfigure" class="inline-form">{{ forms.token() }}<button type="submit" class="btn sm">Reconfigure…</button></form>{% endif %}
+    {{ forms.button("source.remove", "Remove…", {"name": source_name}, "danger", "Remove this source") }}
+  </span>
 </div>
 {%- if not status.ok %}
 <div class="mt">{% with block = status %}{% include "_failure.html" %}{% endwith %}</div>
@@ -49,13 +55,21 @@
 {%- endif %}
 {%- endif %}
 
-<nav class="subtabs mt" aria-label="Source">
-  {%- for key, label in (("graph", "Graph"), ("configuration", "Configuration"), ("errors", "Errors")) %}
+<div class="sstats">
+  <div class="sstat"><small>On disk</small><b{% if stats.size %} title="{{ stats.size.title }}"{% endif %}>{{ stats.size.text if stats.size else "–" }}</b></div>
+  <div class="sstat"><small>Dump files</small><b>{{ "–" if stats.dumps is none else stats.dumps }}</b></div>
+  <div class="sstat"><small>Profiles</small><b>{{ "–" if stats.profiles is none else stats.profiles }}</b></div>
+  <div class="sstat"><small>Running</small><b{% if stats.running %} class="run"{% endif %}>{{ stats.running or "–" }}</b></div>
+  <div class="sstat"><small>Failed loads</small><b{% if stats.failed %} class="bad"{% endif %}>{{ "–" if stats.failed is none else stats.failed }}</b></div>
+</div>
+
+<nav class="subtabs stabs" aria-label="Source">
+  {%- for key, label in (("graph", "Pipeline"), ("files", "Files & loads"), ("configuration", "Configuration"), ("errors", "Errors")) %}
   <a class="chipbtn{{ ' on' if key == tab else '' }}" href="/sources/{{ source_name }}?tab={{ key }}"{% if key == tab %} aria-current="page"{% endif %}>{{ label }}{% if key == "errors" and failed_files %} ({{ failed_files }}){% endif %}</a>
   {%- endfor %}
 </nav>
 
-<div class="mt-l"{% if tab != "graph" %} hidden{% endif %}>
+<div{% if tab != "graph" %} hidden{% endif %}>
   {%- if known and status.hf_dataset and not status.hf_downloaded %}
   <form method="post" action="/pending" class="action-form card hf-download">
     {{ forms.token() }}
@@ -69,9 +83,124 @@
   </form>
   {%- endif %}
   {%- set edit_graph = "/sources/" ~ source_name ~ "/reconfigure" %}
+  {%- set legend_states = true %}
   {%- include "_graph.html" %}
 
-  <section class="mt-l" aria-labelledby="progress-title">
+  <div class="slower">
+  {#- The Run card: one item per profile that can be run (a link that reloads the page with it chosen; app.js switches in place), then one form per profile in the same layout, only the chosen one shown. The ml form's "Run on" (`run.start`'s worker) is offered when GPU workers were added: a worker builds its GPU image itself, so the rebuild box goes while one is chosen (manage.css), and the table refuses the two together. #}
+  <section class="card runcard" id="run" aria-labelledby="run-title">
+    <div class="rc-head"><h3 id="run-title">Run</h3>
+    {%- if run_forms %}
+    <nav class="seg" aria-label="Profile to run">
+      {%- for form in run_forms %}
+      <a class="{{ 'on' if form.profile == run_chosen }}" href="{{ form.href }}" data-run-pick="{{ form.profile }}"{% if form.profile == run_chosen %} aria-current="true"{% endif %}>{% if form.icon %}<i class="{{ form.state }}" title="{{ step_words[form.state] }}">{{ form.icon }}</i>{% endif %}{{ form.profile }}</a>
+      {%- endfor %}
+    </nav>
+    {%- endif %}
+    </div>
+    {%- if run_forms is none %}
+    <p class="muted">Cannot be offered: the source's profiles are not known, because its ingestion state could not be read.</p>
+    {%- elif not run_forms %}
+    <p class="muted">The source has no profile that can be run.</p>
+    {%- endif %}
+    {%- for form in run_forms or [] %}
+    <div class="rc-form" id="run-{{ form.profile }}" data-run-form="{{ form.profile }}"{% if form.profile != run_chosen %} hidden{% endif %}>
+    {%- call forms.action("run.start", "Run " ~ form.profile, {"profile": form.profile, "source": source_name}) %}
+    <p class="rc-what">{{ form.what }}</p>
+    {%- set offer_workers = "worker" in form.inputs and workers.ok and workers.rows %}
+    <div class="rc-fields">
+      {%- if offer_workers %}
+      <label class="f">Run on
+        <select name="worker">
+          <option value="" selected>this machine</option>
+          {%- for worker in workers.rows if worker.raw_name %}
+          <option value="{{ worker.raw_name }}">GPU worker {{ worker.name }}</option>
+          {%- endfor %}
+        </select>
+      </label>
+      {%- endif %}
+      {%- if "filter" in form.inputs %}
+      <label class="f">Files
+        <input type="text" name="filter" maxlength="128" autocomplete="off" placeholder="all files · e.g. RS_2024-*">
+        <span class="hint">only the files whose id matches</span>
+      </label>
+      {%- endif %}
+      {%- if "classifier" in form.inputs %}
+      <label class="f">Classifier
+        {%- if form.classifiers is none %}
+        <input type="text" name="classifier" maxlength="64" autocomplete="off" placeholder="all classifiers">
+        <span class="hint">only this classifier</span>
+        {%- else %}
+        <select name="classifier">
+          <option value=""{% if not form.preset %} selected{% endif %}>All classifiers</option>
+          {%- for name in form.classifiers %}
+          <option value="{{ name }}"{% if name == form.preset %} selected{% endif %}>{{ name }}</option>
+          {%- endfor %}
+        </select>
+        {%- endif %}
+      </label>
+      {%- endif %}
+      {%- if "admin_password" in form.inputs %}
+      <label class="f">Database admin password
+        <input type="password" name="admin_password" autocomplete="off" maxlength="1024" placeholder="only with authentication on">
+        <span class="hint">{% if db_password_kept %}one is kept for this session: used when empty{% else %}none kept for this session{% endif %}</span>
+      </label>
+      {%- endif %}
+    </div>
+    {%- if "worker" in form.inputs and not workers.ok %}
+    <p class="muted small">The GPU workers could not be read, so this form runs on this machine: {{ workers.sentence }}</p>
+    {%- endif %}
+    <div class="rc-checks">
+      {%- if "build" in form.inputs %}
+      <label class="build-box"><input type="checkbox" name="build" value="yes"> Rebuild the image first{% if offer_workers %} <span class="muted small">(this machine only)</span>{% endif %}</label>
+      {%- endif %}
+      {%- if "skip_lingua_files" in form.inputs %}
+      <label><input type="checkbox" name="skip_lingua_files" value="yes"> Also skip files that already have a lingua output</label>
+      {%- endif %}
+    </div>
+    <div class="rc-line"></div>
+    <div class="cli"><span>python sdp.py run <b>{{ form.profile }}</b> --source {{ source_name }}</span></div>
+    {%- endcall %}
+    </div>
+    {%- endfor %}
+  </section>
+
+  <section class="card stepcard" aria-label="The selected step">
+  {%- set d = graph.selected %}
+  {%- if d %}
+    <div class="row"><h3 id="step-title"><span class="mono">{{ d.label }}</span><span class="gkey {{ d.kind }}">{{ {"files": "files", "cpu": "CPU", "gpu": "GPU", "db": "DB"}[d.kind] }}</span><span class="muted small">{{ d.description }}</span></h3><a class="btn ghost sm right" href="/sources/{{ source_name }}?tab=graph" aria-label="Close the details">✕</a></div>
+    <dl class="kv">
+      <dt>State</dt><dd>{{ d.icon }} {{ d.word }}{% if d.figure %} · {{ d.figure }}{% endif %}</dd>
+      {%- if d.get("worker") %}
+      <dt>Runs on</dt><dd>GPU worker <span class="gkey worker">{{ d.worker }}</span></dd>
+      {%- endif %}
+      <dt>Figures</dt><dd>{{ d.line }}{% if d.title and d.kind == "db" %} <span class="small muted">(state files: {{ d.title }})</span>{% endif %}{% if d.note %}<br><span class="small {{ 'unfinished' if d.note.warn else 'muted' }}">{{ d.note.text }}</span>{% endif %}</dd>
+      {%- if d.folder %}
+      <dt>Folder</dt><dd class="mono">{{ d.folder }}</dd>
+      {%- endif %}
+      {%- if d.profile %}
+      <dt>Reads</dt><dd class="mono">{{ d.reads | join(", ") if d.reads else "–" }}</dd>
+      {%- endif %}
+    </dl>
+    {%- if d.run_href or d.errors %}
+    <div class="row wrap">
+      {%- if d.run_href %}<a class="btn sm primary" href="{{ d.run_href }}">Follow the run</a>{% endif %}
+      {%- if d.errors %}<a class="btn sm" href="/sources/{{ source_name }}?tab=errors">Errors</a>{% endif %}
+    </div>
+    {%- endif %}
+    {%- if d.command %}
+    <div class="cli"><span>{{ d.command }}</span></div>
+    {%- endif %}
+  {%- else %}
+    <p class="muted small">Click a step in the graph for its details.</p>
+  {%- endif %}
+  </section>
+  </div>
+</div>
+
+<div{% if tab != "files" %} hidden{% endif %}>
+  <div class="stwo">
+  <section class="card" aria-labelledby="progress-title">
   <h3 id="progress-title">Finished files per stage</h3>
   {%- with block = progress %}
   {%- if not block.ok %}
@@ -85,18 +214,21 @@
   {%- elif not block.found %}
   <p class="muted">The source has no readable configuration.</p>
   {%- else %}
-  <table class="t detail">
-    <thead><tr><th scope="col">Stage</th><th scope="col">Data type</th><th scope="col">Files</th><th scope="col">Newest finished file</th></tr></thead>
+  <table class="t matrix">
+    <thead><tr><th scope="col">Stage</th>{% for column in files.columns %}<th scope="col">{{ column }}</th>{% endfor %}</tr></thead>
     <tbody>
-      {%- for stage in block.stages %}
-      {%- if stage.not_readable %}
-      <tr><td class="mono">{{ stage.stage }}</td><td colspan="3">Not readable: {{ stage.not_readable }}</td></tr>
-      {%- elif not stage.data_types %}
-      <tr><td class="mono">{{ stage.stage }}</td><td colspan="3" class="muted">No data types configured.</td></tr>
-      {%- endif %}
-      {%- for item in stage.data_types %}
-      <tr><td class="mono">{{ stage.stage }}{% if loop.first %}<div class="small muted">{{ stage.path }}</div>{% endif %}</td><td>{{ item.data_type }}</td><td{% if item.unfinished %} class="unfinished"{% endif %}>{{ item.state }}</td><td>{{ item.newest or "-" }}</td></tr>
+      {%- for row in files.rows %}
+      <tr><td class="mono">{{ row.stage }}<span class="small muted">{{ row.path }}</span></td>
+      {%- if row.not_readable %}
+      <td colspan="{{ files.columns | length or 1 }}">Not readable: {{ row.not_readable }}</td>
+      {%- elif row.empty %}
+      <td colspan="{{ files.columns | length or 1 }}" class="muted">No data types configured.</td>
+      {%- else %}
+      {%- for cell in row.cells %}
+      <td class="n">{% for item in cell %}{% if item.count is not none %}<b>{{ item.count }}</b>{% endif %}{% if item.note %}<span class="{{ 'unfinished' if item.unfinished else 'muted' }}">{{ item.note }}</span>{% endif %}{% if item.newest_name %}<span class="nw">newest {{ item.newest_name }}</span><span class="nw"{% if item.when.title %} title="{{ item.when.title }}"{% endif %}>{{ item.when.text }}</span>{% endif %}{% else %}<span>–</span>{% endfor %}</td>
       {%- endfor %}
+      {%- endif %}
+      </tr>
       {%- endfor %}
     </tbody>
   </table>
@@ -108,84 +240,29 @@
   {%- endwith %}
   </section>
 
-  {%- if known and status.ingestion %}
-  <section class="mt-l" aria-labelledby="loads-title">
+  {%- if loads.views %}
+  <section class="card" aria-labelledby="loads-title">
   <h3 id="loads-title">Loads into the databases</h3>
-  {%- for view in status.ingestion %}
-  <h4 class="mt">{{ view.name }} ingestion</h4>
-  {%- if not view.has_state_files %}
-  <p class="muted">No data yet.</p>
-  {%- elif not view.entries %}
-  <p class="muted">The state files cannot be read.</p>
-  {%- else %}
-  <table class="t detail">
-    <thead><tr><th scope="col">State file</th><th scope="col">Files loaded</th><th scope="col">Latest</th><th scope="col">In progress</th><th scope="col">Failed</th><th scope="col">Updated</th></tr></thead>
+  <table class="t matrix">
+    <thead><tr><th scope="col">Database</th><th scope="col">Data</th><th scope="col">Loaded</th><th scope="col">Failed</th><th scope="col">Latest</th><th scope="col">Updated</th></tr></thead>
     <tbody>
+      {%- for view in loads.views %}
+      {%- if view.note %}
+      <tr><td>{{ view.name }}</td><td colspan="5" class="muted">{{ view.note }}</td></tr>
+      {%- endif %}
       {%- for entry in view.entries %}
-      <tr><td>{{ entry.label }}</td><td>{{ entry.count }}</td><td>{{ entry.latest }}</td><td>{{ entry.in_progress }}</td><td>{{ entry.failed_count }}</td><td>{{ entry.last_updated }}</td></tr>
+      <tr>{% if loop.first %}<td rowspan="{{ view.entries | length }}">{{ view.name }}</td>{% endif %}<td>{{ entry.label }}</td><td>{{ entry.count }}</td><td{% if entry.bad %} class="bad"{% endif %}>{% if entry.bad %}<b>{{ entry.failed_count }}</b>{% else %}{{ entry.failed_count }}{% endif %}</td><td class="nw">{{ entry.latest }}</td><td class="nw"{% if entry.updated.title %} title="{{ entry.updated.title }}"{% endif %}>{{ entry.updated.text }}</td></tr>
+      {%- endfor %}
       {%- endfor %}
     </tbody>
   </table>
-  {%- endif %}
-  {%- endfor %}
+  <p class="small muted">In progress: {{ loads.in_progress | join(" · ") if loads.in_progress else "none" }}.</p>
   </section>
   {%- endif %}
-
-  <section class="mt-l" aria-labelledby="run-title">
-  <h3 id="run-title">Run a profile</h3>
-  {%- if run_forms is none %}
-  <p class="muted">Cannot be offered: the source's profiles are not known, because its ingestion state could not be read.</p>
-  {%- elif not run_forms %}
-  <p class="muted">The source has no profile that can be run.</p>
-  {%- else %}
-  <p class="muted small">Each form makes a pending action: the next page shows the command and asks you to confirm it.</p>
-  <div class="forms">
-  {%- for form in run_forms %}
-  <div class="runform" id="run-{{ form.profile }}">
-  {%- call forms.action("run.start", "Run " ~ form.profile, {"profile": form.profile, "source": source_name}) %}
-  <h3 class="mono">{{ form.profile }}</h3>
-  {#- The ml form's "Run on" (`run.start`'s worker), offered when GPU workers were added: a worker builds its GPU image itself, so the rebuild box goes while one is chosen (manage.css), and the table refuses the two together. #}
-  {%- set offer_workers = "worker" in form.inputs and workers.ok and workers.rows %}
-  {%- if offer_workers %}
-  <label class="f">Run on
-    <select name="worker">
-      <option value="" selected>this machine</option>
-      {%- for worker in workers.rows if worker.raw_name %}
-      <option value="{{ worker.raw_name }}">the GPU worker {{ worker.name }}</option>
-      {%- endfor %}
-    </select>
-  </label>
-  {%- elif "worker" in form.inputs and not workers.ok %}
-  <p class="muted small">The GPU workers could not be read, so this form runs on this machine: {{ workers.sentence }}</p>
-  {%- endif %}
-  {%- if "build" in form.inputs %}
-  <label class="build-box"><input type="checkbox" name="build" value="yes"> Rebuild the image first{% if offer_workers %} <span class="muted small">(this machine only: a GPU worker builds its own)</span>{% endif %}</label>
-  {%- endif %}
-  {%- if "filter" in form.inputs %}
-  <label class="f">Only the files whose id matches <span class="muted">(optional, e.g. RS_2024-*)</span>
-    <input type="text" name="filter" maxlength="128" autocomplete="off">
-  </label>
-  {%- endif %}
-  {%- if "skip_lingua_files" in form.inputs %}
-  <label><input type="checkbox" name="skip_lingua_files" value="yes"> Also skip files that already have a lingua output</label>
-  {%- endif %}
-  {%- if "classifier" in form.inputs %}
-  <label class="f">Only this classifier <span class="muted">(optional)</span>
-    <input type="text" name="classifier" maxlength="64" autocomplete="off">
-  </label>
-  {%- endif %}
-  {%- if "admin_password" in form.inputs %}
-  {{ forms.admin_password(db_password_kept) }}
-  {%- endif %}
-  {%- endcall %}
   </div>
-  {%- endfor %}
-  </div>
-  {%- endif %}
-  </section>
 </div>
 
-<div class="mt-l"{% if tab != "configuration" %} hidden{% endif %}>
+<div{% if tab != "configuration" %} hidden{% endif %}>
   {%- if known %}
   <div class="card narrow">
   <dl class="kv">
@@ -208,7 +285,7 @@
   {%- endif %}
 </div>
 
-<div class="mt-l"{% if tab != "errors" %} hidden{% endif %}>
+<div{% if tab != "errors" %} hidden{% endif %}>
   {%- if not error_logs %}
   <p class="muted">{% if source_status.ok %}The source has no profile with an error log (postgres_ingest, postgres_ml, mongo_ingest).{% else %}Cannot be shown: the source's profiles are not known, because its ingestion state could not be read.{% endif %}</p>
   {%- endif %}

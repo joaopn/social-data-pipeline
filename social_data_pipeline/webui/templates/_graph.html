@@ -1,4 +1,4 @@
-{#- A source's execution graph (`management.graph_model`, or `setup_source.graph_model` for the Add source wizard): an SVG whose geometry is attributes computed in Python (`graph.layout`) and whose look is classes (manage.css), the column headings, the edges under the nodes, each node a link to the source's page with it selected (a node whose state has no `href`, as in the wizard, is no link); then the legend and the selected step's details. A classifier step running on a GPU worker (its state's `worker`) carries the worker's name: a chip after its kind's, or, compact, a label before its bar. Takes `graph` (with an optional `caption`) and `source_name`; with `edit_graph` (the source page's Reconfigure address) the card's heading has Edit the graph…; and `compact` (the Overview's graph of a source, laid out with `graph.COMPACT`): the SVG alone, without headings, each node one line (state, name, figure) over its bar, without description or chips. -#}
+{#- A source's execution graph (`management.graph_model`, or `setup_source.graph_model` for the Add source wizard): an SVG whose geometry is attributes computed in Python (`graph.layout`) and whose look is classes (manage.css), the column headings, the edges under the nodes, each node a link to the source's page with it selected (a node whose state has no `href`, as in the wizard, is no link); then the legend (with `legend_states`, the source page's, also the states and what a figure is). A classifier step running on a GPU worker (its state's `worker`) carries the worker's name: a chip after its kind's, or, compact, a label before its bar. Takes `graph` (with an optional `caption`) and `source_name`; with `edit_graph` (the source page's Reconfigure address) the card's heading has Edit the graph…; and `compact` (the Overview's graph of a source, laid out with `graph.COMPACT`): the SVG alone, without headings, each node one line (state, name, figure) over its bar, without description or chips. -#}
 {%- set compact = compact | default(false) %}
 {%- set g = graph.layout %}
 {%- set states = graph.states %}
@@ -73,35 +73,5 @@
   </div>
   {%- endif %}
 </div>
-<div class="legend2 mt"><span class="gkey files">files</span><span class="gkey cpu">CPU</span><span class="gkey gpu">GPU</span><span class="gkey db">DB</span>{% for worker in graph.get("workers") or [] %}<span><span class="gkey worker">{{ worker }}</span> running on that GPU worker</span>{% endfor %}<span>solid line: reads the files of the step before · dashed: loads into the table the step before made</span></div>
-{%- set d = graph.selected %}
-{%- if d %}
-<section class="card gdetail mt" aria-labelledby="step-title">
-  <div class="row"><h2 id="step-title" class="mono">{{ d.label }}</h2><span class="gkey {{ d.kind }}">{{ {"files": "files", "cpu": "CPU", "gpu": "GPU", "db": "DB"}[d.kind] }}</span><a class="btn ghost sm right" href="/sources/{{ source_name }}?tab=graph" aria-label="Close the details">✕</a></div>
-  <p class="small ink2">{{ d.description }}</p>
-  <dl class="kv mt">
-    <dt>State</dt><dd>{{ d.icon }} {{ d.word }}{% if d.figure %} · {{ d.figure }}{% endif %}</dd>
-    {%- if d.get("worker") %}
-    <dt>Runs on</dt><dd>the GPU worker <span class="gkey worker">{{ d.worker }}</span></dd>
-    {%- endif %}
-    <dt>Figures</dt><dd>{{ d.line }}{% if d.title and d.kind == "db" %} <span class="small muted">(state files: {{ d.title }})</span>{% endif %}{% if d.note %}<br><span class="small {{ 'unfinished' if d.note.warn else 'muted' }}">{{ d.note.text }}</span>{% endif %}</dd>
-    {%- if d.folder %}
-    <dt>Folder</dt><dd class="mono">{{ d.folder }}</dd>
-    {%- endif %}
-    {%- if d.profile %}
-    <dt>Reads</dt><dd class="mono">{{ d.reads | join(", ") if d.reads else "–" }}</dd>
-    {%- endif %}
-  </dl>
-  {%- if d.run_href or d.run_form or d.errors %}
-  <div class="row wrap mt">
-    {%- if d.run_href %}<a class="btn sm primary" href="{{ d.run_href }}">Follow the run</a>{% endif %}
-    {%- if d.run_form %}<a class="btn sm" href="#run-{{ d.profile }}">Run {{ d.profile }}…</a>{% endif %}
-    {%- if d.errors %}<a class="btn sm" href="/sources/{{ source_name }}?tab=errors">Errors</a>{% endif %}
-  </div>
-  {%- endif %}
-  {%- if d.command %}
-  <div class="cli mt"><span>{{ d.command }}</span></div>
-  {%- endif %}
-</section>
-{%- endif %}
+<div class="legend2 mt"><span class="gkey files">files</span><span class="gkey cpu">CPU</span><span class="gkey gpu">GPU</span><span class="gkey db">DB</span>{% for worker in graph.get("workers") or [] %}<span><span class="gkey worker">{{ worker }}</span> running on that GPU worker</span>{% endfor %}{% if legend_states | default(false) %}<span>✓ done</span><span>▶ running</span><span>✕ failed</span><span>… waiting</span><span>○ not run</span><span>N/M: files done / files of the steps before</span>{% endif %}<span>solid line: reads the files of the step before · dashed: loads into the table the step before made</span></div>
 {%- endif %}

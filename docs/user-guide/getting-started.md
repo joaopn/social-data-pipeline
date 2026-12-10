@@ -52,9 +52,9 @@ Open **Databases → Servers** and click **Start it now** on the card of a stopp
 
 ## Run the pipeline
 
-Open the source in **Sources** (or click **Run a profile…**) and stay on its **Graph** tab. Under the source's execution graph, each profile has a small form: run `parse`, then optionally `lingua` and `ml`, then the ingest profile of your database (`sr_ingest`, `mongo_ingest` or `postgres_ingest`). When the source has `lingua`, run it before the ingest: by default the ingest loads only lingua's output, so the language columns land in the main table.
+Open the source in **Sources** and click **Run…** in its header (or stay on its **Pipeline** tab). Under the source's execution graph, the **Run** card has one item per profile: pick one (or click its step in the graph), fill its few fields and click **Run <profile>**. Run `parse`, then optionally `lingua` and `ml`, then the ingest profile of your database (`sr_ingest`, `mongo_ingest` or `postgres_ingest`). When the source has `lingua`, run it before the ingest: by default the ingest loads only lingua's output, so the language columns land in the main table.
 
-![The reddit source's Graph tab: its files, parse and lingua done, and sr_ingest running into StarRocks](../assets/webui/source-pipeline.png)
+![The reddit source's Pipeline tab: its files, parse and lingua done, and sr_ingest running into StarRocks](../assets/webui/source-pipeline.png)
 
 Once a run is started, the outcome links to its run page, which follows the run's output as it goes. **Cancel this run** stops it. **Runs** lists every run.
 
@@ -62,7 +62,7 @@ Once a run is started, the outcome links to its run page, which follows the run'
 
 ## Keep an eye on it
 
-The **Overview** is the first page of the Management window. On top, one line per thing that wants you, such as ports open beyond this machine, services to restart and queries waiting for your approval. Below, each source is a badge with its platform, its size on disk, its dump files and data types, the state of each step and its failed loads; click a badge to unfold its execution graph (every step it has, with its state and its files; a step opens the source's Graph tab) and click again to fold it. The column at the right shows the runs alive, the state of the databases, the MCP servers and the scheduler, and the GPU workers.
+The **Overview** is the first page of the Management window. On top, one line per thing that wants you, such as ports open beyond this machine, services to restart and queries waiting for your approval. Below, each source is a badge with its platform, its size on disk, its dump files and data types, the state of each step and its failed loads; click a badge to unfold its execution graph (every step it has, with its state and its files; a step opens the source's Pipeline tab) and click again to fold it. The column at the right shows the runs alive, the state of the databases, the MCP servers and the scheduler, and the GPU workers.
 
 ![The Overview: alerts for open ports and three queries waiting, a badge per source with one unfolded to its execution graph, and the runs, services and GPU workers at the right](../assets/webui/overview.png)
 

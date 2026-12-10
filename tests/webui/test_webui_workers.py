@@ -82,7 +82,7 @@ def test_the_ml_form_posts_its_worker_and_never_a_rebuild_with_it(client, broker
     broker.answers["source.status"] = lambda fields: source_status(fields["name"], profiles=["parse", "ml"])
     broker.answers["worker.list"] = worker_list(a_worker())
     page = client.get("/sources/demo").text
-    forms = dict(re.findall(r'<div class="runform" id="run-(\w+)">(.*?)</div>', page, re.S))
+    forms = dict(re.findall(r'id="run-(\w+)" data-run-form="\w+"[^>]*>(.*?)</form>', page, re.S))
     assert '<select name="worker">' in forms["ml"] and '<option value="gpu-01">' in forms["ml"] and 'name="worker"' not in forms["parse"]
     # The source page never waits on a ping: its "Run on" needs the names only.
     assert [request["fields"] for request in broker.requests if request["verb"] == "worker.list"] == [{"ping": False}]

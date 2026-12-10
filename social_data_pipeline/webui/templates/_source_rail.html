@@ -1,0 +1,7 @@
+{#- The figures of the Sources page's rail (`GET /sources/_rail`, `management.read_rail`): nothing in the placeholder's place, and per source its dot (unless the runs could not be read and its loads did not fail: the page's dot stays) and its line "N profiles · size", out of band by the ids the page drew (`rd-`/`rs-` and the hex of the name). A row whose size was not read shows no size. -#}
+{%- for row in rows %}
+{%- if row.dot is not none %}
+<span class="dot{{ ' ' ~ row.dot if row.dot }}" id="rd-{{ row.key }}" hx-swap-oob="true"{% if row.dot %} title="{{ {'run': 'running', 'bad': 'failed loads'}[row.dot] }}"{% endif %}></span>
+{%- endif %}
+<span class="sub" id="rs-{{ row.key }}" hx-swap-oob="true"{% if row.size %} title="{{ row.size.title }}"{% endif %}>{{ row.profiles }}{% if row.size %} · {{ row.size.text }}{% endif %}</span>
+{%- endfor %}

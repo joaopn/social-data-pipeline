@@ -248,9 +248,9 @@ def test_the_command_shown_is_what_the_cli_parses():
 
 
 def test_add_source_is_offered_on_the_sources_page_and_in_the_tab_bar(client):
-    """Bug class: the wizard unreachable from the pages the mock-up puts it on (the Sources rail's "+ Add source", the tab bar's primary "Add source")."""
+    """Bug class: the wizard unreachable from the pages the mock-up puts it on (the Sources rail's "+ Add", the tab bar's primary "Add source")."""
     page = client.get("/sources").text
-    assert '<a class="btn sm add-source" href="/add-source">+ Add source</a>' in page
+    assert '<a class="btn ghost sm" href="/add-source" title="Add source">+ Add</a>' in page
     assert '<a class="btn sm primary" href="/add-source">Add source</a>' in page
     origin = client.get("/add-source")
     assert origin.status_code == 200 and "Reddit dumps" in origin.text and "Your own files" in origin.text

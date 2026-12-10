@@ -79,10 +79,10 @@ The worker writes why in the run's state, and the run ends with that sentence: a
 
 Before anything is written, `run ml --worker` on the main machine refuses a profile other than `ml`, `--build` (the worker builds its own GPU image) and `--skip-lingua-files`; a worker not added here; a source without `ml.yaml`, or whose `parsed/` or `output/` is not inside the shared folder, or whose `parsed/` does not exist; and, last, a worker that does not answer the ping or runs another SDP version.
 
-## Cancel and lost contact
+## Cancel and a silent worker
 
 - **Cancel.** Ctrl-C in the terminal, or **Cancel** on the run's page in the web UI, writes a cancel file. The worker stops the container with the interrupt signal (up to 30 seconds' grace) and reports the run cancelled; the main machine waits up to 90 seconds for that report. A second Ctrl-C stops waiting at once; the cancel file stays, so the worker still stops the run when it reads it. What the run wrote until then stays in `output/`.
-- **Lost contact.** When a run's log and state have not changed for 5 minutes, the main machine pings the worker; no answer ends the run there as "lost contact" (exit code 1). The worker may still finish the run: its outputs count, and a new run skips the files already classified.
+- **A silent worker.** When a run's log and state have not changed for 5 minutes, the main machine pings the worker. If it does not answer, the output says so once and the run is still followed: it ends only when the worker reports its end, or when you cancel it.
 - **One run at a time.** A worker takes one task at a time, oldest first. A run sent while it is busy waits, and the output says so.
 - **The worker restarts.** If the worker container stops during a run, the classifier container keeps running; when the worker starts again it follows that container again rather than starting the run twice.
 

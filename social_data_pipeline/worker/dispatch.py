@@ -37,7 +37,7 @@ SNAPSHOT_FILES = (
 )
 SNAPSHOT_FILE_MAX_BYTES = 4 * 1024 * 1024
 
-# The follower's exit codes besides the run's own: the worker refused or failed it, or contact was lost; the run was cancelled (as a shell reports Ctrl-C).
+# The follower's exit codes besides the run's own: the worker refused or failed it; the run was cancelled (as a shell reports Ctrl-C).
 EXIT_FAILED = 1
 EXIT_CANCELLED = 130
 LOG_PIECE_BYTES = 65536
@@ -250,15 +250,20 @@ _STATE_TEXT = {
 
 
 def _copy_log(folder, run_id, offset, write):
-    """Copy what the worker's log holds from `offset` on, up to LOG_BYTES_PER_LOOK; the next offset."""
+    """Copy what the worker's log holds from `offset` on, up to LOG_BYTES_PER_LOOK and up to its first NUL byte; the next offset."""
     copied = 0
     while copied < LOG_BYTES_PER_LOOK:
         data, _ = protocol.read_log(folder, run_id, offset, LOG_PIECE_BYTES)
-        if not data:
+        # A share over SMB shows a file's new size a few seconds before its bytes, which read as NUL bytes until then: stop at the first one, so the next look reads those bytes again.
+        nul = data.find(b"\x00") if data else -1
+        if nul >= 0:
+            data = data[:nul]
+        if data:
+            write(data)
+            offset += len(data)
+            copied += len(data)
+        if not data or nul >= 0:
             break
-        write(data)
-        offset += len(data)
-        copied += len(data)
     return offset
 
 
@@ -279,7 +284,7 @@ def _outcome(name, state, say):
 
 
 def follow(folder, run_id, *, name, write, say, signals, clock=time.monotonic, sleep=time.sleep, poll_seconds=1.0, quiet_seconds=protocol.QUIET_SECONDS, cancel_wait_seconds=protocol.CANCEL_WAIT_SECONDS):
-    """Follow a run sent to the worker `name` (its folder `folder`) until it ends, and return the exit code: the run's own when it ended (1 when it is no exit code), EXIT_CANCELLED when it was cancelled, EXIT_FAILED when the worker refused it or it failed, and EXIT_FAILED when contact was lost (the run's log and state did not change for `quiet_seconds` and the worker did not answer a ping: it may still finish the run).
+    """Follow a run sent to the worker `name` (its folder `folder`) until it ends, and return the exit code: the run's own when it ended (1 when it is no exit code), EXIT_CANCELLED when it was cancelled, and EXIT_FAILED when the worker refused it or it failed. When the run's log and state do not change for `quiet_seconds`, the worker is pinged; an unanswered ping is said once (until a later ping is answered) and the run is still followed: it ends only when the worker reports its end, or by a cancel.
 
     `write(bytes)` gets the worker's log as it grows, `say(text)` a line of this side's own; `signals()` answers how many times this process was told to stop. At the first, the cancel file is written and the follower waits for the worker to report the end, at most `cancel_wait_seconds`; at the second it stops following at once. The cancel file stays in either case, so the worker stops the run when it reads it. `clock` is this machine's monotonic clock in seconds, `sleep` waits between looks (both are handed to the ping too).
     """
@@ -289,6 +294,7 @@ def follow(folder, run_id, *, name, write, say, signals, clock=time.monotonic, s
     changed_at = clock()
     cancel_at = None
     signals_seen = 0
+    silent = False
     while True:
         before = offset
         offset = _copy_log(folder, run_id, offset, write)
@@ -304,13 +310,9 @@ def follow(folder, run_id, *, name, write, say, signals, clock=time.monotonic, s
             changed_at = clock()
         elif clock() - changed_at >= quiet_seconds:
             answer = ping_workers([folder], clock=clock, sleep=sleep)[folder]
-            if not answer["responding"]:
-                state, _ = protocol.read_state(folder, run_id)
-                if state is not None and state["state"] in protocol.FINAL_STATES:
-                    _copy_log(folder, run_id, offset, write)
-                    return _outcome(name, state, say)
-                say(f"lost contact: the run's log and state have not changed for {quiet_seconds} s and the worker {name} does not answer ({answer['why']}). The worker may still finish the run: its outputs count, and a new run skips the files already classified. Look at the worker on its machine (docker logs {CONTAINER_PREFIX}{name}).")
-                return EXIT_FAILED
+            if not answer["responding"] and not silent:
+                say(f"the worker {name} has not answered for {quiet_seconds} s ({answer['why']}); the run is still followed: it ends when the worker reports its end, and a cancel stops it")
+            silent = not answer["responding"]
             changed_at = clock()
         count = signals()
         if count > signals_seen:

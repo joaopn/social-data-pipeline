@@ -53,7 +53,7 @@ CONFIG_FOLDER = "config"
 PING_LOOK_SECONDS = 2
 # How long the main deployment waits for the answer to a ping: twice the worker's look plus a margin for a shared folder over NFS, which can hold a new file back for a few seconds. Measured on the main deployment's own monotonic clock.
 PING_WAIT_SECONDS = 10
-# A run followed by the main deployment whose log and state have not changed for this long is pinged; no answer ends it as "lost contact".
+# A run followed by the main deployment whose log and state have not changed for this long is pinged; an unanswered ping is said, and the run is still followed.
 QUIET_SECONDS = 300
 # How long the main deployment waits, after it wrote a cancel file, for the worker to report the run cancelled: the worker looks for the file about once a second, stops the container with the interrupt signal and up to 30 s of grace, and a shared folder over NFS can hold a new file back for a few seconds.
 CANCEL_WAIT_SECONDS = 90

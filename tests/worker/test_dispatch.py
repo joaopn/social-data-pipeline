@@ -222,20 +222,43 @@ def test_a_ping_is_answered_by_a_worker_that_writes_the_pong_and_not_by_a_silent
     assert dispatch.ping_refusal("quiet", answers[silent], "/mnt/shared").startswith("the worker quiet does not answer")
 
 
-def test_the_follower_ends_a_quiet_run_whose_worker_does_not_answer_as_lost_contact(tmp_path):
-    """Bug class: a follower that waits for ever on a worker that stopped (no heartbeat any more: only a ping tells), or one that gives up on a run that is only quiet for less than the quiet time."""
+def test_the_follower_keeps_following_a_run_whose_worker_does_not_answer_until_it_reports_the_end(tmp_path):
+    """Bug class: a follower that gives up on a run the worker still has in hand (the run recorded as ended here while it goes on there), or one that repeats its line at every unanswered ping."""
     folder = protocol.worker_folder(tmp_path, "gpu")
     protocol.make_worker_folders(folder)
     _write_state(folder, protocol.STATE_RUNNING, started=protocol.now())
     clock = _FakeClock()
     said = []
+    silent_line = f"the worker gpu has not answered for {protocol.QUIET_SECONDS} s"
 
-    code = dispatch.follow(folder, RUN_ID, name="gpu", write=lambda data: None, say=said.append, signals=lambda: 0, clock=clock, sleep=clock.sleep, poll_seconds=1.0)
+    def sleep(seconds):
+        clock.sleep(seconds)
+        # Two quiet periods with an unanswered ping each, then the worker reports the end.
+        if clock.now - 1000.0 > 2 * (protocol.QUIET_SECONDS + protocol.PING_WAIT_SECONDS) + 10 and protocol.read_state(folder, RUN_ID)[0]["state"] == protocol.STATE_RUNNING:
+            _write_state(folder, protocol.STATE_ENDED, exit_code=4, started=protocol.now())
 
-    assert code == dispatch.EXIT_FAILED
-    assert said[-1].startswith(f"lost contact: the run's log and state have not changed for {protocol.QUIET_SECONDS} s and the worker gpu does not answer")
-    assert protocol.read_ping(folder)[0] is not None
-    assert clock.now - 1000.0 >= protocol.QUIET_SECONDS + protocol.PING_WAIT_SECONDS
+    code = dispatch.follow(folder, RUN_ID, name="gpu", write=lambda data: None, say=said.append, signals=lambda: 0, clock=clock, sleep=sleep, poll_seconds=1.0)
+
+    assert code == 4
+    assert [line for line in said if line.startswith(silent_line)] == [said[1]], said
+    assert said[-1] == "the run ended on the worker gpu with exit code 4"
+
+
+def test_the_log_copy_stops_at_bytes_not_written_yet_and_reads_them_again(tmp_path):
+    """Bug class: lines of the worker's log missing here because a network share showed the log's new size before its bytes (read as NUL bytes) and the follower moved past them."""
+    folder = protocol.worker_folder(tmp_path, "gpu")
+    protocol.make_worker_folders(folder)
+    os.makedirs(protocol.run_folder(folder, RUN_ID), exist_ok=True)
+    log = Path(protocol.log_path(folder, RUN_ID))
+    log.write_bytes(b"first\n" + b"\x00" * 7)
+    written = []
+
+    offset = dispatch._copy_log(folder, RUN_ID, 0, written.append)
+
+    assert (offset, b"".join(written)) == (6, b"first\n")
+    log.write_bytes(b"first\nsecond\n")
+    assert dispatch._copy_log(folder, RUN_ID, offset, written.append) == 13
+    assert b"".join(written) == b"first\nsecond\n"
 
 
 def test_worker_start_refuses_a_worker_not_added_with_one_sentence_naming_the_main_machine(tmp_path, monkeypatch):

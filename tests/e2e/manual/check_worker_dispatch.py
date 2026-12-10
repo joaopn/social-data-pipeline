@@ -9,7 +9,7 @@ It is not collected by pytest. It builds a throwaway deployment in a temp folder
 4. Ctrl-C (SIGINT) on a terminal run with the slow classifier: the run is cancelled on the worker, the command exits with 130 and the container is gone.
 5. A recorded run started with `start_run` and `worker` is listed by `sdp runs list` as running with the worker in its flags, its log follows the worker's; `sdp runs cancel` makes the supervisor TERM the follower, which writes the cancel file; the record ends `cancelled`, the log says so, and no container of the run is left on the worker's Docker.
 6. `sdp worker remove` is refused while a recorded run on the worker is alive.
-7. `worker stop` on the GPU copy during a slow terminal run: `worker list` shows the worker not responding, a new run is refused, and the followed run ends with "lost contact" once its log has been quiet for `protocol.QUIET_SECONDS` (5 minutes) and a ping goes unanswered.
+7. `worker stop` on the GPU copy during a slow terminal run: `worker list` shows the worker not responding, a new run is refused, and once the run's log has been quiet for `protocol.QUIET_SECONDS` (5 minutes) and a ping goes unanswered the command says so and keeps following; a Ctrl-C then ends it with 130 after the cancel wait.
 8. `sdp worker remove` then removes the record and the worker's folder.
 
 Everything it makes is removed in `finally`, also when the check is interrupted: the processes that run in the deployment folder, the worker container and every container labelled with one of the worker's runs, the two images built by throwaway names and `sdp-worker:local` when it was not there before, the temp folders and the symlink; nothing is pruned.
@@ -182,7 +182,7 @@ def main():
         check(protocol.read_state(folder, run_id)[0]["state"] == protocol.STATE_CANCELLED, "the worker reports it cancelled")
         check(wait_for("the container's removal", lambda: base.run_containers(run_id) == [] or None, 30), "no container of the run is left")
 
-        print("7. lost contact")
+        print("7. a silent worker")
         process = deployment.popen("run", "ml", "--source", "demo", "--classifier", "slow", "--worker", WORKER)
         run_id = wait_for("the slow run's task", lambda: newest_task(folder, seen), 30)
         seen.add(run_id)
@@ -194,8 +194,14 @@ def main():
         code, out = deployment.cli("run", "ml", "--source", "demo", "--worker", WORKER)
         check(code != 0 and f"the worker {WORKER} does not answer" in out, "a new run is refused")
         print(f"   waiting for the quiet time ({protocol.QUIET_SECONDS} s) and an unanswered ping")
-        out, _ = process.communicate(timeout=protocol.QUIET_SECONDS + protocol.PING_WAIT_SECONDS + 120)
-        check(process.returncode == 1 and f"lost contact: the run's log and state have not changed for {protocol.QUIET_SECONDS} s and the worker {WORKER} does not answer" in out, f"the command ends with lost contact (exit {process.returncode})")
+        try:
+            out, _ = process.communicate(timeout=protocol.QUIET_SECONDS + protocol.PING_WAIT_SECONDS + 120)
+        except subprocess.TimeoutExpired as error:
+            out = (error.output or b"").decode() if isinstance(error.output, bytes) else (error.output or "")
+        check(process.poll() is None and f"the worker {WORKER} has not answered for {protocol.QUIET_SECONDS} s" in out, f"the command says the worker does not answer and keeps following (exit {process.returncode})")
+        process.send_signal(signal.SIGINT)
+        out, _ = process.communicate(timeout=protocol.CANCEL_WAIT_SECONDS + 60)
+        check(process.returncode == 130, f"a Ctrl-C ends it with 130 after the cancel wait (exit {process.returncode})")
 
         print("8. worker remove")
         for cid in base.run_containers(run_id):

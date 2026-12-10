@@ -230,6 +230,7 @@ COMMAND_CASES = [
     ("run.start", {"profile": "sr_ml", "source": "x", "build": True, "admin_password": actions.Hidden(SECRET)}),
     ("run.start", {"profile": "ml", "source": "demo", "worker": "gpu-01"}),
     ("worker.add", {"name": "gpu-01", "shared_folder": "/mnt/shared folder/sdp"}),
+    ("worker.add", {"name": "gpu-01", "shared_folder": "/mnt/shared/sdp", "gpu_shared_folder": "/mnt/gpu share/sdp"}),
     ("worker.remove", {"name": "gpu_2"}),
     ("db.stop", {}),
     ("db.stop", {"service": "postgres-mcp"}),

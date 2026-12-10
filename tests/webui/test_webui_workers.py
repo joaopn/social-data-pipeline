@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import json
 import re
 from types import SimpleNamespace
@@ -51,7 +52,7 @@ def test_the_real_getters_answer_as_the_broker_wraps_it_draws_the_workers_tab(cl
     assert "could not be read" not in page and "did not have the expected shape" not in page
     assert page.count("checking…") == 2 and 'hx-get="/workers/state" hx-trigger="load"' in page
     assert page.count('value="worker.remove"') == 2 and 'value="worker.add"' in page
-    assert page.count('data-copy="start-') == 2 and "python sdp.py worker start gpu-02 --shared-folder &lt;where this machine mounts the share&gt;</code>" in page
+    assert page.count('data-copy="start-') == 2 and f"python sdp.py worker start gpu-02 --shared-folder {shared}</code>" in page
 
     folder = protocol.worker_folder(str(shared), "gpu-01")
 
@@ -100,22 +101,33 @@ def test_the_confirm_page_of_adding_a_worker_draws_its_text_as_bullets(client):
     path = pending_path(choose(client, "worker.add", form_token(client), name="gpu-01", shared_folder="/mnt/shared/sdp"))
     page = client.get(path).text
     bullets = re.search(r'<ul class="notice bullets">(.*?)</ul>', page, re.S)[1]
-    assert re.findall(r"<li>(.*?)</li>", bullets) == list(actions.worker_add_sentence({"name": "gpu-01"})) and "(&#39;" not in page
+    assert [html.unescape(item) for item in re.findall(r"<li>(.*?)</li>", bullets)] == list(actions.worker_add_sentence({"name": "gpu-01", "shared_folder": "/mnt/shared/sdp"})) and "(&#39;" not in page
+    assert "<li>GPU machine&#39;s path to the share: /mnt/shared/sdp.</li>" in bullets
 
 
-def test_the_outcome_of_a_worker_added_shows_its_start_line_with_copy_and_done_and_no_output(client, broker):
-    """Bug class: the start line left inside the raw output, with no way to copy it and no way back to the Workers tab (the notice the maintainer could not close)."""
-    line = "python sdp.py worker start gpu-01 --shared-folder <where this machine mounts the share>"
-    output = f"\n  Worker gpu-01 added: its folder is /mnt/shared/sdp/.sdp-workers/gpu-01.\n  Run this on the GPU machine, in a clone of SDP 3.1.0:\n\n    {line}\n\n"
-    broker.answers["worker.add"] = {"exit_code": 0, "output": output, "errors": ""}
+@pytest.mark.parametrize("verb", ["worker.add", "worker.remove"])
+def test_the_result_page_of_a_worker_added_or_removed_shows_only_its_heading_the_command_to_copy_and_done(client, broker, verb):
+    """Bug class: the result of adding or removing a worker buried under the action's name, the terminal command and the raw output, with no way to copy the finished command and no way back to a fresh Workers tab (the maintainer: the user should only copy and paste)."""
+    line = "python sdp.py worker start gpu-01 --shared-folder '/mnt/gpu share/sdp'"
+    output = {
+        "worker.add": f"\n  Worker gpu-01 added: its folder is /mnt/shared/sdp/.sdp-workers/gpu-01.\n  On the GPU machine, in a clone of SDP 3.1.0, run:\n\n    {line}\n\n",
+        "worker.remove": "\n  Worker gpu-01 removed (its folder in /mnt/shared/sdp too).\n  On the GPU machine, stop and remove its container: python sdp.py worker stop gpu-01\n\n",
+    }[verb]
+    broker.answers[verb] = {"exit_code": 0, "output": output, "errors": ""}
     token = form_token(client)
-    path = pending_path(choose(client, "worker.add", token, name="gpu-01", shared_folder="/mnt/shared/sdp"))
+    fields = {"name": "gpu-01", "shared_folder": "/mnt/shared/sdp"} if verb == "worker.add" else {"name": "gpu-01"}
+    path = pending_path(choose(client, verb, token, **fields))
     done = confirm(client, path, token, PASSWORD)
     page = client.get(done.headers["location"]).text
-    assert "<h3 class=\"mt\">Worker gpu-01 added</h3>" in page and "in a clone of SDP 3.1.0: put the path where that machine mounts the share in place of the placeholder." in page
-    assert '<code id="start-line">python sdp.py worker start gpu-01 --shared-folder &lt;where this machine mounts the share&gt;</code></pre><button type="button" class="btn sm" data-copy="start-line">Copy</button>' in page
-    assert '<a class="btn primary right" href="/workers">Done</a>' in page
-    assert "its folder is" not in page and '<pre class="output">' not in page and "Output" not in page
+    card = re.search(r'<section class="card dialog"[^>]*>(.*?)</section>\s*</main>', page, re.S)[1]
+    texts = [text.strip() for text in re.split(r"<[^>]+>", card) if text.strip()]
+
+    if verb == "worker.add":
+        assert texts == ["Worker gpu-01 added", "On the GPU machine, run:", "python sdp.py worker start gpu-01 --shared-folder &#39;/mnt/gpu share/sdp&#39;", "Copy", "Done"]
+        assert '<code id="start-line">python sdp.py worker start gpu-01 --shared-folder &#39;/mnt/gpu share/sdp&#39;</code></pre><button type="button" class="btn sm" data-copy="start-line">Copy</button>' in card
+    else:
+        assert texts == ["Worker gpu-01 removed", "Done"]
+    assert '<a class="btn primary right" href="/workers">Done</a>' in card
 
 
 def test_a_classifier_step_names_the_worker_its_running_run_is_on(client, broker):

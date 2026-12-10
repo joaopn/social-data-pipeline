@@ -1,6 +1,6 @@
 """The main deployment's side of a GPU worker: the record of the workers added here, the command that starts one on its machine, the ping that asks whether it answers, the checks before a run is sent, the configuration snapshot a run takes with it, and the follower that turns the worker's state and log into this side's output and exit code.
 
-The workers are recorded in `<root>/.sdp/workers.json` (`{"workers": {<name>: {"shared_folder": <absolute path>, "added": <time>}}}`), written with the broker's file rules (`control.files`: folder 0700, file 0600, replaced in one step). The shared folder is kept as it was given, not resolved: it is the path at which this machine mounts it. The worker's machine may mount it at another path, so every path a task carries is relative to the shared folder (a folder of a source is resolved with `os.path.realpath`, checked to be inside the resolved shared folder and written relative to it); the worker joins it to its own path of the shared folder.
+The workers are recorded in `<root>/.sdp/workers.json` (`{"workers": {<name>: {"shared_folder": <absolute path>, "gpu_shared_folder": <absolute path>, "added": <time>}}}`; a record written before `gpu_shared_folder` existed has none, and its GPU machine's path is the shared folder), written with the broker's file rules (`control.files`: folder 0700, file 0600, replaced in one step). The shared folder is kept as it was given, not resolved: it is the path at which this machine mounts it; `gpu_shared_folder` is the path at which the GPU machine mounts it, which goes into the line that starts the worker there. The worker's machine may mount it at another path, so every path a task carries is relative to the shared folder (a folder of a source is resolved with `os.path.realpath`, checked to be inside the resolved shared folder and written relative to it); the worker joins it to its own path of the shared folder.
 
 A run sent to a worker takes a snapshot of exactly the configuration the `ml` stage reads (`core.config.load_profile_config("ml", ...)` and `load_platform_config`): `config/ml/pipeline.yaml`, `config/ml/gpu_classifiers.yaml`, `config/ml/user.yaml` when it exists (the stage's fallback when a source has no `ml.yaml`), and the source's `platform.yaml` and `ml.yaml`. Nothing else of `config/` is copied (no database settings, no other source) and nothing of `.env`: the worker's Hugging Face token is its own setting.
 
@@ -9,6 +9,7 @@ Standard library and this package only.
 
 import json
 import os
+import shlex
 import time
 
 import social_data_pipeline
@@ -21,11 +22,11 @@ REGISTRY_FOLDER = ".sdp"
 REGISTRY_NAME = "workers.json"
 REGISTRY_MAX_BYTES = 262144
 
+# How long `worker remove` waits for a worker's answer before it removes it: one look of a running worker at its folder (`protocol.PING_LOOK_SECONDS`) plus a margin, so that removing a worker that is not running does not wait the full `protocol.PING_WAIT_SECONDS`.
+REMOVE_PING_WAIT_SECONDS = 5
+
 WORKER_IMAGE = "sdp-worker"
 CONTAINER_PREFIX = "sdp-worker-"
-# What the start line shows for the GPU machine's path of the shared folder, which the operator fills in there.
-SHARED_FOLDER_PLACEHOLDER = "<where this machine mounts the share>"
-
 # The files of the snapshot, relative to `config/`: (path, whether it must exist). `{source}` is the source's name.
 SNAPSHOT_FILES = (
     ("ml/pipeline.yaml", True),
@@ -62,12 +63,21 @@ class WorkerNotAdded(DispatchError):
 # ── the record of the workers ───────────────────────────────────────────────
 
 
+def _is_absolute_path(value):
+    return isinstance(value, str) and value.startswith("/") and not protocol.has_line_break_or_control(value)
+
+
 def _is_record(value):
-    return isinstance(value, dict) and set(value) == {"shared_folder", "added"} and isinstance(value["shared_folder"], str) and value["shared_folder"].startswith("/") and not protocol.has_line_break_or_control(value["shared_folder"]) and isinstance(value["added"], str)
+    return isinstance(value, dict) and set(value) in ({"shared_folder", "added"}, {"shared_folder", "gpu_shared_folder", "added"}) and _is_absolute_path(value["shared_folder"]) and _is_absolute_path(value.get("gpu_shared_folder", "/")) and isinstance(value["added"], str)
+
+
+def gpu_shared_folder(record):
+    """The path at which the GPU machine mounts the shared folder, from a worker's record: the shared folder itself for a record written before that path was kept."""
+    return record.get("gpu_shared_folder", record["shared_folder"])
 
 
 def read_workers(root):
-    """The workers added here: {name: {"shared_folder", "added"}}, empty when none was ever added. Raises DispatchError for a file that cannot be read or is not such a record."""
+    """The workers added here: {name: {"shared_folder", "added"} and, when it was given, "gpu_shared_folder"}, empty when none was ever added. Raises DispatchError for a file that cannot be read or is not such a record."""
     path = os.path.join(os.fspath(root), REGISTRY_FOLDER, REGISTRY_NAME)
     unusable = f"the list of workers {path} cannot be used: correct it, or remove it and add the workers again (sdp worker add)"
     try:
@@ -107,12 +117,24 @@ def worker_record(root, name):
     return record, protocol.worker_folder(record["shared_folder"], name)
 
 
+def _path_refusal(path, what, where):
+    if not isinstance(path, str) or not path.startswith("/"):
+        return f"{what} must be given as an absolute path, the path at which {where} mounts it"
+    if protocol.has_line_break_or_control(path) or any(ch in path for ch in _PATH_REFUSED_CHARACTERS):
+        return f"{what}'s path must hold no ':', ',', quote or control character (Docker's mount options cannot take them)"
+    return None
+
+
+def gpu_shared_folder_refusal(path):
+    """None when `path` can be the GPU machine's path of the shared folder: absolute and holding none of the characters a mount line cannot take (it is not looked at here: it is a path on the other machine); else why not."""
+    return _path_refusal(path, "the GPU machine's shared folder", "the GPU machine")
+
+
 def shared_folder_refusal(path):
     """None when `path` can be a worker's shared folder here: absolute, holding none of the characters a mount line cannot take, an existing folder this user can write; else why not."""
-    if not isinstance(path, str) or not path.startswith("/"):
-        return "the shared folder must be given as an absolute path, the path at which this machine mounts it"
-    if protocol.has_line_break_or_control(path) or any(ch in path for ch in _PATH_REFUSED_CHARACTERS):
-        return "the shared folder's path must hold no ':', ',', quote or control character (Docker's mount options cannot take them)"
+    why = _path_refusal(path, "the shared folder", "this machine")
+    if why:
+        return why
     if not os.path.isdir(path):
         return f"the shared folder {path} does not exist here (or is not a folder): mount it first"
     if not os.access(path, os.W_OK | os.X_OK):
@@ -123,9 +145,9 @@ def shared_folder_refusal(path):
 # ── the line that starts a worker ───────────────────────────────────────────
 
 
-def start_line(name):
-    """The command to run on the GPU machine, in a clone of SDP at this version, that starts the worker `name`: `python sdp.py worker start <name> --shared-folder <where this machine mounts the share>`, the placeholder left for the operator (the GPU machine may mount the share at another path than this one)."""
-    return f"python sdp.py worker start {name} --shared-folder {SHARED_FOLDER_PLACEHOLDER}"
+def start_line(name, gpu_shared_folder):
+    """The command to run on the GPU machine, in a clone of SDP at this version, that starts the worker `name`: `python sdp.py worker start <name> --shared-folder <gpu_shared_folder>`, the path shell-quoted when it needs it."""
+    return f"python sdp.py worker start {name} --shared-folder {shlex.quote(gpu_shared_folder)}"
 
 
 # ── ping ────────────────────────────────────────────────────────────────────
@@ -165,10 +187,10 @@ def ping_workers(folders, *, wait_seconds=protocol.PING_WAIT_SECONDS, clock=time
     return answers
 
 
-def ping_refusal(name, answer):
-    """None when a run may be sent to the worker `name` after this answer of `ping_workers`, else why not, with what to do."""
+def ping_refusal(name, answer, gpu_shared_folder):
+    """None when a run may be sent to the worker `name` after this answer of `ping_workers`, else why not, with what to do (`gpu_shared_folder`: the GPU machine's path of the shared folder, for the start line)."""
     if not answer["responding"]:
-        return f"the worker {name} does not answer ({answer['why']}). On the GPU machine, `{start_line(name)}` starts it"
+        return f"the worker {name} does not answer ({answer['why']}). On the GPU machine, `{start_line(name, gpu_shared_folder)}` starts it"
     version = answer["pong"]["sdp_version"]
     if version != SDP_VERSION:
         return f"the worker {name} runs SDP {version} and this deployment SDP {SDP_VERSION}: run the same version on both machines"

@@ -35,11 +35,11 @@
 {%- endmacro %}
 
 {#- The inputs of the setup verbs, one macro per kind of the table (`actions.Input`), in the mock-up's look: `name` is the form name (nested names as `actions.form_name` makes them: `targets[2][name]`), `spec` the table's Input, `value` the current value (none: empty). `field` picks the macro of a kind. A secret's value is never written into the page. `bare` leaves out the label around the input (a row of a list of plain values, whose label is the list's): the input then carries it as aria-label. Inside a list or a map no input is marked required, so an empty row never blocks the form. -#}
-{% macro field(name, spec, value=none, hint="", bare=False, inner=False, label="") -%}
+{% macro field(name, spec, value=none, hint="", bare=False, inner=False, label="", placeholder_from="") -%}
 {%- if spec.kind == "list" %}{{ list_input(name, spec, value, label=label) }}
 {%- elif spec.kind == "map" %}{{ map_input(name, spec, value, label=label) }}
 {%- elif spec.kind == "record" %}{{ record_input(name, spec, value, inner=inner, label=label) }}
-{%- elif spec.kind == "path" %}{{ path_input(name, spec, value, hint=hint, bare=bare, inner=inner, label=label) }}
+{%- elif spec.kind == "path" %}{{ path_input(name, spec, value, hint=hint, bare=bare, inner=inner, label=label, placeholder_from=placeholder_from) }}
 {%- elif spec.kind == "port" %}{{ port_input(name, spec, value, bare=bare, inner=inner, label=label) }}
 {%- elif spec.kind == "text" %}{{ text_input(name, spec, value, hint=hint, inner=inner, label=label) }}
 {%- elif spec.kind == "bool" %}<label class="row small ink2"><input type="checkbox" name="{{ name }}" value="yes"{% if value %} checked{% endif %}> {{ label or spec.label }}</label>
@@ -63,10 +63,10 @@
 {%- endcall %}
 {%- endmacro %}
 
-{#- A host path: monospaced, with a muted hint under it. -#}
-{% macro path_input(name, spec, value=none, hint="", bare=False, inner=False, label="") -%}
+{#- A host path: monospaced, with a muted hint under it. `placeholder_from` names a field of the same form whose value `app.js` shows as this one's placeholder. -#}
+{% macro path_input(name, spec, value=none, hint="", bare=False, inner=False, label="", placeholder_from="") -%}
 {%- call _labelled(label or spec.label, bare, hint or "Absolute, or relative to the deployment folder.") -%}
-<input type="text" class="mono" name="{{ name }}" value="{{ '' if value is none else value }}" maxlength="{{ spec.max_bytes }}" autocomplete="off" spellcheck="false"{% if bare %} aria-label="{{ label or spec.label }}"{% endif %}{% if spec.required and not inner %} required{% endif %}>
+<input type="text" class="mono" name="{{ name }}" value="{{ '' if value is none else value }}" maxlength="{{ spec.max_bytes }}" autocomplete="off" spellcheck="false"{% if placeholder_from %} data-placeholder-from="{{ placeholder_from }}"{% endif %}{% if bare %} aria-label="{{ label or spec.label }}"{% endif %}{% if spec.required and not inner %} required{% endif %}>
 {%- endcall %}
 {%- endmacro %}
 

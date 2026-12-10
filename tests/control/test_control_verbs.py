@@ -45,6 +45,8 @@ WIDE_INPUTS = {
     ("chat.prompt", "instructions"), ("chat.prompt", "queue"),
     # `worker add`: the shared folder as mounted here (the action refuses one that is missing, not writable or holds a character a mount line cannot take).
     ("worker.add", "shared_folder"),
+    # `worker add --gpu-shared-folder`: the GPU machine's path of the shared folder, only printed into the start line (the action refuses one that is not absolute or holds a character a mount line cannot take).
+    ("worker.add", "gpu_shared_folder"),
 }
 
 # The security classification of every verb: (class, accepted over the socket). Changing one is a decision, so it is made in two places.
@@ -361,6 +363,17 @@ class TestDenyByDefault:
             with pytest.raises(errors.VerbNotAvailable) as exc:
                 verbs.validate_request(name, fields)
             assert exc.value.code == "not_available"
+
+    def test_worker_add_takes_the_gpu_machines_path_and_the_action_records_it(self, tmp_path, monkeypatch):
+        """Bug class: the GPU machine's path of the share refused at the socket, or accepted under a name the action does not take (every add from the web UI would fail, or fall back to this machine's path)."""
+        shared = tmp_path / "shared"
+        shared.mkdir()
+        monkeypatch.setattr(sdp, "ROOT", tmp_path)
+        fields = verbs.validate_request("worker.add", {"name": "gpu", "shared_folder": str(shared), "gpu_shared_folder": "/mnt/gpu/sdp/"})
+
+        assert fields["gpu_shared_folder"] == "/mnt/gpu/sdp"
+        assert sdp.do_worker_add(**fields) == 0
+        assert sdp.get_worker_list(ping=False)["workers"][0]["start_line"] == "python sdp.py worker start gpu --shared-folder /mnt/gpu/sdp"
 
     @pytest.mark.parametrize("extra, refused_field", [
         ({"hf_dataset": "org/data"}, "hf_groups"),

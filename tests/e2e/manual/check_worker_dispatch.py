@@ -3,7 +3,7 @@
 
 It is not collected by pytest. It builds a throwaway deployment in a temp folder (the main machine: a copy of the CLI, the package and the base configuration, and a source `demo` whose parsed and output folders are inside a throwaway shared folder), adds a worker with `sdp worker add`, starts it with `python sdp.py worker start` from a second throwaway copy standing in for a clone on the GPU machine (`check_worker.gpu_clone`), with the stand-in image and no GPUs set in that command's environment and the shared folder at another path than the deployment's (a symlink to it, standing in for the GPU machine's own mount point), and then drives everything through the CLI and `control.runs.start_run`. What it shows:
 
-1. `sdp worker add` makes the worker's folder and prints exactly the line to run on the GPU machine, with the placeholder for that machine's path of the share and not this deployment's path; `worker start` on the GPU copy starts the worker; `sdp worker list` shows it responding, at this version, with the stand-in image built.
+1. `sdp worker add` (with `--gpu-shared-folder`, the GPU copy's path of the share) makes the worker's folder and prints exactly the finished line to run on the GPU machine, with that machine's path of the share; `worker start` on the GPU copy starts the worker; `sdp worker list` shows it responding, at this version, with the stand-in image built.
 2. `sdp run ml --worker` writes a task whose paths are relative to the shared folder and follows the run to its end: exit code 0, the worker's and the stand-in's lines in its output, every parsed file classified, and the snapshot in the run's folder holds only the ml configuration and the source's two files.
 3. A source whose parsed folder is outside the shared folder is refused before anything is written (no task, no snapshot); `--worker` on another profile is refused; `--worker` with a name not added here says runs start on the main machine.
 4. Ctrl-C (SIGINT) on a terminal run with the slow classifier: the run is cancelled on the worker, the command exits with 130 and the container is gone.
@@ -113,11 +113,10 @@ def main():
         base.build(base.STANDIN_IMAGE, standin_context / "Dockerfile", standin_context)
 
         print("1. worker add and list")
-        code, out = deployment.cli("worker", "add", WORKER, "--shared-folder", str(shared))
+        code, out = deployment.cli("worker", "add", WORKER, "--shared-folder", str(shared), "--gpu-shared-folder", str(gpu))
         check(code == 0 and os.path.isdir(os.path.join(folder, protocol.TASKS_FOLDER)), "the worker is added and its folder made")
-        line = f"python sdp.py worker start {WORKER} --shared-folder <where this machine mounts the share>"
-        check(out.rstrip().endswith(f"Run this on the GPU machine, in a clone of SDP {SDP_VERSION}:\n\n    {line}"), f"it ends with the line to run on the GPU machine:\n{out}")
-        check(str(shared) not in out.split("Run this on the GPU machine")[1], "the line holds a placeholder, not this deployment's path of the share")
+        line = f"python sdp.py worker start {WORKER} --shared-folder {gpu}"
+        check(out.rstrip().endswith(f"On the GPU machine, in a clone of SDP {SDP_VERSION}, run:\n\n    {line}"), f"it ends with the finished line to run on the GPU machine:\n{out}")
         print(f"building {base.WORKER_IMAGE} through worker start (this takes a while the first time)")
         code, out = base.gpu_cli(clone, "worker", "start", WORKER, "--shared-folder", str(gpu), env=base.worker_start_environment())
         check(code == 0 and f"Worker {WORKER} is running." in out, f"worker start on the GPU copy starts it (exit {code}):\n{out[-2000:]}")

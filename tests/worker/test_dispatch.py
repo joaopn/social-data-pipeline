@@ -55,6 +55,26 @@ def test_the_snapshot_loads_the_same_ml_configuration_as_the_full_tree(tmp_path)
     assert _tree(snapshot) == ["ml", "ml/gpu_classifiers.yaml", "ml/pipeline.yaml", "sources", "sources/demo", "sources/demo/ml.yaml", "sources/demo/platform.yaml"]
 
 
+def test_worker_add_keeps_the_gpu_machines_path_and_prints_the_finished_line_with_it(tmp_path, monkeypatch, capsys):
+    """Bug class: the GPU machine's path of the share lost (not recorded, or the start line built from this machine's path or a placeholder the operator must edit), or no default when it is the same on both machines; a record written before the path was kept must still list."""
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    monkeypatch.setattr(sdp, "ROOT", tmp_path)
+
+    assert sdp.do_worker_add(name="gpu", shared_folder=str(shared), gpu_shared_folder="/mnt/gpu share/sdp/") == 0
+    assert sdp.do_worker_add(name="same", shared_folder=str(shared)) == 0
+    printed = [line.strip() for line in capsys.readouterr().out.splitlines() if line.strip()]
+    workers = dispatch.read_workers(tmp_path)
+    dispatch.write_workers(tmp_path, {**workers, "old": {"shared_folder": str(shared), "added": workers["gpu"]["added"]}})
+    listed = {worker["name"]: worker["start_line"] for worker in sdp.get_worker_list(ping=False)["workers"]}
+
+    assert (workers["gpu"]["shared_folder"], workers["gpu"]["gpu_shared_folder"]) == (str(shared), "/mnt/gpu share/sdp")
+    assert workers["same"]["gpu_shared_folder"] == str(shared)
+    finished = "python sdp.py worker start gpu --shared-folder '/mnt/gpu share/sdp'"
+    assert printed[1:3] == [f"On the GPU machine, in a clone of SDP {dispatch.SDP_VERSION}, run:", finished]
+    assert listed == {"gpu": finished, "same": f"python sdp.py worker start same --shared-folder {shared}", "old": f"python sdp.py worker start old --shared-folder {shared}"}
+
+
 @pytest.mark.parametrize("parsed_is_a_link", [False, True], ids=["folder-outside", "link-inside-to-outside"])
 def test_a_run_on_a_worker_is_refused_before_anything_is_written_when_the_source_is_outside_the_shared_folder(tmp_path, monkeypatch, capsys, parsed_is_a_link):
     """Bug class: a task sent for a source the worker cannot reach (its parsed folder outside the shared folder, also through a link inside it that `realpath` resolves outside), which the worker would only refuse later; or a refusal that leaves a snapshot, an output folder or a task behind in the shared folder."""
@@ -84,8 +104,8 @@ def test_a_run_on_a_worker_is_refused_before_anything_is_written_when_the_source
     assert not (shared / "output").exists()
 
 
-def test_a_run_on_a_worker_writes_paths_relative_to_the_shared_folder_and_the_start_line_has_a_placeholder(tmp_path, monkeypatch, capsys):
-    """Bug class: a task carrying this machine's absolute paths (which the GPU machine, mounting the shared folder elsewhere, cannot use), or a printed start line that gives this machine's path of the share to the GPU machine instead of a placeholder for its own."""
+def test_a_run_on_a_worker_writes_paths_relative_to_the_shared_folder(tmp_path, monkeypatch, capsys):
+    """Bug class: a task carrying this machine's absolute paths (which the GPU machine, mounting the shared folder elsewhere, cannot use)."""
     root = tmp_path / "project"
     shared = tmp_path / "shared"
     (shared / "parsed" / "demo").mkdir(parents=True)
@@ -100,7 +120,7 @@ def test_a_run_on_a_worker_writes_paths_relative_to_the_shared_folder_and_the_st
     monkeypatch.setattr(dispatch, "ping_workers", lambda folders, **kwargs: {folder: {"responding": True, "pong": pong} for folder in folders})
     assert sdp.do_worker_add(name="gpu", shared_folder=str(shared)) == 0
     printed = [line.strip() for line in capsys.readouterr().out.splitlines() if line.strip()]
-    assert printed[-2:] == [f"Run this on the GPU machine, in a clone of SDP {dispatch.SDP_VERSION}:", "python sdp.py worker start gpu --shared-folder <where this machine mounts the share>"]
+    assert printed[-2:] == [f"On the GPU machine, in a clone of SDP {dispatch.SDP_VERSION}, run:", f"python sdp.py worker start gpu --shared-folder {shared}"]
     folder = protocol.worker_folder(shared, "gpu")
 
     assert sdp.do_run_start(profile="ml", source="demo", worker="gpu", _run_id=RUN_ID) == 0
@@ -199,7 +219,7 @@ def test_a_ping_is_answered_by_a_worker_that_writes_the_pong_and_not_by_a_silent
     assert answers[answering]["responding"] is True
     assert (answers[answering]["pong"]["run"], answers[answering]["pong"]["token"]) == (RUN_ID, protocol.read_ping(answering)[0]["token"])
     assert answers[silent] == {"responding": False, "why": "no answer within 1.5 s: is the worker started on the GPU machine?"}
-    assert dispatch.ping_refusal("quiet", answers[silent]).startswith("the worker quiet does not answer")
+    assert dispatch.ping_refusal("quiet", answers[silent], "/mnt/shared").startswith("the worker quiet does not answer")
 
 
 def test_the_follower_ends_a_quiet_run_whose_worker_does_not_answer_as_lost_contact(tmp_path):

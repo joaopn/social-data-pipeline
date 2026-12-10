@@ -1,4 +1,4 @@
-{#- The Workers tab (`/workers`): one card per GPU worker added here, drawn at once from `worker.list` read without a ping: its state "checking…" until the state part (`/workers/state`, asked once the page has loaded) answers it (responding, with its SDP version, GPU image and run in hand, a link to the run's page when `run.list` lists it as a recorded run of this deployment; or not responding, and why), its shared folder, its start line (folded, with Copy) and Remove… (`worker.remove`); then the form that adds one (`worker.add`). -#}
+{#- The Workers tab (`/workers`): one card per GPU worker added here, drawn at once from `worker.list` read without a ping: its state "checking…" until the state part (`/workers/state`, asked once the page has loaded) answers it (responding, with its SDP version, GPU image and run in hand, a link to the run's page when `run.list` lists it as a recorded run of this deployment; or not responding, and why), its shared folder, the finished command that starts it on the GPU machine (folded, with Copy) and Remove… (`worker.remove`); then the form that adds one (`worker.add`). -#}
 {% extends "frame.html" %}
 {% import "_forms.html" as forms with context %}
 {% import "_worker_macros.html" as wm %}
@@ -22,8 +22,7 @@
       <dt>Shared folder</dt><dd class="mono">{{ row.shared_folder }}{% if not row.folder_present %}<br><span class="small unfinished">The worker's folder is missing here: is the shared folder mounted?</span>{% endif %}</dd>
     </dl>
     <details class="mt startline">
-      <summary>Start line</summary>
-      <p class="muted small mt">Run it on the GPU machine, in a clone of SDP {{ workers.sdp_version }}, with the path where that machine mounts the share in place of the placeholder.</p>
+      <summary>Start on the GPU machine</summary>
       {{ wm.copyable("start-" ~ row.key, row.start_line) }}
     </details>
     {%- if row.raw_name %}
@@ -38,13 +37,11 @@
 
 <section class="card mt-l narrow" aria-labelledby="add-worker-title">
   <h3 id="add-worker-title">Add a worker</h3>
-  <p class="muted small">The shared folder must be mounted on this machine and on the GPU machine, at any path on each. Adding the worker makes its folder there and shows the one line that starts it on the GPU machine (Docker with the NVIDIA runtime).</p>
-  {%- call forms.action("worker.add", "Add the worker…") %}
+  {%- call forms.action("worker.add", "Add worker…") %}
   {{ forms.field("name", add_inputs["name"], hint="") }}
-  <span class="muted small">1 to 32 characters from a-z, 0-9, _ and -, starting with a letter or digit.</span>
-  {{ forms.field("shared_folder", add_inputs["shared_folder"], hint="Absolute: the path at which this machine mounts it.") }}
+  {{ forms.field("shared_folder", add_inputs["shared_folder"], hint="Where this machine mounts the share.") }}
+  {{ forms.field("gpu_shared_folder", add_inputs["gpu_shared_folder"], hint="Where the GPU machine mounts the share. Same as above unless it differs there.", placeholder_from="shared_folder") }}
   {%- endcall %}
-  <div class="cli mt"><span>python sdp.py worker add <b>&lt;name&gt;</b> --shared-folder <b>&lt;path&gt;</b></span></div>
 </section>
 </main>
 {% endblock %}

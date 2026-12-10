@@ -654,12 +654,13 @@ def _chat_prompt_command(fields):
 
 
 def worker_add_sentence(fields):
-    """What `worker add` does (`sdp.py` `do_worker_add`, `worker.dispatch.shared_folder_refusal`, `start_line`), clause by clause: a list, which the confirm page draws as bullets."""
+    """What `worker add` does (`sdp.py` `do_worker_add`, `worker.dispatch.shared_folder_refusal`, `start_line`; the GPU machine's path is the shared folder when left empty), clause by clause: a list, which the confirm page draws as bullets."""
     name = fields["name"]
     return (
         "Checks that the shared folder exists on this machine and can be written.",
         f"Refuses the name {name} if it is added here already, or used by another deployment in that folder.",
         f"Creates .sdp-workers/{name}/ in the shared folder and records the worker in .sdp/workers.json.",
+        f"GPU machine's path to the share: {fields.get('gpu_shared_folder') or fields['shared_folder']}.",
         "Shows the one line to run on the GPU machine: nothing runs there until you run it.",
     )
 
@@ -827,8 +828,9 @@ TABLE = _table(
     ),
     Action(
         "worker.add", "step_up", "Add a GPU worker",
-        {"name": Input("name", "Worker name", required=True), "shared_folder": Input("path", "Shared folder", required=True)},
-        form="python sdp.py worker add <name> --shared-folder=<path>", command=lambda fields: _command("worker", "add", _q(fields["name"]), "--shared-folder=" + _q(fields["shared_folder"])),
+        {"name": Input("name", "Name", required=True), "shared_folder": Input("path", "Shared folder on this machine", required=True), "gpu_shared_folder": Input("path", "Shared folder on the GPU machine")},
+        form="python sdp.py worker add <name> --shared-folder=<path> [--gpu-shared-folder=<path>]",
+        command=lambda fields: _command("worker", "add", _q(fields["name"]), "--shared-folder=" + _q(fields["shared_folder"]), *(["--gpu-shared-folder=" + _q(fields["gpu_shared_folder"])] if "gpu_shared_folder" in fields else [])),
         also=worker_add_sentence,
     ),
     Action(

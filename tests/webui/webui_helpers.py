@@ -121,7 +121,7 @@ def a_worker(**fields):
     name = fields.get("name", "gpu-01")
     worker = {
         "name": name, "shared_folder": "/mnt/shared/sdp", "added": "2026-12-09T10:00:00Z", "folder_present": True,
-        "start_line": f"python sdp.py worker start {name} --shared-folder <where this machine mounts the share>", "responding": True, "problem": None,
+        "start_line": f"python sdp.py worker start {name} --shared-folder /mnt/gpu/sdp", "responding": True, "problem": None,
         "sdp_version": "3.1.0", "version_matches": True, "image": "built", "image_tag": "sdp-gpu:3.1.0", "run": None,
     }
     worker.update(fields)

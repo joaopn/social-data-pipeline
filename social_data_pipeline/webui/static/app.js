@@ -689,3 +689,29 @@ var sdpTabStore = {
     }, function () {});
   });
 })();
+
+// A field with `data-placeholder-from` (Add a worker's "Shared folder on the GPU machine") shows the value of the field of that name in the same form as its placeholder text, which is what the server uses when it is left empty.
+(function () {
+  function follow(field) {
+    var form = field.form;
+    if (!form) {
+      return;
+    }
+    form.querySelectorAll("[data-placeholder-from]").forEach(function (target) {
+      if (target.getAttribute("data-placeholder-from") === field.name) {
+        target.placeholder = field.value;
+      }
+    });
+  }
+  document.addEventListener("input", function (event) {
+    if (event.target && event.target.name) {
+      follow(event.target);
+    }
+  });
+  document.querySelectorAll("[data-placeholder-from]").forEach(function (target) {
+    var source = target.form ? target.form.elements.namedItem(target.getAttribute("data-placeholder-from")) : null;
+    if (source && source.value) {
+      target.placeholder = source.value;
+    }
+  });
+})();

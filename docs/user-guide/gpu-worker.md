@@ -11,9 +11,9 @@ A GPU worker runs the `ml` profile's classifiers on another machine, one with NV
 
 | On the main machine | On the GPU machine |
 |---|---|
-| **1. Add the worker.** In the web UI: **Management → Workers → Add a worker**, with a name and the shared folder as this machine mounts it. In a terminal: `python sdp.py worker add gpu-01 --shared-folder /mnt/shared`. It makes the worker's folder in the shared folder and shows the one line to run on the GPU machine. | **2. Start the worker.** In a clone of SDP at the same version as the main machine: `python sdp.py worker start gpu-01 --shared-folder <where this machine mounts the share>`. It ends with "Worker gpu-01 is running." |
+| **1. Add the worker.** In the web UI: **Management → Workers → Add a worker**, with a name, the shared folder as this machine mounts it and as the GPU machine mounts it (empty: the same path). In a terminal: `python sdp.py worker add gpu-01 --shared-folder /mnt/shared --gpu-shared-folder /data/shared`. It makes the worker's folder in the shared folder and shows the finished command to run on the GPU machine. | **2. Start the worker.** In a clone of SDP at the same version as the main machine, paste that command: `python sdp.py worker start gpu-01 --shared-folder /data/shared`. It ends with "Worker gpu-01 is running." |
 
-The name is 1 to 32 characters from `a-z`, `0-9`, `_` and `-`, starting with a letter or digit. Each machine gives the shared folder as the absolute path at which it mounts it; the two paths may differ. A path may not hold `:`, `,`, a quote or a control character.
+The name is 1 to 32 characters from `a-z`, `0-9`, `_` and `-`, starting with a letter or digit. Each path of the shared folder is the absolute path at which that machine mounts it; the two may differ (`--gpu-shared-folder` defaults to `--shared-folder`). A path may not hold `:`, `,`, a quote or a control character.
 
 `worker start` checks, each with one sentence that says what to do when it fails: that Docker answers, that the shared folder exists, and that the worker's folder `.sdp-workers/<name>/` is in it (made by step 1). It warns when Docker lists no NVIDIA runtime. Then it pulls the worker image `ghcr.io/joaopn/sdp-worker:<version>` (at a release checkout) or builds `sdp-worker:local` from the clone (otherwise), makes the Hugging Face cache `~/.cache/huggingface`, starts the container `sdp-worker-<name>` and checks that it runs. The container runs as your user with the Docker socket's group, mounts the Docker socket and the shared folder, and restarts unless you stop it. If the classifiers need a Hugging Face token (gated models), set `SDP_WORKER_HF_TOKEN` in the shell before `worker start`: it is passed to the container by name, never as text.
 
@@ -90,7 +90,7 @@ Before anything is written, `run ml --worker` on the main machine refuses a prof
 
 On the GPU machine, `python sdp.py worker stop gpu-01` stops and removes the worker's container (a classifier run it had in hand goes on, and the next `worker start` follows it again).
 
-On the main machine, `python sdp.py worker remove gpu-01` (or **Remove…** on the worker's card in the web UI, with the management password) removes the worker's record and its folder in the shared folder (its tasks, run states and logs). It is refused while a run of the worker started from the web UI is alive, and while the worker answers a ping naming a run in hand.
+On the main machine, `python sdp.py worker remove gpu-01` (or **Remove…** on the worker's card in the web UI, with the management password) removes the worker's record and its folder in the shared folder (its tasks, run states and logs). It is refused while a run of the worker started from the web UI is alive, and while the worker answers a ping naming a run in hand (it waits up to 5 seconds for that answer).
 
 To move both machines to a new SDP version: update the main machine, `worker stop` on the GPU machine, update its clone, and `worker start` again.
 

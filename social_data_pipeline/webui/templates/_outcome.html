@@ -1,4 +1,4 @@
-{#- The outcome of a confirmed action; while it is under way it asks for itself again every 2 seconds (htmx), and the answer replaces it. A worker added (`management.worker_added`) shows the line that starts it on the GPU machine, with Copy, and Done back to the Workers tab, instead of the command's output. -#}
+{#- The outcome of a confirmed action; while it is under way it asks for itself again every 2 seconds (htmx), and the answer replaces it. A worker added (`management.worker_added`) shows the finished command that starts it on the GPU machine, with Copy, and Done back to the Workers tab, instead of the command's output; a worker removed (`management.worker_removed`) only that it was, and Done. -#}
 {%- import "_worker_macros.html" as wm %}
 {%- if outcome.gone %}
 <section class="card outcome" id="outcome-{{ outcome.id }}">
@@ -30,9 +30,12 @@
   {%- elif outcome.queue %}
   {%- include "_queue_outcome.html" %}
   {%- elif outcome.worker_added %}
-  <h3 class="mt">Worker {{ outcome.worker_added.name }} added</h3>
-  <p>Run this on the GPU machine, in a clone of SDP {{ outcome.worker_added.version }}: put the path where that machine mounts the share in place of the placeholder.</p>
+  <h2 id="outcome-title">Worker {{ outcome.worker_added.name }} added</h2>
+  <p>On the GPU machine, run:</p>
   {{ wm.copyable("start-line", outcome.worker_added.start_line) }}
+  <div class="row mt"><a class="btn primary right" href="/workers">Done</a></div>
+  {%- elif outcome.worker_removed %}
+  <h2 id="outcome-title">Worker {{ outcome.worker_removed.name }} removed</h2>
   <div class="row mt"><a class="btn primary right" href="/workers">Done</a></div>
   {%- elif outcome.op %}
   <p class="notice">Done.</p>

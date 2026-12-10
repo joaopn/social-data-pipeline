@@ -128,7 +128,7 @@ def _then_model(pending):
 
 
 # What a `worker add` that succeeded prints (`sdp.py` `do_worker_add`): the SDP version of the clone to run it in, then the one line that starts the worker on the GPU machine.
-WORKER_ADDED_VERSION = re.compile(r"^\s*Run this on the GPU machine, in a clone of SDP (\S+):\s*$", re.MULTILINE)
+WORKER_ADDED_VERSION = re.compile(r"^\s*On the GPU machine, in a clone of SDP (\S+), run:\s*$", re.MULTILINE)
 WORKER_START_LINE = re.compile(r"^\s*(python sdp\.py worker start (\S+) --shared-folder \S.*?)\s*$", re.MULTILINE)
 
 
@@ -142,11 +142,24 @@ def worker_added(outcome):
     return {"name": line[2], "version": version[1], "start_line": line[1]}
 
 
+# What a `worker remove` that succeeded prints first (`sdp.py` `do_worker_remove`).
+WORKER_REMOVED = re.compile(r"^\s*Worker (\S+) removed \(", re.MULTILINE)
+
+
+def worker_removed(outcome):
+    """For a `worker remove` that ended with exit code 0: {"name"} read from its output, which the outcome shows instead of the output; None for any other outcome, or when the output does not hold that line."""
+    if outcome.action != "worker.remove" or outcome.kind != "result" or outcome.exit_code != 0 or not isinstance(outcome.output, str):
+        return None
+    line = WORKER_REMOVED.search(outcome.output)
+    return None if line is None else {"name": line[1]}
+
+
 def outcome_model(outcome):
     """What the outcome page shows of an outcome."""
     action = actions.TABLE[outcome.action]
     return {
         "worker_added": worker_added(outcome),
+        "worker_removed": worker_removed(outcome),
         "id": outcome.id,
         "title": _title(action, outcome.then),
         "command": outcome.command,
@@ -650,6 +663,9 @@ def install(api, ctx, queue_hooks):
             ctx.sessions.forget(session_id)
             return ctx.to_login(request, "ended", clear_cookie=True)
         model = outcome_model(outcome)
+        if _is_htmx(request) and (model["worker_added"] or model["worker_removed"]):
+            # Drawn without the action's title and command, which only the whole page leaves out: the poll that brings it asks for the whole page.
+            return ctx.render("_outcome.html", headers={"HX-Refresh": "true"}, outcome=model)
         if _is_htmx(request):
             return ctx.render("_outcome.html", outcome=model)
         return ctx.frame("outcome.html", active_of(outcome.action), session, title=model["title"], outcome=model)

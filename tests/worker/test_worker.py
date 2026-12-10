@@ -141,3 +141,50 @@ def test_readers_refuse_damaged_or_hostile_files(tmp_path):
     with pytest.raises(ValueError):
         protocol.write_state(folder, {**state, "exit_code": None})
     assert not [name for name in os.listdir(protocol.run_folder(folder, RUN_ID)) if name.endswith(".tmp")]
+
+
+def _write_every_shared_file(folder):
+    os.makedirs(os.path.join(folder, "tasks"))
+    protocol.write_task(folder, _task())
+    protocol.write_ping(folder, protocol.make_ping())
+    protocol.write_pong(folder, protocol.make_pong(token=protocol.make_ping()["token"], sdp_version=run.SDP_VERSION, image=protocol.IMAGE_BUILT, image_tag="sdp-gpu:test", run=None))
+    protocol.write_state(folder, protocol.make_state(run_id=RUN_ID, state=protocol.STATE_ENDED, taken=protocol.now(), exit_code=0))
+    fd = protocol.open_log(folder, RUN_ID)
+    protocol.append_log(fd, "a line\n")
+    os.close(fd)
+    return {
+        protocol.task_path(folder, RUN_ID): lambda: protocol.read_task(folder, RUN_ID),
+        protocol.ping_path(folder): lambda: protocol.read_ping(folder),
+        protocol.pong_path(folder): lambda: protocol.read_pong(folder),
+        protocol.state_path(folder, RUN_ID): lambda: protocol.read_state(folder, RUN_ID),
+        protocol.log_path(folder, RUN_ID): lambda: protocol.read_log(folder, RUN_ID, 0, 100),
+    }
+
+
+def test_readers_list_the_folder_before_opening(tmp_path, monkeypatch):
+    """Bug class (B112): an SMB client keeps serving the old file under a name another machine renamed a new one over, until its folder is listed; a reader that opens without listing never sees a new ping, pong or state."""
+    folder = str(tmp_path)
+    readers = _write_every_shared_file(folder)
+    calls = []
+    real_listdir, real_open = os.listdir, os.open
+    monkeypatch.setattr(os, "listdir", lambda path: calls.append(("list", path)) or real_listdir(path))
+    monkeypatch.setattr(os, "open", lambda path, *args, **kwargs: calls.append(("open", path)) or real_open(path, *args, **kwargs))
+    for path, read in readers.items():
+        calls.clear()
+        assert read()[1] is None, path
+        assert calls[:2] == [("list", os.path.dirname(path)), ("open", path)], path
+
+
+def test_readers_answer_as_usual_when_the_listing_fails(tmp_path, monkeypatch):
+    """Bug class: a failed listing of the folder raises out of a reader, or hides the reader's own answer."""
+    folder = str(tmp_path)
+    readers = _write_every_shared_file(folder)
+
+    def refuse(_path):
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(os, "listdir", refuse)
+    for path, read in readers.items():
+        assert read()[1] is None, path
+        os.unlink(path)
+        assert read() == (None, protocol.NOT_FOUND), path

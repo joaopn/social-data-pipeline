@@ -360,7 +360,16 @@ def _refuse_constant(_name):
     raise ValueError("NaN and Infinity are not JSON")
 
 
+def _list_folder(path):
+    """List the folder of a file the other machine replaces, before opening it: an SMB (CIFS) client keeps serving the old file under a name renamed over until its folder is listed. A failed listing is ignored so the read reports its own problem."""
+    try:
+        os.listdir(path)
+    except OSError:
+        pass
+
+
 def _read_json(path, max_bytes):
+    _list_folder(os.path.dirname(path))
     raw, why = _read_bounded(path, max_bytes)
     if raw is None:
         return None, why
@@ -410,6 +419,7 @@ def read_log(folder, run_id, offset, max_bytes):
     """(bytes, None) of at most max_bytes of a run's log from offset on (empty at its end), or (None, why). The next offset is offset + len(bytes)."""
     if not (_is_int(offset) and offset >= 0 and _is_int(max_bytes) and max_bytes > 0):
         raise ValueError("offset and max_bytes must be a non-negative and a positive integer")
+    _list_folder(run_folder(folder, run_id))
     try:
         fd = os.open(log_path(folder, run_id), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
@@ -446,7 +456,10 @@ def run_ids_with_state(folder):
 
 
 def cancel_requested(folder, run_id):
-    return os.path.lexists(cancel_path(folder, run_id))
+    path = cancel_path(folder, run_id)
+    # The main machine makes this file: list its folder first, or an SMB client may keep answering "not there" from its cache.
+    _list_folder(os.path.dirname(path))
+    return os.path.lexists(path)
 
 
 # ── writing ─────────────────────────────────────────────────────────────────

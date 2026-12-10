@@ -1,4 +1,4 @@
-{#- The settings box's section "This deployment" (`GET /settings/deployment`, models `pages.query_limit_model` as `limit`, `pages.auto_title_model` as `titles` and `pages.claude_code_model` as `claude`, all from one `chat.settings`): the read-only query limit for chats in force, and a form that posts `chat.query_limit` to /pending, whose page asks for the management password before anything changes; then the switch of generated chat titles in force, and a form that posts `chat.auto_title` to /pending (a write action: its page asks no password); then the installed and the tested Claude Code version, a warning when they differ, and a form that posts `chat.claude_code` to /pending (a write action too). A failed read of any part says why and offers no form for it. -#}
+{#- The settings box's section "This deployment" (`GET /settings/deployment`, models `pages.query_limit_model` as `limit`, `pages.auto_title_model` as `titles` and `pages.claude_code_model` as `claude`, all from one `chat.settings`): the read-only query limit for chats in force, and a form that posts `chat.query_limit` to /pending, whose page asks for the management password before anything changes; then the switch of generated chat titles in force, and a form that posts `chat.auto_title` to /pending (a write action: its page asks no password); then the installed and the tested Claude Code version, a warning when they differ, and a form that installs a version with one click (`POST /chat/claude-code/install`, `chat.claude_code`, no pending page; default `latest`), the login's install that runs or ended (`install`) drawn under it by `_claude_code_install.html`. A failed read of any part says why and offers no form for it. -#}
 {%- if limit.failure %}
 <p class="small muted">The read-only query limit for chats could not be read: {{ limit.failure }}</p>
 {%- else %}
@@ -37,9 +37,9 @@
 {%- if claude.failure %}
 <p class="small muted">Claude Code could not be read: {{ claude.failure }}</p>
 {%- else %}
-<form class="col" method="post" action="/pending">
+<form class="col" hx-post="/chat/claude-code/install" hx-target="next .cc-out" hx-swap="innerHTML">
   <input type="hidden" name="form_token" value="{{ form_token }}">
-  <input type="hidden" name="action" value="chat.claude_code">
+  <input type="hidden" name="place" value="settings">
   {%- if claude.problem %}
   <p class="small">Claude Code installed: {{ claude.problem }}</p>
   {%- else %}
@@ -48,10 +48,11 @@
   {%- if claude.differs %}
   <p class="small">The installed version is not the tested one: the gateway's lists of model ids and headers were measured with {{ claude.tested }}, so another version may send a model id the gateway refuses or a header it drops.</p>
   {%- endif %}
-  <label for="setting-claude-code">Install Claude Code (stable, latest or an exact version such as {{ claude.tested }})</label>
-  <span class="row"><input class="grow" type="text" id="setting-claude-code" name="version" list="claude-code-channels" required maxlength="20" pattern="stable|latest|[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}" value="stable" autocomplete="off" spellcheck="false"><button type="submit" class="btn">Install…</button></span>
-  <datalist id="claude-code-channels"><option value="stable"></option><option value="latest"></option><option value="{{ claude.tested }}"></option></datalist>
+  <label for="setting-claude-code">Install Claude Code (latest, stable or an exact version such as {{ claude.tested }})</label>
+  <span class="row"><input class="grow" type="text" id="setting-claude-code" name="version" list="claude-code-channels" required maxlength="20" pattern="stable|latest|[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}" value="latest" autocomplete="off" spellcheck="false"><button type="submit" class="btn">Install</button></span>
+  <datalist id="claude-code-channels"><option value="latest"></option><option value="stable"></option><option value="{{ claude.tested }}"></option></datalist>
 </form>
+<div class="cc-out">{% if install %}{% include "_claude_code_install.html" %}{% endif %}</div>
 {%- endif %}
-<p class="small muted">The chat's Claude Code back end needs an installed version: it is downloaded on the host, checked against the release manifest and used by the chat from its next turn on.</p>
+<p class="small muted">The chat's Claude Code back end needs an installed version: one click downloads it on this machine (a few hundred MB), checks it against the release manifest, and the chat uses it from its next turn on.</p>
 <button type="button" class="btn" hx-get="/settings/prompt" hx-target="#prompt-box" hx-swap="innerHTML">Edit starting prompt…</button>

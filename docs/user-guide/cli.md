@@ -142,7 +142,7 @@ See [Web UI](webui.md).
 | Command | What it does |
 |---|---|
 | `python sdp.py chat setup` | Ask the back end (Claude Code on your own Claude subscription login, or an OpenAI-compatible endpoint with its address and model), the secret (asked without echo, stored in `.sdp/chat/credential/model.token`, mode 0600) and the work folder's soft cap; build the images `sdp-gateway` and `sdp-sandbox` |
-| `python sdp.py chat start` | Refused with the `claude-code` back end when no Claude Code is installed. Start the gateway and the sandbox, and attach the running MCP server of each database that is on a read-only user; refuses when no database can be read, saying why for each |
+| `python sdp.py chat start` | Start the gateway and the sandbox, and attach the running MCP server of each database that is on a read-only user; refuses when no database can be read, saying why for each |
 | `python sdp.py chat stop` | Stop and remove both containers and the chat's two networks, and detach the databases (exit code 1 when it does not run) |
 | `python sdp.py chat rebuild` | Rebuild the images `sdp-gateway` and `sdp-sandbox` from the saved settings, with no questions, then stop the chat (when it runs) and start it. A failed build leaves the running chat as it was (exit code 1). Use it to pick up new code; run `chat setup` only to change the settings. At a release tag the published images are pulled instead and each built only when its pull fails (see [Install steps](install.md#install-steps)). |
 | `python sdp.py chat status` | Say whether each container runs, the back end, which databases the chat can read now (and which dropped out since the start) and the work folder's size against its soft cap (exit code 0 when it runs) |

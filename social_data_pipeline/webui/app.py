@@ -13,8 +13,8 @@ Routes, each behind the checks of `guard` (host, origin, body, form token):
 - `GET /overview/live`: the Overview's live figures (the queries that wait for approval, each source's execution graph with its steps' states), a part of the page that the Overview asks once it has loaded, so that a slow scheduler or a large source never slows it: see `overview.read_live`. Its own bound (`Limits.live_workers`); a full bound answers 204, which leaves the page as it is. The figures are kept in the login's session (`WebSession.live`) unless the broker did not confirm the session; `?kept=1` answers the kept ones at once, with no call, and asks the fresh ones right after (as the plain route when none are kept), `?kept=only` (the page drawn from its kept read) the kept ones alone (204 when none are kept).
 - The Management pages (`/sources`, `/sources/<name>`, `/databases`, `/databases/<database>`, `/workers`, `/runs`, `/runs/<run id>`, `/system`), the actions (`POST /pending`, `/pending/<id>`, `POST /pending/<id>/confirm`, `/actions/<id>`) and the output view of a run (`/runs/<run id>/output`): see `management`.
 - The Queue window (`/queue`, `/queue/running-rows`, `/queue/auto-accept`, `/queue/<job id>`, `/queue/<job id>/preview`, `/queue/<job id>/download/<part>`), whose actions go through the same pending, confirm and outcome routes: see `queue`.
-- The Chat window (`/chat`, `/chat/new`, `/chat/reach`, `/chat/<id>`, its events part, send, stop, delete, its files and images): see `chat`.
-- `GET /settings/deployment`: the settings box's section "This deployment" (the read-only query limit for chats, `chat.settings`, and its form, which goes through `POST /pending` like every action), a part the box asks the first time it is opened.
+- The Chat window (`/chat`, `/chat/new`, `/chat/reach`, `/chat/<id>`, its events part, send, stop, delete, its files and images): see `chat`. Its notice of Claude Code and the one-click install (`/chat/claude-code`, `/chat/claude-code/install`), which the settings box uses too: see `claude_install`.
+- `GET /settings/deployment`: the settings box's section "This deployment" (the read-only query limit for chats, `chat.settings`, and its form, which goes through `POST /pending` like every action; Claude Code's install form, which posts to `POST /chat/claude-code/install` with one click), a part the box asks the first time it is opened.
 - `GET /settings/prompt`, `POST /settings/prompt`: the floating box of the starting prompt of new chats (`chat.settings`), saved with one click (`chat.prompt`, a write action) or reset to the built-in prompt.
 - `GET /status`: the top bar's live indicators (the broker, scheduler and sandbox pills, the number of queries waiting on the Queue window's tab), a part of the page that the frame asks once the page has loaded and every 30 seconds after, so that a slow or dead service never slows a page: see `status`.
 - `/static/...`: the stylesheets (`app.css`, the mock-up's kit; `chat.css`, `queue.css`, `manage.css`), the scripts (`theme.js`, run before the page is drawn, and `app.js`) and, in the image, htmx.
@@ -37,7 +37,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from social_data_pipeline.control import client as broker_client
-from social_data_pipeline.webui import actions, chat, config, guard, indexes, llm_setup, management, overview, queue, setup_db, setup_source, setup_source_change, status, words
+from social_data_pipeline.webui import actions, chat, claude_install, config, guard, indexes, llm_setup, management, overview, queue, setup_db, setup_source, setup_source_change, status, words
 from social_data_pipeline.webui import pages as pages_data
 from social_data_pipeline.webui.assistant import Assistant
 from social_data_pipeline.webui.calls import BUSY_GATE, Gate, call_broker, session_ends, why
@@ -128,6 +128,8 @@ class Limits:
     chat_query_workers: int = 2
     # The left column's data in reach (`/chat/reach`) has a bound of its own: one request asks the broker up to 53 times.
     chat_reach_workers: int = 2
+    # The Chat window's notice of Claude Code (`/chat/claude-code`) has a bound of its own: one request asks the broker twice and the runner once.
+    chat_claude_workers: int = 2
     chat_download_bytes: int = 1 << 30
     chat_image_bytes: int = 8 << 20
     chat_image_workers: int = 2
@@ -369,7 +371,7 @@ def create_app(settings, *, broker, scheduler=None, assistant=None, clock=time.m
 
     @api.get("/settings/deployment")
     async def deployment_settings(request: Request):
-        """The settings box's section "This deployment" (`_settings_deployment.html`): the read-only query limit for chats, the switch of generated chat titles and the installed and tested Claude Code versions from one `chat.settings`, and the forms that change them through the pending page (the management password asked there for the limit, a step-up action; none for the switch and the install, write actions). A part the box asks the first time it is opened, so that no page waits for it; a full bound answers the part with a line, a session the broker has ended the usual way to the login."""
+        """The settings box's section "This deployment" (`_settings_deployment.html`): the read-only query limit for chats, the switch of generated chat titles and the installed and tested Claude Code versions from one `chat.settings`, and the forms that change them: through the pending page for the limit (the management password asked there, a step-up action) and the switch (a write action, no password), with one click for the install (`claude_install`, no pending page); the login's install that runs or ended is drawn under its form. A part the box asks the first time it is opened, so that no page waits for it; a full bound answers the part with a line, a session the broker has ended the usual way to the login."""
         session_id, session = current(request)
         if session is None:
             return to_login(request, clear_cookie=bool(session_id))
@@ -386,7 +388,7 @@ def create_app(settings, *, broker, scheduler=None, assistant=None, clock=time.m
             model = pages_data.query_limit_model(kind, value)
             titles = pages_data.auto_title_model(kind, value)
             claude = pages_data.claude_code_model(kind, value)
-        return render("_settings_deployment.html", limit=model, titles=titles, claude=claude, form_token=session.form_token)
+        return render("_settings_deployment.html", limit=model, titles=titles, claude=claude, install=claude_install.install_model(session.claude_install, "settings"), form_token=session.form_token)
 
     def prompt_model(kind, value):
         """The starting prompt's box (`_settings_prompt.html`) from an answer of `chat.settings`: `instructions` and `queue` (the saved part, else the built-in one), `problem` (why the saved prompt cannot be shown, cleaned; the built-in texts are shown then) and `failure` (the sentence of a failed read or of an answer of another shape: no form)."""
@@ -494,6 +496,8 @@ def create_app(settings, *, broker, scheduler=None, assistant=None, clock=time.m
     setup_source.install(api, context)
     setup_source_change.install(api, context)
     indexes.install(api, context)
+    # Before the Chat window: `/chat/claude-code` would otherwise be read as a chat's id.
+    claude_install.install(api, context)
     chat.install(api, context)
 
     return guard.Guard(api, settings=settings, sessions=sessions, body_max=limits.body_max, body_seconds=limits.body_seconds, clock=clock)

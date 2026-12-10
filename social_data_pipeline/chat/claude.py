@@ -25,14 +25,14 @@ import time
 
 from .runner import BackendUnavailable
 
-# Claude Code is not part of the sandbox's image: `sdp chat claude-code --install` stores each version as `<version>/claude` under `.sdp/chat/claude-code/` with the file `current` naming the one in use, and `sdp chat start` mounts that folder read-only here. The binary is looked up from `current` at every turn and title, so an install is used from the next turn on.
+# Claude Code is not part of the sandbox's image: an install (the web UI's one click, or `sdp chat claude-code --install`) stores each version as `<version>/claude` under `.sdp/chat/claude-code/` with the file `current` naming the one in use, and `sdp chat start` mounts that folder read-only here. The binary is looked up from `current` at every turn and title, so an install is used from the next turn on.
 INSTALL_FOLDER = "/run/sdp-claude-code"
 CURRENT_NAME = "current"
 BINARY_NAME = "claude"
 CURRENT_MAX_BYTES = 64
 # An installed version: three numbers of at most six digits (ASCII only: `\d` would also take other scripts' digits).
 VERSION = re.compile(r"[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}")
-NOT_INSTALLED = "Claude Code is not installed in this deployment, or its installed copy cannot be read: install a version with python sdp.py chat claude-code --install stable, or in the web UI's Settings"
+NOT_INSTALLED = "Claude Code is not installed, or its installed copy cannot be read: install it in the web UI's Chat window (one click)"
 # Not a token: the sandbox holds no credential, and the gateway replaces the `Authorization` header with its own.
 PLACEHOLDER_TOKEN = "sdp-chat-placeholder-the-gateway-holds-the-real-token"
 TOOLS = ("Bash", "Read", "Write", "Edit", "Glob", "Grep")

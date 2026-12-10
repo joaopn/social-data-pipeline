@@ -400,6 +400,18 @@ def test_start_attaches_the_database_with_a_read_only_user(root, docker, capsys)
     assert host.CHAT_WINDOW in out
 
 
+@pytest.mark.parametrize("command", ["start", "rebuild"])
+def test_a_claude_code_chat_starts_with_no_claude_code_installed(root, docker, capsys, command):
+    """Bug class: `chat start` or `chat rebuild` refusing a chat whose Claude Code is not installed yet (installing it is the web UI's decision, never a terminal step), or starting it with no folder for the sandbox's read-only mount of Claude Code (Docker refuses a missing bind source)."""
+    set_up(root, installed=False)
+    docker.add(MONGO_ID, "mongo-mcp")
+    assert (host.cmd_rebuild(root) if command == "rebuild" else start(root)) == 0
+    folder = root / CHAT / "claude-code"
+    assert folder.is_dir() and oct(folder.stat().st_mode & 0o777) == "0o700" and list(folder.iterdir()) == []
+    out = capsys.readouterr().out
+    assert "The chat is started." in out and "Error" not in out and "sdp.py chat claude-code" not in out
+
+
 def test_a_database_without_the_read_only_user_key_is_never_attached(root, docker):
     """Bug class (security): an MCP server on the database's admin user put in the chat's reach because it runs."""
     set_up(root)

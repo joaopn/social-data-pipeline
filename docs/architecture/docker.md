@@ -102,7 +102,7 @@ The databases restart only on request (`restart: "no"`) and get long stop grace 
 | `Dockerfile.worker` | `python:3.13-slim` | PyYAML | The Docker client at a pinned version and checksum, and SDP's package, `config/`, `Dockerfile.gpu` and `requirements-gpu.txt`, from which it builds the GPU image on its own machine; runs as user 65534 unless started with `--user` |
 | `Dockerfile.webui` | `python:3.13-slim` | `requirements-webui.txt`: FastAPI, uvicorn, Jinja2 | `openssl`; htmx 2.0.4, Vega 6.4.0, Vega-Lite 6.5.0 and vega-embed 7.3.0, each checked against a SHA-256 sum |
 | `Dockerfile.gateway` | `python:3.13-slim` | none | The gateway package only |
-| `Dockerfile.sandbox` | `python:3.13-slim` | `requirements-sandbox.txt`: pandas, NumPy, Matplotlib, PyArrow, Altair and vl-convert (pinned), the `mcp` SDK | Claude Code at a pinned version, checked against a SHA-256 sum |
+| `Dockerfile.sandbox` | `python:3.13-slim` | `requirements-sandbox.txt`: pandas, NumPy, Matplotlib, PyArrow, Altair and vl-convert (pinned), the `mcp` SDK | no Claude Code: the operator installs it from the web UI (one click) into `.sdp/chat/claude-code/`, mounted read-only |
 
 `requirements-test.txt` is for the test suite only. The Python images copy the package code (and a copy of `config/`) in at build time. Configuration is not baked in for use: `./config` is mounted read-only into every pipeline container and the scheduler, so YAML edits apply at the next run. The web UI, gateway and sandbox images copy only the modules they import, each from a build context cut down by its ignore file where it has one.
 

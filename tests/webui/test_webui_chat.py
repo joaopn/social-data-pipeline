@@ -393,8 +393,8 @@ def test_hostile_text_is_text_everywhere(client, scripted):
 
 
 def nexts(page):
-    """The requests of the events part a page or part carries (the left column's data in reach, asked once at load, and the right column's turn totals, a part of their own, left out)."""
-    return [(html.unescape(href), trigger) for href, trigger in re.findall(r'hx-get="([^"]+)" hx-trigger="([^"]+)"', main_html(page)) if href != "/chat/reach" and not href.endswith("/totals")]
+    """The requests of the events part a page or part carries (the left column's data in reach, asked once at load, the notice of Claude Code and the right column's turn totals, parts of their own, left out)."""
+    return [(html.unescape(href), trigger) for href, trigger in re.findall(r'hx-get="([^"]+)" hx-trigger="([^"]+)"', main_html(page)) if href not in ("/chat/reach", "/chat/claude-code") and not href.endswith("/totals")]
 
 
 def test_the_events_part_pages_by_offset_and_stops_when_the_turn_has_ended(client, scripted):

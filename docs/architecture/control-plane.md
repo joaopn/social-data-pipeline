@@ -192,7 +192,7 @@ It does not defend against someone who can run programs on the host as you (that
 | Image | Built from | What it holds |
 |---|---|---|
 | `sdp-gateway` | `Dockerfile.gateway` | The gateway package on `python:3.13-slim`, as user 65534 |
-| `sdp-sandbox` | `Dockerfile.sandbox` | `python:3.13-slim` with pandas, numpy, matplotlib, pyarrow and the `mcp` package, and the chat's runner and its agent; as user 65534. It holds no Claude Code: the operator installs a version on the host (`python sdp.py chat claude-code --install`, checked against the release manifest), which `chat start` mounts read-only at `/run/sdp-claude-code` for the `claude-code` back end |
+| `sdp-sandbox` | `Dockerfile.sandbox` | `python:3.13-slim` with pandas, numpy, matplotlib, pyarrow and the `mcp` package, and the chat's runner and its agent; as user 65534. It holds no Claude Code: the operator installs a version on the host with one click in the web UI's Chat window or Settings (the write verb `chat.claude_code`, also `python sdp.py chat claude-code --install`; checked against the release manifest), whose folder `chat start` mounts read-only at `/run/sdp-claude-code` for the `claude-code` back end |
 
 Each image is built from a context cut down by its ignore file (`Dockerfile.gateway.dockerignore`, `Dockerfile.sandbox.dockerignore`) to the files that Dockerfile copies, so `.sdp` and the credential never reach Docker.
 

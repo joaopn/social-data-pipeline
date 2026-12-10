@@ -251,6 +251,11 @@ img { max-width: 100%; }
 .settings-box[hidden] { display: none; }
 .settings-box label { max-width: none; }
 .settings-box select { width: 100%; }
+/* Claude Code's one-click install (_claude_code_install.html): the Chat window's notice above the answer box and the settings box's line under its install form */
+.cc-install { gap: 6px; }
+.cc-install .cc-form { display: flex; }
+.cc-install .cc-bad { color: var(--crit); }
+.cc-out:empty { display: none; }
 /* the floating box of the starting prompt (_settings_prompt.html, swapped into frame.html's #prompt-box): hidden while empty, above the settings box; app.js empties it on Discard and Escape */
 .prompt-box:empty { display: none; }
 .prompt-box { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 30; width: min(760px, calc(100vw - 32px)); max-height: 85vh; overflow: auto; padding: 16px; background: var(--surface); color: var(--ink); border: 1px solid var(--line-2); border-radius: 10px; box-shadow: var(--shadow); }

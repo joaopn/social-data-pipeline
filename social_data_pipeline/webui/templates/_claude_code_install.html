@@ -1,0 +1,46 @@
+{#- Claude Code's one-click install (`claude_install`): `install.state` is `notice` (the Chat window's: no Claude Code installed, or `problem` says why the installed copy cannot be used; `line` the failure of this login's last install), `installing` (asks `/chat/claude-code/install` every 2 seconds and is replaced by its answer), `installed`, `failed` (its `line`; in the Chat window with the button again) or `unread` (the read failed: its `line`). The button posts `chat.claude_code` with `latest` at once: no pending page. `install.place` is where it is drawn (`chat` or `settings`), sent back with every request so the answer fits there. Every text is escaped. -#}
+{%- macro button(place) -%}
+<form class="cc-form" hx-post="/chat/claude-code/install" hx-target="closest .cc-install" hx-swap="outerHTML">
+  <input type="hidden" name="form_token" value="{{ form_token }}">
+  <input type="hidden" name="version" value="latest">
+  <input type="hidden" name="place" value="{{ place }}">
+  <button type="submit" class="btn primary">Install the latest Claude Code</button>
+</form>
+<p class="small muted">Downloaded on this machine, a few hundred MB, and checked against the release manifest. The chat uses it from its next turn on.</p>
+{%- endmacro -%}
+{%- if install.state == "notice" %}
+<div class="cc-install notice notice-warn col" role="status">
+  {%- if install.problem %}
+  <b>Claude Code cannot be used</b>
+  <p class="small">{{ install.problem }}</p>
+  {%- else %}
+  <b>Claude Code is not installed</b>
+  <p class="small">The chat's back end is Claude Code: it answers no question until a version is installed.</p>
+  {%- endif %}
+  {%- if install.line %}
+  <p class="small cc-bad" role="alert">{{ install.line }}</p>
+  {%- endif %}
+  {{ button("chat") }}
+</div>
+{%- elif install.state == "installing" %}
+<div class="cc-install notice col" role="status" hx-get="/chat/claude-code/install?place={{ install.place }}" hx-trigger="every 2s" hx-swap="outerHTML">
+  <span class="row"><span class="dot run" aria-hidden="true"></span><b>Installing Claude Code ({{ install.version }})…</b></span>
+  <p class="small muted">Downloading it on this machine (a few hundred MB) and checking it against the release manifest: this takes a few minutes, and you can leave this page meanwhile.</p>
+</div>
+{%- elif install.state == "installed" %}
+<div class="cc-install notice col" role="status">
+  <span class="row"><span class="dot ok" aria-hidden="true"></span><b>{% if install.installed %}Claude Code {{ install.installed }} is installed{% else %}Claude Code ({{ install.version }}) is installed{% endif %}</b></span>
+  <p class="small muted">The chat uses it from its next turn on; nothing was restarted.</p>
+</div>
+{%- elif install.state == "failed" %}
+<div class="cc-install notice notice-bad col" role="alert">
+  <p class="small">{{ install.line }}</p>
+  {%- if install.place == "chat" %}
+  {{ button("chat") }}
+  {%- endif %}
+</div>
+{%- else %}
+<div class="cc-install col">
+  <p class="small muted">{{ install.line }}</p>
+</div>
+{%- endif %}

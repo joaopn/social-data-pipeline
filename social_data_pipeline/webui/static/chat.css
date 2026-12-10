@@ -53,7 +53,9 @@
 .cw .chat .chat-end, .cw .chat .chat-note, .cw .chat .chat-unknown { margin: 2px 0 6px; }
 .cw .chat .note.crit { color: var(--ink); }
 .cw .chat-empty { margin: auto; max-width: 420px; display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
-.cw .composer-line { flex: none; margin: 0 max(16px, calc((100% - 820px) / 2)) 8px; }
+.cw .composer-line, .cw .cc-slot { flex: none; margin: 0 max(16px, calc((100% - 820px) / 2)) 8px; }
+/* the notice of Claude Code above the answer box (_claude_code_install.html, asked by .cc-slot): nothing while the slot is empty */
+.cw .cc-slot:empty { display: none; }
 .cw .mid .composer { margin-top: auto; padding: 4px max(16px, calc((100% - 820px) / 2)) 20px; flex: none; flex-wrap: wrap; border-top: 0; background: none; }
 .cw .composer .send { display: flex; gap: 8px; align-items: flex-end; flex: 1 1 420px; min-width: 0; }
 .cw .composer .send button { height: 32px; }
@@ -72,9 +74,9 @@
 :root[data-chat-panel="closed"] .cw .panel-handle[data-chat-panel], :root[data-chat-left="closed"] .cw .panel-handle[data-chat-left] { display: inline-flex; }
 /* each handle lies over a top corner of the scroller: the conversation and the answer box keep clear of its strip (130 px on the right, 100 px on the left) when the centred column leaves less room on that side */
 :root[data-chat-panel="closed"] .cw .mid .chat, :root[data-chat-panel="closed"] .cw .mid .composer { padding-right: max(130px, calc((100% - 820px) / 2)); }
-:root[data-chat-panel="closed"] .cw .composer-line { margin-right: max(130px, calc((100% - 820px) / 2)); }
+:root[data-chat-panel="closed"] .cw .composer-line, :root[data-chat-panel="closed"] .cw .cc-slot { margin-right: max(130px, calc((100% - 820px) / 2)); }
 :root[data-chat-left="closed"] .cw .mid .chat, :root[data-chat-left="closed"] .cw .mid .composer { padding-left: max(100px, calc((100% - 820px) / 2)); }
-:root[data-chat-left="closed"] .cw .composer-line { margin-left: max(100px, calc((100% - 820px) / 2)); }
+:root[data-chat-left="closed"] .cw .composer-line, :root[data-chat-left="closed"] .cw .cc-slot { margin-left: max(100px, calc((100% - 820px) / 2)); }
 /* the side columns' inner edges (div.col-edge, separators that app.js moves by drag and by the arrow keys): a 6 px strip over the column's border, at its current width, with an accent line while pointed at, focused or dragged; hidden with its column. While a drag runs the root has the class col-dragging: nothing is selected and the pointer stays the resize arrow */
 .cw .col-edge { position: absolute; top: 0; bottom: 0; width: 6px; z-index: 4; cursor: col-resize; touch-action: none; outline: none; }
 .cw .edge-left { left: calc(var(--chat-left-w, 236px) - 1px); }
@@ -140,7 +142,7 @@ a.thumb { color: inherit; } a.thumb:hover { border-color: var(--muted); text-dec
   .cw .col-edge, .cw .left-hide, :root[data-chat-left="closed"] .cw .panel-handle[data-chat-left] { display: none; }
   :root[data-chat-left="closed"] .cw .left { display: flex; }
   :root[data-chat-left="closed"] .cw .mid .chat, :root[data-chat-left="closed"] .cw .mid .composer { padding-left: max(16px, calc((100% - 820px) / 2)); }
-  :root[data-chat-left="closed"] .cw .composer-line { margin-left: max(16px, calc((100% - 820px) / 2)); }
+  :root[data-chat-left="closed"] .cw .composer-line, :root[data-chat-left="closed"] .cw .cc-slot { margin-left: max(16px, calc((100% - 820px) / 2)); }
 }
 
 /* the plot card's interactive chart (plots.js draws it with vega-embed, whose own style element is turned off: its rules, and the tooltip's, are here on the kit's tokens); a drawn chart hides the card's image, which stays the fallback */

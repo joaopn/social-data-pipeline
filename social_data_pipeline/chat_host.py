@@ -58,7 +58,8 @@ CLAUDE_CODE_PLATFORMS = {"x86_64": "linux-x64", "amd64": "linux-x64", "aarch64":
 CLAUDE_CODE_TIMEOUT_SECONDS = 60
 CLAUDE_CODE_MANIFEST_MAX_BYTES = 1024 * 1024
 CLAUDE_CODE_BINARY_MAX_BYTES = 2 * 1024 * 1024 * 1024
-CLAUDE_CODE_INSTALL = "python sdp.py chat claude-code --install stable"
+# What a damaged install says to do: the install is the web UI's one click (the terminal's `chat claude-code --install` stays for those who want it).
+CLAUDE_CODE_AGAIN = "Install it again in the web UI's Chat window or Settings"
 _CLAUDE_CODE_LEFTOVER = re.compile(r"(?:claude|current)\.[0-9a-f]{8}\.tmp")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 TOKEN_PATH = os.path.join(CHAT_FOLDER, CREDENTIAL_NAME, TOKEN_NAME)
@@ -1161,18 +1162,18 @@ def _current_version(folder_fd):
     try:
         data = files.read_file(folder_fd, chat_claude.CURRENT_NAME, chat_claude.CURRENT_MAX_BYTES)
     except files.BrokerFileError as error:
-        raise Refused(f"{shown} cannot be read ({error.message}). Install a version again: {CLAUDE_CODE_INSTALL}") from None
+        raise Refused(f"{shown} cannot be read ({error.message}). {CLAUDE_CODE_AGAIN}") from None
     if data is None:
         return None
     version = data.decode("ascii", "replace").removesuffix("\n")
     if not chat_claude.VERSION.fullmatch(version):
-        raise Refused(f"{shown} does not name a version. Install a version again: {CLAUDE_CODE_INSTALL}")
+        raise Refused(f"{shown} does not name a version. {CLAUDE_CODE_AGAIN}")
     try:
         info = os.stat(os.path.join(version, chat_claude.BINARY_NAME), dir_fd=folder_fd, follow_symlinks=False)
     except OSError:
         info = None
     if info is None or not stat.S_ISREG(info.st_mode):
-        raise Refused(f"the installed Claude Code {version} is missing from {CLAUDE_CODE_FOLDER}. Install a version again: {CLAUDE_CODE_INSTALL}")
+        raise Refused(f"the installed Claude Code {version} is missing from {CLAUDE_CODE_FOLDER}. {CLAUDE_CODE_AGAIN}")
     return version
 
 
@@ -1198,12 +1199,6 @@ def claude_code_setting(root):
     except Exception as error:
         data["problem"] = f"{CLAUDE_CODE_FOLDER} cannot be read ({type(error).__name__})"
     return data
-
-
-def _require_claude_code(root, settings):
-    """Refuse, before anything is made, a `claude-code` chat with no Claude Code installed."""
-    if settings["backend"] == CLAUDE_CODE and installed_claude_code(root) is None:
-        raise Refused(f"Claude Code is not installed (the sandbox's image holds none).\n  Install a version: {CLAUDE_CODE_INSTALL} (or latest, or an exact version such as {CLAUDE_CODE_VERSION}), or in the web UI's Settings (This deployment)")
 
 
 def is_claude_code_request(text):
@@ -1593,10 +1588,11 @@ def _gateway_config_removed(root):
 def _start(root, uid, gid):
     _check_root(root)
     settings = _settings_or_refuse(root)
-    _require_claude_code(root, settings)
-    # Deployments set up before the starting prompt have no folder for it; the sandbox's read-only mount needs one.
+    # Deployments set up before the starting prompt have no folder for it, and none has a folder of Claude Code before its first install; the sandbox's read-only mounts need both. A `claude-code` chat starts with no Claude Code installed: its turns then say how to install it in the web UI.
     with _chat_folder(root, create=False) as chat_fd:
         os.close(_prompt_folder(chat_fd, create=True))
+        if settings["backend"] == CLAUDE_CODE:
+            os.close(_claude_code_folder(chat_fd, create=True))
     seconds = query_seconds(root)
     titles = auto_title(root)
     for image in (GATEWAY_IMAGE, SANDBOX_IMAGE):
@@ -1685,7 +1681,7 @@ def _start(root, uid, gid):
 
 
 def cmd_start(root):
-    """`sdp chat start`: refuse a `claude-code` chat with no Claude Code installed (`install_claude_code`); make the two networks, write the gateway's config, start the gateway, start the chat's copies of the MongoDB and StarRocks MCP servers (with the query time limit of `CHAT_QUERY_TIMEOUT_SECONDS`) and attach the databases, start the sandbox. Exit code 0 when it was started, 1 with the reason otherwise (what it made is then removed)."""
+    """`sdp chat start`: make the two networks, write the gateway's config, start the gateway, start the chat's copies of the MongoDB and StarRocks MCP servers (with the query time limit of `CHAT_QUERY_TIMEOUT_SECONDS`) and attach the databases, start the sandbox. Exit code 0 when it was started, 1 with the reason otherwise (what it made is then removed)."""
     try:
         return _start(os.fspath(root), os.getuid(), os.getgid())
     except Refused as refusal:
@@ -1703,11 +1699,11 @@ def cmd_stop(root):
 
 
 def cmd_rebuild(root):
-    """`sdp chat rebuild`: from the saved settings, with no question (refused, like start, for a `claude-code` chat with no Claude Code installed), build both images as setup does, then stop the chat (when it runs) and start it. A failed build stops nothing. Exit code: start's, or 1 with one line when the chat is not set up or an image could not be built."""
+    """`sdp chat rebuild`: from the saved settings, with no question, build both images as setup does, then stop the chat (when it runs) and start it. A failed build stops nothing. Exit code: start's, or 1 with one line when the chat is not set up or an image could not be built."""
     root = os.fspath(root)
     try:
         _check_root(root)
-        _require_claude_code(root, _settings_or_refuse(root))
+        _settings_or_refuse(root)
         _build_images(root, "The running chat was not touched")
     except Refused as refusal:
         print(f"  Error: {refusal.message}")

@@ -7886,7 +7886,7 @@ def cmd_chat_claude_code(args):
         if setting["problem"]:
             print(f"  Error: {setting['problem']}.")
         else:
-            print(f"  Installed Claude Code: {setting['installed'] or 'none'}{'' if setting['installed'] else ' (a claude-code chat does not start without one)'}")
+            print(f"  Installed Claude Code: {setting['installed'] or 'none'}")
         print(f"  Tested with: {setting['tested']} (the gateway's model ids and anthropic-beta values were measured with it)")
         if setting["installed"] and setting["installed"] != setting["tested"]:
             print("  Warning: the installed version is not the tested one: it may send a model id the gateway refuses or an anthropic-beta value the gateway drops.")

@@ -34,23 +34,19 @@ python sdp.py db start                      # databases, MCP servers, scheduler
 python sdp.py chat setup
 ```
 
-**3. With `claude-code`, install Claude Code.** The sandbox's image holds no Claude Code: install a version (see [Claude Code](#claude-code)).
-
-```bash
-python sdp.py chat claude-code --install stable
-```
-
-**4. Start it.**
+**3. Start it.**
 
 ```bash
 python sdp.py chat start                    # gateway and sandbox; attaches the databases
 ```
 
-**5. Start the web UI, or restart it.** The Chat window is in the web UI; start it once the chat runs (stop and start it when it already ran).
+**4. Start the web UI, or restart it.** The Chat window is in the web UI; start it once the chat runs (stop and start it when it already ran).
 
 ```bash
 python sdp.py webui start
 ```
+
+**5. With `claude-code`, install Claude Code in the Chat window.** The sandbox's image holds no Claude Code. While none is installed, the Chat window says so above the answer box and offers one button, **Install the latest Claude Code**: one click, no confirm page and no password (see [Claude Code](#claude-code)).
 
 ## What chat setup asks
 
@@ -78,7 +74,7 @@ Everything is under `.sdp/chat/` in the deployment folder:
 | `.sdp/chat/work/` | 0700 | The chats: one folder per chat, made by the runner (see [A chat's files](#a-chats-files)); the sandbox's `/work` |
 | `.sdp/chat/socket/` | 0700 | The sandbox's `/run/sdp-chat`, which holds the runner's socket `runner.sock` (0600) while the chat runs |
 | `.sdp/chat/gateway/` | 0700 | The gateway's config (`config.json`, 0600), written by `chat start` and removed by `chat stop`; it holds no secret |
-| `.sdp/chat/claude-code/` | 0700 | The installed Claude Code: `<version>/claude` (0755) and `current` (0600), the version in use; made by `chat claude-code --install`, removed by `chat unsetup`. With `claude-code`, the sandbox's `/run/sdp-claude-code`, read-only |
+| `.sdp/chat/claude-code/` | 0700 | The installed Claude Code: `<version>/claude` (0755) and `current` (0600), the version in use; made by `chat start` for the `claude-code` back end (empty until the first install) and filled by an install, removed by `chat unsetup`. With `claude-code`, the sandbox's `/run/sdp-claude-code`, read-only |
 | `.sdp/chat/prompt/` | 0700 | The sandbox's `/run/sdp-chat-prompt`, read-only; made by `chat setup` (and by `chat start` when it is missing). It holds `prompt.json` (0600) while a [starting prompt](#starting-prompt) is saved |
 
 The modes are set explicitly, whatever your umask. Each folder must be a real folder that belongs to you: a symbolic link or a folder of another user in its place is refused and left as it is. The settings and the secret are written to a temporary file made with mode 0600 and then renamed, so a file is never half written.
@@ -88,7 +84,6 @@ The modes are set explicitly, whatever your umask. Each folder must be a real fo
 It refuses, with the command to run:
 
 - when the chat is not set up (the settings, the token file and both images must be there);
-- with `claude-code`, when no Claude Code is installed (`python sdp.py chat claude-code --install stable`, or the web UI's Settings);
 - when Docker runs rootless or remaps user ids (the sandbox's files would land on this machine owned by another user, and the gateway could not read your token);
 - when the chat already runs (stop it first);
 - when a container `sdp-gateway` or `sdp-sandbox`, or a network `sdp-chat` or `sdp-chat-up`, belongs to another deployment;
@@ -224,18 +219,20 @@ The switch is one value for the whole deployment, `CHAT_AUTO_TITLE` in `.env`: `
 
 ## Claude Code
 
-The `claude-code` back end runs Claude Code, which the sandbox's image does not hold: you install a version, and the deployment keeps it under `.sdp/chat/claude-code/`. `chat start` refuses without one.
+The `claude-code` back end runs Claude Code, which the sandbox's image does not hold: you install a version, and the deployment keeps it under `.sdp/chat/claude-code/`. `chat start` and `chat rebuild` start the chat whether or not one is installed; until one is, each question ends with "Claude Code is not installed, or its installed copy cannot be read: install it in the web UI's Chat window (one click)".
+
+**Install it in the web UI.** While the back end is `claude-code` and no version is installed (or the installed copy cannot be used), the Chat window shows a notice above the answer box with one button, **Install the latest Claude Code**. One click starts the install of `latest`, with no confirm page and no management password; the notice then says "Installing Claude Code (latest)…" until it ends and then "Claude Code <version> is installed", or why it failed (with the button again). You can leave the page meanwhile: the install goes on, and the Chat window shows how it stands when you come back. One install runs at a time: a second click while one runs starts nothing. To install another version later (`latest`, `stable` or an exact version), use the web UI's settings (the gear in the top bar, **This deployment**, see [The web UI](webui.md#the-pages)), also one click.
 
 Show the versions with `python sdp.py chat claude-code`: the installed version (or none) and the version this deployment was tested with, and a warning when they differ. The gateway forwards only the model ids and passes only the `anthropic-beta` values measured with the tested version, so another version may send a model id the gateway refuses or a header it drops. A pointer that cannot be read is shown as an error (exit code 1).
 
-Install with `python sdp.py chat claude-code --install <version>`, where the version is `stable`, `latest` or an exact version such as `2.1.328` (anything else is refused with exit code 1 before anything is fetched), or in the web UI's settings (the gear in the top bar, **This deployment**, see [The web UI](webui.md#the-pages)), which asks for no management password. The command runs on this machine, which needs to reach `https://downloads.claude.ai`:
+The terminal has the same install, for those who want it: `python sdp.py chat claude-code --install <version>`, where the version is `stable`, `latest` or an exact version such as `2.1.328` (anything else is refused with exit code 1 before anything is fetched). Either way the install runs on this machine, which needs to reach `https://downloads.claude.ai`:
 
 1. A channel (`stable`, `latest`) is resolved to its version through the release site.
 2. The release's `manifest.json` gives the binary's size and SHA-256 for this machine (`linux-x64` for x86_64, `linux-arm64` for arm64; any other machine is refused).
 3. The binary is downloaded into `.sdp/chat/claude-code/` under a temporary name and checked for its size and SHA-256.
 4. Only then is it moved to `.sdp/chat/claude-code/<version>/claude` (0755) and `current` switched to that version in one step. The other versions there are removed afterwards (one that cannot be removed is a warning).
 
-A failure at any step installs nothing and leaves the version in use as it was (exit code 1). Nothing is restarted: the sandbox sees the folder read-only, and a running chat uses the new version from its next turn on (a turn that runs keeps the version it started with). A turn that finds no installed version ends with an error that says how to install one.
+A failure at any step installs nothing and leaves the version in use as it was (exit code 1). Nothing is restarted: the sandbox sees the folder read-only, and a running chat uses the new version from its next turn on (a turn that runs keeps the version it started with). A turn that finds no installed version ends with an error that says to install it in the Chat window.
 
 ## Starting prompt
 
@@ -250,7 +247,7 @@ The web UI's Settings → This deployment → **Edit starting prompt…** edits 
 ## Stop, rebuild, status and unsetup
 
 - **`python sdp.py chat stop`** stops and removes both containers and the chat's copies of the MongoDB and StarRocks MCP servers, detaches every container from the chat's two networks (whatever its state: a container left attached to a removed network could no longer start; one that is already gone is no error), and removes both networks, the gateway's config and its copy of the scheduler's secret. The exit code is 0 when the chat ran, 1 when nothing ran (what an earlier start left is removed then too) or something could not be removed. It refuses, and stops nothing, when a container or network of the chat's names belongs to another deployment.
-- **`python sdp.py chat rebuild`** picks up new code of the chat or the gateway (after updating the clone): it builds `sdp-gateway` and `sdp-sandbox` again from the saved settings, asking nothing and printing Docker's output, then stops the chat when it runs and starts it, printing what `chat stop` and `chat start` print (a chat that did not run is simply started). It refuses, before building anything, when the chat is not set up (settings or credential missing) and, with `claude-code`, when no Claude Code is installed. When an image cannot be built it stops there with exit code 1 and the running chat is left as it was; otherwise its exit code is the start's. The chats and their files are kept. Run `chat setup` again only to change the back end, the credential or the cap.
+- **`python sdp.py chat rebuild`** picks up new code of the chat or the gateway (after updating the clone): it builds `sdp-gateway` and `sdp-sandbox` again from the saved settings, asking nothing and printing Docker's output, then stops the chat when it runs and starts it, printing what `chat stop` and `chat start` print (a chat that did not run is simply started). It refuses, before building anything, when the chat is not set up (settings or credential missing). When an image cannot be built it stops there with exit code 1 and the running chat is left as it was; otherwise its exit code is the start's. The chats and their files are kept. Run `chat setup` again only to change the back end, the credential or the cap.
 - **`python sdp.py chat status`** says whether the gateway and the sandbox run, the back end, which databases the chat can read now (read from the members of `sdp-chat-up` by their compose service label, so a database whose container was replaced since the start shows as dropped, with the commands that bring it back), whether the query queue is attached now, and the work folder's size: the sum of the sizes of its files, measured from this machine without following a link, against the soft cap set at setup. The walk stops after 1,000,000 entries and then says "more than". Status says when the folder is over the soft cap; the runner refuses to start a new turn then. The exit code is 0 when both containers run, 1 otherwise.
 - **`python sdp.py chat unsetup`** says what it removes (the images `sdp-gateway` and `sdp-sandbox`, and `.sdp/chat/config.json`, `.sdp/chat/credential/`, `.sdp/chat/socket/`, `.sdp/chat/gateway/` and `.sdp/chat/claude-code/`, the installed Claude Code) and asks to confirm (default no). It then refuses, removing nothing, while a container of the chat exists for this deployment (stop it first with `python sdp.py chat stop`), and also when Docker cannot be asked. Then it asks separately whether to also delete all chats and their files (`.sdp/chat/work/`, default no). Leftover temporary files of an interrupted setup beside `config.json` go too, `.sdp/chat/prompt/` goes when it is empty (a saved starting prompt stays), and `.sdp/chat/` itself goes when nothing is left in it; when something else stayed in it, one line says how many entries stayed. Nothing is removed through a symbolic link (see [How chat unsetup removes](../architecture/control-plane.md#how-chat-unsetup-removes)); what could not be removed is counted, and the command then exits with 1. A piece that is already gone is not an error.
 
@@ -259,7 +256,7 @@ The web UI's Settings → This deployment → **Edit starting prompt…** edits 
 | Command | What it does |
 |---|---|
 | `python sdp.py chat setup` | Asks the back end, the address and model (`openai-compatible`), the secret (without echo; on a second setup only when you replace it) and the work folder's soft cap; writes `.sdp/chat/`; builds the images `sdp-gateway` and `sdp-sandbox`. Exit code 0, or 1 with one line. |
-| `python sdp.py chat start` | Refused with `claude-code` when no Claude Code is installed. Starts the gateway and the sandbox and attaches each database whose running MCP server is on a read-only user (for MongoDB and StarRocks through the chat's own copy of the server, with the query time limit `CHAT_QUERY_TIMEOUT_SECONDS`); refuses, saying why for each database, when none can be attached. Exit code 0, or 1 with the reason (what it made is removed). |
+| `python sdp.py chat start` | Starts the gateway and the sandbox and attaches each database whose running MCP server is on a read-only user (for MongoDB and StarRocks through the chat's own copy of the server, with the query time limit `CHAT_QUERY_TIMEOUT_SECONDS`); refuses, saying why for each database, when none can be attached. Exit code 0, or 1 with the reason (what it made is removed). |
 | `python sdp.py chat stop` | Stops and removes both containers, the chat's copies of the MCP servers and both networks, and detaches the databases. Exit code 0, or 1 when nothing ran. |
 | `python sdp.py chat rebuild` | Builds both images again from the saved settings, with no questions, then stops the chat (when it runs) and starts it. Refused when the chat is not set up. Exit code: the start's, or 1 when an image could not be built (the running chat is then left as it was). At a release tag, this command and `chat setup` pull the published images instead and build each only when its pull fails (see [Install steps](install.md#install-steps)). |
 | `python sdp.py chat status` | Whether each container runs, the back end, the databases the chat can read now and those dropped since the start, the work folder's size against its soft cap. Exit code 0 when both containers run. |

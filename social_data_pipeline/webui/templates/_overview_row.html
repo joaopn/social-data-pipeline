@@ -1,17 +1,45 @@
-{#- One source's row of the Overview: its name (a link to its page when the name is plain), its size on disk, the line of its origin, and its compact execution graph (`_graph.html`), or one line in the graph's place: the placeholder of the first drawing, or why no graph is drawn. `r` is a row of `overview.grid` (the first drawing) or of `overview.read_live` (the live figures, sent with `oob`: in place of the row the page drew, by its id). -#}
+{#- One source's badge on the Overview, a `<details>` (it folds and unfolds without a script). Folded: its state, name and platform, its size on disk, its dump files and data types, one chip per step of its graph but the files (state, name and, for a step neither done nor not run, its figure), and its profiles, runs alive and failed loads. Open (CSS on `[open]`): the badge takes the whole row, its summary one line without the chips, and its body the compact execution graph (`_graph.html`, each step a link to the source's page with it selected), the legend, Run… and the source's page. A source whose figures could not be read says so in its summary. `r` is a row of `overview.grid` (the first drawing: the name and a placeholder) or of `overview.read_live` (the live figures, sent with `oob`: the inside of the badge the page drew is replaced by its id, so a badge the user opened stays open). -#}
 {% macro row(r, oob=False) -%}
-<div class="srcrow"{% if r.key %} id="r-{{ r.key }}"{% endif %}{% if oob %} hx-swap-oob="true"{% endif %}>
-  <div class="srcinfo"><b>{% if r.href %}<a href="{{ r.href }}">{{ r.name }}</a>{% else %}{{ r.name }}{% endif %}</b>{% if r.get("size") %} <span class="small muted src-size" title="{{ r.size.title }}">{{ r.size.text }}</span>{% endif %}
-    {%- if r.get("origin") %}<div class="small muted">{{ r.origin }}</div>{% endif %}
-    {%- if r.get("failed") %}<div class="small muted">{{ r.failed }}</div>{% endif %}</div>
-  {%- if r.get("graph") %}
-  {%- with graph = r.graph, source_name = r.name, compact = true %}{% include "_graph.html" %}{% endwith %}
-  {%- elif oob %}
-  <p class="small muted">{{ r.unusable }}</p>
+<details class="ov-badge"{% if r.key %} id="r-{{ r.key }}"{% endif %}{% if oob %} hx-swap-oob="innerHTML"{% endif %}>
+<summary>
+  <div class="ov-b-top"><span class="dot {{ r.get('dot', '') }}"></span><span class="ov-b-name">{{ r.name }}</span>{% if r.get("platform") %}<span class="tag">{{ r.platform }}</span>{% endif %}</div>
+  {%- if oob %}
+  {%- set facts = ([(r.dumps ~ " dump file" ~ ("s" if r.dumps != 1 else "")) if r.dumps is not none else none] + [r.detail]) | select | list %}
+  {%- if r.size or facts %}
+  <div class="ov-b-size">{% if r.size %}<big title="{{ r.size.title }}">{{ r.size.text }}</big>{% endif %}{% if facts %}<span>{{ facts | join(" · ") }}</span>{% endif %}</div>
+  {%- endif %}
+  {%- if r.graph %}
+  {%- set states = r.graph.states %}
+  <div class="ov-steps">
+    {%- for n in r.graph.layout.nodes if n.kind != "files" %}
+    {%- set s = states[n.id] %}
+    <span class="ov-step {{ {'queued': 'wait', 'idle': 'idle'}.get(s.state, s.state) }}" title="{{ n.label }}: {{ s.word }}{% if s.figure %} · {{ s.figure }}{% endif %}">{{ s.icon }} {{ n.label }}{% if s.figure and s.state not in ("done", "idle") %} {{ s.figure }}{% endif %}</span>
+    {%- endfor %}
+  </div>
+  {%- endif %}
+  {%- if r.unusable %}<p class="small muted">{{ r.unusable }}</p>{% endif %}
+  {%- if r.failed %}<p class="small muted">{{ r.failed }}</p>{% endif %}
+  <div class="ov-b-foot"><span>{{ r.profiles }} profile{{ "s" if r.profiles != 1 }}</span>
+    {%- if r.runs %}·<span>{{ r.runs }} run{{ "s" if r.runs != 1 }}</span>{% endif %}
+    {%- if r.failed_loads %}·<span class="bad">{{ r.failed_loads }} failed load{{ "s" if r.failed_loads != 1 }}</span>{% endif %}<span class="toggle"></span></div>
   {%- elif r.key %}
   <p class="small muted">Reading its settings and figures…</p>
   {%- else %}
   <p class="small muted">No graph: the name is not a plain name, so its figures are not read.</p>
   {%- endif %}
+</summary>
+{%- if r.href %}
+<div class="ov-b-body">
+  {%- if r.get("graph") %}
+  {%- with graph = r.graph, source_name = r.name, compact = true %}{% include "_graph.html" %}{% endwith %}
+  {%- endif %}
+  <div class="ov-b-actions">
+    {%- if r.get("graph") %}
+    <div class="legend2"><span class="gkey files">files</span><span class="gkey cpu">CPU</span><span class="gkey gpu">GPU</span><span class="gkey db">DB</span><span>✓ done</span><span>▶ running</span><span>✕ failed</span><span>… waiting: fewer files than the steps before</span><span>○ not run</span><span>N/M: a step's files against those of the steps before</span><span>≥ before a size: a folder not read whole</span></div>
+    {%- endif %}
+    <span class="right row"><a class="btn sm" href="{{ r.href }}?tab=graph#run">Run…</a><a class="btn sm primary" href="{{ r.href }}">Open {{ r.name }} →</a></span>
+  </div>
 </div>
+{%- endif %}
+</details>
 {%- endmacro %}

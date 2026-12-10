@@ -62,9 +62,9 @@ Once a run is started, the outcome links to its run page, which follows the run'
 
 ## Keep an eye on it
 
-The **Overview** is the first page of the Management window. **Needs attention** lists what wants you, such as ports open beyond this machine, services to restart and queries waiting for your approval. **Right now** shows the runs alive and the state of the databases. Under them each source has a row with its execution graph, small: every step it has, with its state and its files; a source or a step opens the source's Graph tab.
+The **Overview** is the first page of the Management window. On top, one line per thing that wants you, such as ports open beyond this machine, services to restart and queries waiting for your approval. Below, each source is a badge with its platform, its size on disk, its dump files and data types, the state of each step and its failed loads; click a badge to unfold its execution graph (every step it has, with its state and its files; a step opens the source's Graph tab) and click again to fold it. The column at the right shows the runs alive, the state of the databases, the MCP servers and the scheduler, and the GPU workers.
 
-![The Overview: Needs attention with a ports notice and three queries waiting, Right now with a run and the databases, and each source's execution graph](../assets/webui/overview.png)
+![The Overview: alerts for open ports and three queries waiting, a badge per source with one unfolded to its execution graph, and the runs, services and GPU workers at the right](../assets/webui/overview.png)
 
 ## Let agents query, through the queue
 

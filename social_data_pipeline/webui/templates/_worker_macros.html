@@ -1,4 +1,4 @@
-{#- The pieces of the Workers tab, of the Overview and of the outcome of Add a worker: the Overview's line of the GPU workers in "Right now" (`workers_line`: "checking…" when drawn from the page's read, which pings nothing, and each one's state when the live figures send it out of band); a line with its Copy button (`app.js` copies the text of the element the button's `data-copy` names), and a worker card's state (`pages.workers_block`'s row: "checking…" until the state part, `/workers/state`, answers it out of band). -#}
+{#- The pieces of the Workers tab, of the Overview and of the outcome of Add a worker: the Overview's lines of the GPU workers in its right column (`workers_line`: "checking…" when drawn from the page's read, which pings nothing, and each one's state when the live figures send it out of band); a line with its Copy button (`app.js` copies the text of the element the button's `data-copy` names), and a worker card's state (`pages.workers_block`'s row: "checking…" until the state part, `/workers/state`, answers it out of band). -#}
 {%- macro copyable(id, line) %}
 <div class="row copyline"><pre class="cli wrap grow"><code id="{{ id }}">{{ line }}</code></pre><button type="button" class="btn sm" data-copy="{{ id }}">Copy</button></div>
 {%- endmacro %}
@@ -24,9 +24,13 @@
 {%- macro workers_line(workers, oob=False) %}
 <div id="ov-workers" class="ov-workers"{% if oob %} hx-swap-oob="true"{% endif %}>
 {%- if workers and workers.ok and workers.rows %}
-{%- set states = workers.rows | map(attribute="state") | list %}
-<div class="att"><span class="dot {{ 'bad' if 'silent' in states else 'warn' if workers.rows | selectattr('version_differs') | list else '' if 'unasked' in states else 'ok' }}"></span><p><b>Workers:</b>
-  {%- for worker in workers.rows %} <b>{{ worker.name }}</b> {% if worker.state == "unasked" %}<span class="muted">checking…</span>{% elif worker.state == "silent" %}not responding{% else %}responding{% if worker.run %}, run <span class="mono small">{{ worker.run }}</span> in hand{% endif %}{% endif %}{% if not loop.last %} ·{% endif %}{% endfor %}</p><span class="right"><a class="btn sm" href="/workers">Open workers</a></span></div>
+{%- for worker in workers.rows %}
+<div class="ov-line"><span class="dot {{ 'bad' if worker.state == 'silent' else 'warn' if worker.version_differs else '' if worker.state == 'unasked' else 'ok' }}"></span><span class="grow"><b>{{ worker.name }}</b>{% if worker.run %}<span class="sub">run <span class="mono">{{ worker.run }}</span> in hand</span>{% elif worker.gpus %}<span class="sub">GPUs {{ worker.gpus }}</span>{% endif %}</span><span class="right">{% if worker.state == "unasked" %}checking…{% elif worker.state == "silent" %}not responding{% else %}responding{% endif %}</span></div>
+{%- endfor %}
+{%- elif workers and workers.ok %}
+<div class="ov-line"><span class="dot"></span><span class="grow muted">No GPU worker is added.</span></div>
+{%- else %}
+<div class="ov-line"><span class="dot bad"></span><span class="grow muted">The workers could not be read.</span></div>
 {%- endif -%}
 </div>
 {%- endmacro %}

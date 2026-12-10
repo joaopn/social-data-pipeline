@@ -1,29 +1,9 @@
-/* The Management window's own rules, on the kit's tokens of app.css: the mock-up's Overview (its two cards and the grid of sources and profiles), the Sources tab (the rail, the execution graph), the Databases and System tabs, the Runs, and the confirm, outcome and refusal pages drawn as the mock-up's dialog (a card in the page: no height and no scroll box of its own, so an approval's whole statement stays on the page). The mock-up's inline styles are classes here. */
+/* The Management window's own rules, on the kit's tokens of app.css: the Overview (alerts, source badges, right column), the Sources tab (the rail, the execution graph), the Databases and System tabs, the Runs, and the confirm, outcome and refusal pages drawn as the mock-up's dialog (a card in the page: no height and no scroll box of its own, so an approval's whole statement stays on the page). The mock-up's inline styles are classes here. */
 
 [hidden] { display: none !important; }
 
 /* The mock-up's "Run a profile…" at the right of the tab bar: the frame's tab bar has no slot for a page's own button, so the button sits in the page and is placed over the bar's right end. */
 
-/* Overview: "Needs attention" and "Right now" side by side, then the grid */
-.ov-top { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
-@media (max-width: 900px) { .ov-top { grid-template-columns: minmax(0, 1fr); } }
-.att { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
-.att:last-child { border-bottom: 0; }
-.card > .att + .att { margin-top: 0; }
-.att p { margin: 0; overflow-wrap: anywhere; }
-.att .grow pre { margin-top: 6px; }
-.att > .right { flex: none; }
-/* The kept live figures' lines, held by one element that asks the fresh ones (`_overview_live.html`): it draws no box, so the lines look as the fresh ones do; empty, it leaves the line before it the last one drawn. */
-.live-chain { display: contents; }
-.att:has(+ .live-chain:empty:last-child) { border-bottom: 0; }
-/* The Overview's sources, one row each: the name, size and origin at the left, the compact graph at the right. */
-.srcs { padding: 4px 6px; }
-.srcrow { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 10px; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--line); }
-.srcrow:last-child { border-bottom: 0; }
-.srcrow .srcinfo { min-width: 0; overflow-wrap: anywhere; }
-.srcrow .src-size { white-space: nowrap; }
-.srcrow .graph { padding: 0; }
-@media (max-width: 900px) { .srcrow { grid-template-columns: minmax(0, 1fr); } }
 /* Unfinished files that no alive run writes (or whose run cannot be told): a muted warning, never an error. */
 .unfinished { color: var(--warn); opacity: .85; }
 
@@ -206,6 +186,72 @@ ul.notice.bullets { padding-left: 28px; display: flex; flex-direction: column; g
 .copyline code { min-width: 0; }
 .wstate .dot { display: inline-block; margin-right: 4px; }
 details.startline > summary { font-size: 13px; color: var(--ink-2); }
-/* The Overview's line of the GPU workers in "Right now" (`_worker_macros.html` `workers_line`): its holder draws no box, and is empty when no worker was added. */
+
+/* ---------- Overview (`overview.html`, `_overview_row.html`, `_overview_live.html`) ----------
+   The alerts on top, one thin line each; the sources as badges at the left (a `<details>` each: folded a card, open the whole row with its execution graph); the runs, services and GPU workers in a column at the right. */
+.vh { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.ov-alerts { display: flex; flex-direction: column; gap: 6px; margin-bottom: 18px; }
+.ov-alerts > * + * { margin-top: 0; }
+.ov-alert { display: flex; align-items: center; gap: 10px; padding: 5px 12px; min-height: 36px; box-sizing: border-box; border-radius: 6px; background: var(--warn-soft); border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); font-size: 13px; }
+.ov-alert.bad { background: var(--crit-soft); border-color: color-mix(in srgb, var(--crit) 45%, transparent); }
+.ov-alert.quiet { background: none; border-color: transparent; padding-top: 0; padding-bottom: 0; min-height: 0; }
+.ov-alert p { margin: 0; color: var(--ink-2); overflow-wrap: anywhere; }
+.ov-alert b { color: var(--ink); }
+.ov-alert .grow pre { margin-top: 6px; }
+.ov-alert > .btn { flex: none; }
+/* The kept live figures' lines, held by one element that asks the fresh ones (`_overview_live.html`): it draws no box, so the lines look as the fresh ones do. */
+.live-chain { display: contents; }
+.ov-grid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 20px; align-items: start; }
+.main > .ov-grid { margin-top: 0; }
+@media (max-width: 900px) { .ov-grid { grid-template-columns: minmax(0, 1fr); } }
+.ov-sec-h { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; }
+.ov-sec-h h2 { font-size: 16px; margin: 0; }
+.ov-badges { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 12px; align-items: start; }
+section > .ov-badges { margin-top: 0; }
+.ov-badge { background: var(--surface); border: 1px solid var(--line-2); border-radius: 10px; transition: border-color .15s; min-width: 0; }
+.ov-badge:hover { border-color: var(--muted); }
+.ov-badge[open] { grid-column: 1 / -1; border-color: var(--accent); }
+.ov-badge > summary { list-style: none; cursor: pointer; padding: 14px 16px 12px; display: flex; flex-direction: column; gap: 10px; }
+.ov-badge > summary::-webkit-details-marker { display: none; }
+.ov-badge > summary p { margin: 0; overflow-wrap: anywhere; }
+.ov-badge[open] > summary { flex-direction: row; align-items: center; gap: 20px; border-bottom: 1px solid var(--line); }
+.ov-badge[open] > summary .ov-steps { display: none; }
+.ov-b-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ov-b-name { font-size: 17px; font-weight: 700; overflow-wrap: anywhere; }
+.ov-b-top .tag { margin-left: auto; }
+.ov-badge[open] .ov-b-top .tag { margin-left: 6px; }
+.ov-b-size { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.ov-b-size big { font-size: 24px; font-weight: 700; letter-spacing: -.5px; white-space: nowrap; }
+.ov-b-size span { color: var(--muted); font-size: 12px; }
+.ov-badge[open] .ov-b-size { flex-wrap: nowrap; }
+.ov-badge[open] .ov-b-size span { max-width: 170px; }
+.ov-steps { display: flex; flex-wrap: wrap; gap: 4px; }
+.ov-step { font: 11px var(--mono); padding: 2px 7px; border-radius: 10px; border: 1px solid var(--line-2); color: var(--ink-2); white-space: nowrap; }
+.ov-step.done { border-color: color-mix(in srgb, var(--good) 50%, transparent); color: color-mix(in srgb, var(--good) 55%, var(--ink)); background: var(--good-soft); }
+.ov-step.run { border-color: var(--accent); color: color-mix(in srgb, var(--accent) 55%, var(--ink)); background: var(--accent-soft); }
+.ov-step.fail { border-color: color-mix(in srgb, var(--crit) 60%, transparent); color: color-mix(in srgb, var(--crit) 50%, var(--ink)); background: var(--crit-soft); }
+.ov-step.wait { border-color: color-mix(in srgb, var(--warn) 50%, transparent); color: color-mix(in srgb, var(--warn) 60%, var(--ink)); }
+.ov-b-foot { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.ov-b-foot .bad { color: color-mix(in srgb, var(--crit) 50%, var(--ink)); }
+.ov-b-foot .toggle { margin-left: auto; color: var(--accent); }
+.ov-badge .toggle::after { content: "Show graph ▾"; }
+.ov-badge[open] .toggle::after { content: "Hide graph ▴"; }
+.ov-badge[open] .ov-b-foot { margin-left: auto; flex-shrink: 0; }
+.ov-b-body { padding: 12px 16px 14px; }
+.ov-b-body .graph { overflow-x: auto; padding: 0; }
+.ov-b-actions { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
+.ov-b-body > .ov-b-actions:first-child { margin-top: 0; }
+.ov-b-actions .legend2 { margin: 0; }
+.ov-side { display: flex; flex-direction: column; gap: 12px; }
+.ov-side > .card { padding: 12px 14px; margin-top: 0; }
+.ov-card-h { display: flex; align-items: center; margin-bottom: 8px; }
+.ov-card-h h3 { font-size: 13px; margin: 0; }
+.ov-card-h a { margin-left: auto; font-size: 12px; }
+.ov-side .card > * + * { margin-top: 0; }
 .ov-workers { display: contents; }
-.att:has(+ .ov-workers:empty:last-child) { border-bottom: 0; }
+.ov-line { display: flex; align-items: center; gap: 8px; font-size: 13px; padding: 7px 0; border-top: 1px solid var(--line); }
+.ov-card-h + .ov-line, .ov-card-h + .ov-workers > .ov-line:first-child { border-top: 0; }
+.ov-line .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ov-line .sub { display: block; color: var(--muted); font-size: 11.5px; }
+.ov-line .right { margin-left: auto; color: var(--muted); font-size: 12px; }
+.ov-line > .btn { flex: none; }

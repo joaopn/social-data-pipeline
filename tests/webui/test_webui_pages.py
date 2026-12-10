@@ -57,9 +57,14 @@ def client(app, make_client):
 def blocks_of(page):
     """The text of each section of the Overview, by its title."""
     found = {}
-    for title, body in re.findall(r'<h[23] id="[a-z]+-title">([^<]+)</h[23]>(.*?)</section>', page, re.DOTALL):
+    for title, body in re.findall(r'<h[23] id="[a-z]+-title"[^>]*>([^<]+)</h[23]>(.*?)</section>', page, re.DOTALL):
         found[title] = body
     return found
+
+
+def flat(markup):
+    """The text of some markup, its tags and runs of white space made one space."""
+    return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", markup)).split())
 
 
 # ── f. no inline code ───────────────────────────────────────────────────────
@@ -134,7 +139,7 @@ def test_a_plain_name_is_a_link_of_its_url_encoded_form(client, broker):
     broker.answers["source.list"] = source_list(*({"name": name, "profiles": []} for name in names))
     page = client.get("/overview").text
     # Each source's name links to its page.
-    hrefs = list(dict.fromkeys(re.findall(r'href="(/sources/[^"]*)"', page)))
+    hrefs = list(dict.fromkeys(re.findall(r'href="(/sources/[^"?#]*)"', page)))
     assert hrefs == [f"/sources/{name}" for name in names]
     assert overview.link("/sources/", "Reddit_2024.v2-x") == "/sources/Reddit_2024.v2-x"
     assert [client.get(href).status_code for href in hrefs] == [200, 200, 200]
@@ -156,9 +161,9 @@ def test_each_read_failing_alone_leaves_the_other_blocks(client, broker, failing
     labels = {"db.status": "Databases", "source.list": "Sources", "run.list": "Runs", "db.restart_needed": "Restart check", "worker.list": "Workers"}
     assert response.text.count(words.CODE_SENTENCES["timeout"]) == 1
     assert f"<b>{labels[failing]}:</b> {words.CODE_SENTENCES['timeout']}" in blocks["Needs attention"]
-    kept = {"db.status": ("Right now", "PostgreSQL running · MongoDB stopped"), "source.list": ("Sources and their execution graphs", '<div class="card mt srcs">'), "run.list": ("Right now", "r20261121T101500-0a1b2c")}
+    kept = {"db.status": ("Services", "PostgreSQL running MongoDB stopped"), "source.list": ("Sources", "demo Reading its settings and figures…"), "run.list": ("Running now", "r20261121T101500-0a1b2c")}
     for verb, (title, text) in kept.items():
-        assert (text in blocks[title]) == (verb != failing), verb
+        assert (text in flat(blocks[title])) == (verb != failing), verb
 
 
 def test_an_answer_of_another_shape_fails_its_block_only(client, broker):
@@ -175,13 +180,13 @@ def test_a_database_without_authentication_gets_a_standing_notice(client, broker
     """Bug class: a database that anyone on the network can read and change shown like any other."""
     broker.answers["db.status"] = db_status(auth={"enabled": False, "rw_users": []})
     page = client.get("/overview").text
-    assert "The database postgres runs without authentication" in page and "The database mongo runs without authentication" in page
+    assert "<b>No authentication:</b> the database postgres runs without it" in page and "<b>No authentication:</b> the database mongo runs without it" in page
     broker.answers["db.status"] = db_status()
     page = client.get("/overview?fresh=1").text
-    assert "without authentication" not in page
+    assert "No authentication" not in page
     broker.answers["db.status"] = db_status(auth={"enabled": True, "rw_users": [{"db": "postgres", "user": "postgres"}]})
     page = client.get("/overview?fresh=1").text
-    assert "The database mongo runs without authentication" in page and "The database postgres runs" not in page
+    assert "the database mongo runs without it" in page and "the database postgres runs" not in page
 
 
 def test_ports_open_beyond_the_machine_get_one_notice(client, broker):
@@ -194,17 +199,17 @@ def test_ports_open_beyond_the_machine_get_one_notice(client, broker):
         auth={"enabled": True, "rw_users": [{"db": "postgres"}, {"db": "starrocks"}]},
     )
     page = client.get("/overview").text
-    notices = re.findall(r"These services publish their ports.*?</p>", page, re.DOTALL)
+    notices = re.findall(r"<b>Open ports:</b> these services publish their ports.*?</p>", page, re.DOTALL)
     assert len(notices) == 1
     assert "postgres (5432), starrocks (9030, 8030, 8040), postgres-mcp (8000), jobs (8050)." in " ".join(notices[0].split())
     broker.answers["db.status"] = db_status(databases=[{"db": "postgres", "port": "5432", "running": False}], configured=["postgres"])
-    assert "These services publish their ports" not in client.get("/overview?fresh=1").text
+    assert "these services publish their ports" not in client.get("/overview?fresh=1").text
 
 
 def test_the_runs_block_lists_only_runs_alive_now(client, broker):
     """Bug class: finished runs listed as if alive, or a terminal run left out."""
     broker.answers["run.list"] = run_list(a_run(id="r20261121T101500-aaaaaa", state="finished"), a_run(id="r20261121T101500-bbbbbb", state="detached"), a_run(id="live-0123456789ab", kind="terminal", state="running"), a_run(id="r20261121T101500-cccccc", state="cancelled"))
-    runs = blocks_of(client.get("/overview").text)["Right now"]
+    runs = blocks_of(client.get("/overview").text)["Running now"]
     assert "bbbbbb" in runs and "live-0123456789ab" in runs
     assert "aaaaaa" not in runs and "cccccc" not in runs
 
@@ -283,14 +288,14 @@ def test_the_grid_has_a_column_for_every_profile_and_no_other():
 
 
 def live_row(part, key):
-    """One source's row that a live part sends out of band: ({step: (state, figure or None)} of its graph, the row's text without its graph)."""
-    row = part.split(f'<div class="srcrow" id="r-{key}" hx-swap-oob="true">')[1].split('<div class="srcrow"')[0]
+    """One source's badge that a live part sends out of band (its inside, in place of the badge the page drew): ({step: (state, figure or None)} of its graph, the text of its summary: what the badge shows folded)."""
+    row = part.split(f'<details class="ov-badge" id="r-{key}" hx-swap-oob="innerHTML">')[1].split("</details>")[0]
     steps = {}
     for node in re.findall(r'<a class="gn .*?</a>', row, re.S):
         state, step = re.match(r'<a class="gn (\w+) \w+" href="/sources/[^"?]+\?tab=graph&amp;step=([\w.]+)">', node).groups()
         figure = re.search(r'<text class="gfig"[^>]*>([^<]*)</text>', node)
         steps[step] = (state, html.unescape(figure[1]) if figure else None)
-    return steps, " ".join(html.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"<svg.*</svg>", "", row, flags=re.S))).split())
+    return steps, flat(row.split("</summary>")[0])
 
 
 def test_the_live_figures_fill_the_queue_line_and_each_sources_graph_from_table_calls_only(client, broker, door, monkeypatch):
@@ -307,7 +312,7 @@ def test_the_live_figures_fill_the_queue_line_and_each_sources_graph_from_table_
     broker.answers["source.size"] = lambda fields: broker_client.BrokerError("failed", "x") if fields["name"] == "b.2" else source_size(fields["name"], total_bytes=1_449_950_000, complete=False)
     page = client.get("/overview").text
     demo, other, third = overview.cell_key("demo"), overview.cell_key("b.2"), overview.cell_key("third")
-    assert f'<div class="srcrow" id="r-{demo}">' in page and f'id="r-{other}"' in page and "gsvg" not in page
+    assert f'<details class="ov-badge" id="r-{demo}">' in page and f'id="r-{other}"' in page and "gsvg" not in page
     assert main_html(page).count("Reading its settings and figures…") == 3
 
     door.add("pending", a_job())
@@ -322,11 +327,13 @@ def test_the_live_figures_fill_the_queue_line_and_each_sources_graph_from_table_
         "dumps": ("done", "1 file"), "parse": ("done", "7/1"), "lingua": ("run", "7/7"), "ml.toxic_roberta": ("done", "7/7"), "ml.go_emotions": ("queued", "1/7"),
         "sr_ingest": ("fail", "7/7"), "mongo_ingest": ("queued", "0/7"),
     }
-    assert text == "demo ≥ 1.4 GB Custom · submissions" and f'title="{overview.SIZE_AT_LEAST}">≥ 1.4 GB</span>' in part.text
+    # Folded, the badge shows the platform, the size, the dump files and data types, a chip per step (with its figure while neither done nor not run), the profiles, the runs alive on the source and its failed loads.
+    assert text == "demo Custom ≥ 1.4 GB 1 dump file · submissions ✓ parse ▶ lingua 7/7 ✓ toxic_roberta … go_emotions 1/7 ✕ sr_ingest 7/7 … mongo_ingest 0/7 5 profiles · 1 run · 2 failed loads"
+    assert f'<big title="{overview.SIZE_AT_LEAST}">≥ 1.4 GB</big>' in part.text and '<span id="ov-total" hx-swap-oob="true"> · <span title="at least: a folder of the source could not be read whole">≥ 1.4 GB</span> on disk</span>' in part.text
     steps, text = live_row(part.text, other)
     assert steps == {"dumps": ("idle", None), "parse": ("idle", None), "sr_ingest": ("done", "8")}
-    assert text == f"b.2 Custom · submissions Finished files not read: {words.CODE_SENTENCES['timeout']} · Size not read: {words.sentence(broker_client.BrokerError('failed', 'x'))}"
-    assert live_row(part.text, third) == ({}, "third " + overview.LIVE_CUT.format(2, 3))
+    assert text == f"b.2 Custom submissions ○ parse ✓ sr_ingest Finished files not read: {words.CODE_SENTENCES['timeout']} · Size not read: {words.sentence(broker_client.BrokerError('failed', 'x'))} 2 profiles"
+    assert live_row(part.text, third) == ({}, "third " + overview.LIVE_CUT.format(2, 3) + " 1 profile")
     asked = [(call[2], call[3]) for call in broker.calls if call[0] == "call"]
     per_source = ["source.settings", "source.progress", "source.status", "source.size"]
     # The workers are pinged in a thread of their own, alongside the rest, with a time limit above the ping's 10 s.
@@ -341,12 +348,14 @@ def test_the_live_figures_fill_the_queue_line_and_each_sources_graph_from_table_
     assert "Queue:" not in client.get("/overview/live", headers=HX).text
     door.answers["counts"] = broker_client.BrokerUnreachable("no_reply")
     part = client.get("/overview/live", headers=HX).text
-    assert "<b>Queue:</b> The scheduler did not answer: " in part and f'id="r-{demo}" hx-swap-oob="true"' in part
+    assert "<b>Queue:</b> The scheduler did not answer: " in part and f'id="r-{demo}" hx-swap-oob="innerHTML"' in part
 
     broker.answers["run.list"] = broker_client.BrokerError("timeout", "x")
     part = client.get("/overview/live", headers=HX).text
-    assert "the runs could not be read, so no step says running" in part
-    assert live_row(part, demo)[0]["lingua"] == ("done", "7/7")
+    assert "<b>Runs:</b> they could not be read, so no step says running" in part
+    steps, text = live_row(part, demo)
+    # Runs not read: no step running, and the badge counts no run rather than none.
+    assert steps["lingua"] == ("done", "7/7") and text.endswith("5 profiles · 2 failed loads")
 
 
 def test_a_source_whose_settings_cannot_be_read_says_so_in_its_row_only(client, broker):
@@ -356,8 +365,8 @@ def test_a_source_whose_settings_cannot_be_read_says_so_in_its_row_only(client, 
     broker.calls.clear()
     part = client.get("/overview/live", headers=HX).text
     assert set(live_row(part, overview.cell_key("demo"))[0]) == {"dumps", "parse"}
-    assert live_row(part, overview.cell_key("gone")) == ({}, f"gone 1.4 GB Settings not read: {words.CODE_SENTENCES['timeout']}")
-    assert live_row(part, overview.cell_key("odd"))[1] == "odd 1.4 GB The graph cannot be drawn: its platform.yaml cannot be read. Look at it in a terminal with python sdp.py source settings odd."
+    assert live_row(part, overview.cell_key("gone")) == ({}, f"gone 1.4 GB 1 dump file Settings not read: {words.CODE_SENTENCES['timeout']} 1 profile")
+    assert live_row(part, overview.cell_key("odd"))[1] == "odd 1.4 GB 1 dump file The graph cannot be drawn: its platform.yaml cannot be read. Look at it in a terminal with python sdp.py source settings odd. 1 profile"
     asked = [(call[2], call[3]["name"]) for call in broker.calls if call[0] == "call" and call[2].startswith("source.") and call[2] != "source.list"]
     assert [verb for verb, name in asked if name != "demo"] == ["source.settings", "source.size"] * 2
 
@@ -369,7 +378,7 @@ REFRESH = 'hx-get="/overview?fresh=1" hx-trigger="load" hx-select="main.main" hx
 
 def without_live(markup):
     """A page's markup with the live part's placeholder reduced to its class (what it asks differs between a fresh and a kept page)."""
-    return re.sub(r'<div class="att live"[^>]*>', '<div class="att live">', markup)
+    return re.sub(r'<div class="ov-alert quiet live"[^>]*>', '<div class="ov-alert quiet live">', markup)
 
 
 def main_tag(page):
@@ -392,15 +401,15 @@ def test_a_second_opening_is_drawn_from_the_kept_read_and_asks_the_fresh_page(cl
 
 def test_a_fresh_read_asks_every_verb_and_replaces_the_kept_answers(client, broker):
     """Bug class: `?fresh=1` drawn from the kept read (the page never refreshes), carrying the refresh request itself (a loop), or not keeping what it read (the next opening shows the first read for ever)."""
-    assert "PostgreSQL running · MongoDB stopped" in client.get("/overview").text
+    assert "PostgreSQL running MongoDB stopped" in flat(client.get("/overview").text)
     broker.answers["db.status"] = db_status(databases=[{"db": "postgres", "port": "5432", "running": False}], configured=["postgres"])
     broker.calls.clear()
     fresh = client.get("/overview?fresh=1", headers=HX)
     assert fresh.status_code == 200 and sorted(broker.verbs_called()) == sorted(overview.READ_VERBS)
-    assert "hx-get" not in main_tag(fresh.text) and "PostgreSQL stopped" in fresh.text
+    assert "hx-get" not in main_tag(fresh.text) and "PostgreSQL stopped" in flat(fresh.text)
     broker.calls.clear()
     kept = client.get("/overview")
-    assert broker.calls == [] and "PostgreSQL stopped" in kept.text and "PostgreSQL running" not in kept.text
+    assert broker.calls == [] and "PostgreSQL stopped" in flat(kept.text) and "PostgreSQL running" not in flat(kept.text)
 
 
 def test_kept_live_figures_are_answered_at_once_and_ask_the_fresh_ones(client, broker, door):
@@ -410,17 +419,17 @@ def test_kept_live_figures_are_answered_at_once_and_ask_the_fresh_ones(client, b
     assert 'hx-get="/overview/live" hx-trigger="load"' in page
     broker.calls.clear()
     plain = client.get("/overview/live", headers=HX)
-    assert plain.status_code == 200 and broker.verbs_called() and f'id="r-{key}" hx-swap-oob="true"' in plain.text
+    assert plain.status_code == 200 and broker.verbs_called() and f'id="r-{key}" hx-swap-oob="innerHTML"' in plain.text
     assert 'hx-trigger="load"' not in plain.text and "hx-get" not in plain.text
 
     broker.calls.clear()
     asked = len(door.requests)
     kept = client.get("/overview/live?kept=1&quiet=1", headers=HX)
     assert kept.status_code == 200 and broker.calls == [] and len(door.requests) == asked
-    assert f'id="r-{key}" hx-swap-oob="true"' in kept.text
+    assert f'id="r-{key}" hx-swap-oob="innerHTML"' in kept.text
     assert re.search(r'^<div class="live-chain" hx-get="/overview/live\?quiet=1" hx-trigger="load" hx-swap="outerHTML">.*Nothing needs attention\..*</div>', kept.text, re.S)
     only = client.get("/overview/live?kept=only", headers=HX)
-    assert broker.calls == [] and f'id="r-{key}" hx-swap-oob="true"' in only.text and "hx-get" not in only.text
+    assert broker.calls == [] and f'id="r-{key}" hx-swap-oob="innerHTML"' in only.text and "hx-get" not in only.text
 
     from_kept = client.get("/overview").text
     assert 'hx-get="/overview/live?kept=only" hx-trigger="load"' in from_kept
@@ -433,7 +442,7 @@ def test_kept_live_without_kept_figures_is_the_plain_route(client, broker, clock
     key = overview.cell_key("demo")
     broker.calls.clear()
     part = client.get("/overview/live?kept=1", headers=HX)
-    assert part.status_code == 200 and broker.verbs_called() and f'id="r-{key}" hx-swap-oob="true"' in part.text and "hx-get" not in part.text
+    assert part.status_code == 200 and broker.verbs_called() and f'id="r-{key}" hx-swap-oob="innerHTML"' in part.text and "hx-get" not in part.text
     assert client.get("/overview/live?kept=1", headers=HX).text.startswith('<div class="live-chain"')
     broker.answers["audit.list"] = broker_client.BrokerError("timeout", "x")
     clock.now += 60
@@ -443,7 +452,7 @@ def test_kept_live_without_kept_figures_is_the_plain_route(client, broker, clock
     assert broker.verbs_called() == ["audit.list"] and "live-chain" not in again.text
     assert client.get("/overview/live?kept=only", headers=HX).status_code == 204
     client.get("/overview")
-    assert "/overview/live?kept" not in client.get("/overview").text and 'class="att live">' in client.get("/overview").text
+    assert "/overview/live?kept" not in client.get("/overview").text and 'class="ov-alert quiet live">' in client.get("/overview").text
 
 
 def test_an_ended_session_on_the_kept_pages_refresh_goes_to_the_login_and_drops_what_was_kept(client, app, broker):
@@ -532,13 +541,13 @@ def test_a_malformed_size_answer_is_a_shape_failure_of_its_row_only(client, brok
     broker.answers["source.size"] = answer
     part = client.get("/overview/live", headers=HX)
     steps, text = live_row(part.text, overview.cell_key("demo"))
-    assert part.status_code == 200 and "src-size" not in part.text
-    assert text == f"demo Custom · submissions Size not read: {overview.SHAPE_SENTENCE}" and "parse" in steps
+    assert part.status_code == 200 and "<big" not in part.text
+    assert text == f"demo Custom submissions ✓ parse … lingua Size not read: {overview.SHAPE_SENTENCE} 2 profiles" and "parse" in steps
 
 
 def test_the_overview_legend_says_what_the_states_and_figures_are(client):
     """Bug class: graphs whose icons and figures nobody can read: what each state is, what a figure counts against, what the size beside a name is."""
-    legend = re.search(r'<div class="legend2 mt" id="graphs-legend">(.*?)</div>', client.get("/overview").text, re.S)[1]
-    text = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", legend)).split())
-    for words_ in ("✓ done", "▶ running", "✕ failed", "… waiting: fewer files than the steps before", "○ not run", "N/M: a step's files against those of the steps before", "its size on disk ( source size ; ≥: a folder not read whole)"):
+    legend = re.search(r'<div class="legend2">(.*?)</div>', client.get("/overview/live", headers=HX).text, re.S)[1]
+    text = flat(legend)
+    for words_ in ("✓ done", "▶ running", "✕ failed", "… waiting: fewer files than the steps before", "○ not run", "N/M: a step's files against those of the steps before", "≥ before a size: a folder not read whole"):
         assert words_ in text, words_

@@ -1,4 +1,4 @@
-{#- The Overview, as the mock-up draws it: "Needs attention" and "Right now" side by side, then one row per source with its compact execution graph. The page shows what its five reads say at once; the queue's line and each source's row with its graph come from `/overview/live` once the page has loaded (`_overview_live.html`), first the login's kept figures (`?kept=1`, when `live_kept`) and then the fresh ones. `from_kept`: the page is drawn from the login's kept read, so the main area asks the fresh page (`/overview?fresh=1`) once drawn and takes its main area in its place (`hx-disinherit` keeps its `hx-select` from the live part's request), and the live part shows only the kept figures (`?kept=only`; nothing is asked when none are kept), since the fresh main area asks for the fresh ones itself. -#}
+{#- The Overview: the alerts on top, one thin line each (every notice, a failed read, the live figures' lines in the place of their placeholder); then the sources as badges at the left (`_overview_row.html`: folded, a badge shows its size and the state of each step; open, its compact execution graph) and a right column: the runs alive, the services, the GPU workers. The page shows what its five reads say at once; the queue's line, each source's badge with its graph and the sources' total size come from `/overview/live` once the page has loaded (`_overview_live.html`), first the login's kept figures (`?kept=1`, when `live_kept`) and then the fresh ones. `from_kept`: the page is drawn from the login's kept read, so the main area asks the fresh page (`/overview?fresh=1`) once drawn and takes its main area in its place (`hx-disinherit` keeps its `hx-select` from the live part's request), and the live part shows only the kept figures (`?kept=only`; nothing is asked when none are kept), since the fresh main area asks for the fresh ones itself. -#}
 {% extends "frame.html" %}
 {% from "_overview_row.html" import row with context %}
 {% import "_worker_macros.html" as wm %}
@@ -9,78 +9,89 @@
 {%- set restarts = blocks["db.restart_needed"] %}
 {%- set workers = blocks["worker.list"] %}
 <main class="main"{% if from_kept %} hx-get="/overview?fresh=1" hx-trigger="load" hx-select="main.main" hx-swap="outerHTML" hx-disinherit="*"{% endif %}>
-<div class="cards ov-top">
-  <section class="card" aria-labelledby="attention-title">
-    <h3 id="attention-title">Needs attention</h3>
-    {%- set quiet = databases.ok and sources.ok and runs.ok and not databases.unauthenticated and not databases.open_ports and runs.docker_available and restarts.ok and not restarts.services and workers.ok %}
-    {%- for label, block in (("Databases", databases), ("Sources", sources), ("Runs", runs), ("Restart check", restarts), ("Workers", workers)) %}
-    {%- if not block.ok %}
-    <div class="att"><span class="dot bad"></span><div class="grow"><p><b>{{ label }}:</b> {{ block.sentence }}</p>
-      {%- if block.errors %}<pre class="output mt">{{ block.errors }}</pre>{% endif %}</div></div>
-    {%- endif %}
-    {%- endfor %}
-    {%- if databases.ok %}
-    {%- for name in databases.unauthenticated %}
-    <div class="att"><span class="dot warn"></span><p>The database {{ name }} runs without authentication: anyone who can reach its port can read and change its data.</p><span class="right row"><a class="btn sm" href="/databases">Open databases</a></span></div>
-    {%- endfor %}
-    {%- if databases.open_ports %}
-    <div class="att"><span class="dot warn"></span><p>These services publish their ports on every address of this machine, so other machines can reach them:
-      {%- for service in databases.open_ports %} {{ service.service }} ({{ service.ports | join(", ") }}){% if not loop.last %},{% endif %}{% endfor %}.</p></div>
-    {%- endif %}
-    {%- endif %}
-    {%- if restarts.ok and restarts.services %}
-    <div class="att"><span class="dot warn"></span><p><b>Restart to apply:</b> the settings of
-      {%- for row in restarts.services %} {{ row.service }} ({{ row.files | join(", ") }}){% if not loop.last %},{% endif %}{% endfor %} changed after it started. Nothing restarts by itself.</p><span class="right"><a class="btn sm" href="/restart?services={{ restarts.restart | join(',') }}">Restart…</a></span></div>
-    {%- endif %}
-    {%- if runs.ok and not runs.docker_available %}
-    <div class="att"><span class="dot warn"></span><p>Docker cannot be asked: runs started in a terminal are not listed.</p></div>
-    {%- endif %}
-    {%- set live_query = ("?kept=only" if from_kept else "?kept=1") if live_kept else "" %}
-    {%- set live_query = live_query ~ (("&" if live_query else "?") ~ "quiet=1" if quiet else "") %}
-    <div class="att live"{% if live_kept or not from_kept %} hx-get="/overview/live{{ live_query }}" hx-trigger="load" hx-swap="outerHTML"{% endif %}><span class="dot"></span><p class="muted">Asking the scheduler and the sources' folders…</p></div>
-  </section>
-  <section class="card" aria-labelledby="now-title">
-    <h3 id="now-title">Right now</h3>
-    {%- if runs.ok %}
-    {%- for row in runs.rows %}
-    <div class="att"><span class="dot run"></span><p>{% if row.label is not none %}<b>{{ row.label }}</b>{% else %}<b class="mono">{{ row.profile }}</b> on {% if row.source_href %}<a href="{{ row.source_href }}">{{ row.source }}</a>{% else %}{{ row.source }}{% endif %}{% endif %} · {{ row.state }} · since {{ row.started }} <span class="muted small mono">{{ row.id }}</span></p>{% if row.href %}<span class="right"><a class="btn sm" href="{{ row.href }}">Log</a></span>{% endif %}</div>
-    {%- else %}
-    <div class="att"><span class="dot"></span><p class="muted">No run is alive.</p></div>
-    {%- endfor %}
-    {%- else %}
-    <div class="att"><span class="dot"></span><p class="muted">The runs could not be read (see Needs attention).</p></div>
-    {%- endif %}
-    {%- if not databases.ok %}
-    <div class="att"><span class="dot"></span><p class="muted">The databases could not be read (see Needs attention).</p></div>
-    {%- elif not databases.configured %}
-    <div class="att"><span class="dot"></span><p class="muted">No database is configured.</p></div>
-    {%- else %}
-    {%- set up = databases.rows | selectattr("running") | map(attribute="title") | list %}
-    {%- set down = databases.rows | rejectattr("running") | map(attribute="title") | list %}
-    <div class="att"><span class="dot{{ ' ok' if up and not down else ' warn' if up else '' }}"></span><p>
-      {%- if up %}{{ up | join(", ") }} running{% endif %}{% if up and down %} · {% endif %}{% if down %}{{ down | join(", ") }} stopped{% endif %}
-      {%- if databases.mcp_running %} · {{ databases.mcp_running }} MCP server{{ "s" if databases.mcp_running != 1 }} running{% endif %}
-      {%- if databases.jobs_running is not none %} · the scheduler {{ "running" if databases.jobs_running else "stopped" }}{% endif %}</p><span class="right"><a class="btn sm" href="/databases">Open databases</a></span></div>
-    {%- endif %}
-    {#- The GPU workers, only when one was added: "checking…" until the live figures send their state. #}
-    {{ wm.workers_line(workers) }}
-  </section>
-</div>
+<section class="ov-alerts" aria-labelledby="attention-title">
+  <h2 id="attention-title" class="vh">Needs attention</h2>
+  {%- set quiet = databases.ok and sources.ok and runs.ok and not databases.unauthenticated and not databases.open_ports and runs.docker_available and restarts.ok and not restarts.services and workers.ok %}
+  {%- for label, block in (("Databases", databases), ("Sources", sources), ("Runs", runs), ("Restart check", restarts), ("Workers", workers)) %}
+  {%- if not block.ok %}
+  <div class="ov-alert bad"><span class="dot bad"></span><div class="grow"><p><b>{{ label }}:</b> {{ block.sentence }}</p>
+    {%- if block.errors %}<pre class="output mt">{{ block.errors }}</pre>{% endif %}</div></div>
+  {%- endif %}
+  {%- endfor %}
+  {%- if databases.ok %}
+  {%- for name in databases.unauthenticated %}
+  <div class="ov-alert"><span class="dot warn"></span><p class="grow"><b>No authentication:</b> the database {{ name }} runs without it, so anyone who can reach its port can read and change its data.</p><a class="btn sm" href="/databases">Databases</a></div>
+  {%- endfor %}
+  {%- if databases.open_ports %}
+  <div class="ov-alert"><span class="dot warn"></span><p class="grow"><b>Open ports:</b> these services publish their ports on every address of this machine, so other machines can reach them:
+    {%- for service in databases.open_ports %} {{ service.service }} ({{ service.ports | join(", ") }}){% if not loop.last %},{% endif %}{% endfor %}.</p><a class="btn sm ghost" href="/databases">Details</a></div>
+  {%- endif %}
+  {%- endif %}
+  {%- if restarts.ok and restarts.services %}
+  <div class="ov-alert"><span class="dot warn"></span><p class="grow"><b>Restart to apply:</b> the settings of
+    {%- for row in restarts.services %} {{ row.service }} ({{ row.files | join(", ") }}){% if not loop.last %},{% endif %}{% endfor %} changed after it started. Nothing restarts by itself.</p><a class="btn sm" href="/restart?services={{ restarts.restart | join(',') }}">Restart…</a></div>
+  {%- endif %}
+  {%- if runs.ok and not runs.docker_available %}
+  <div class="ov-alert"><span class="dot warn"></span><p class="grow"><b>Docker:</b> it cannot be asked, so runs started in a terminal are not listed.</p></div>
+  {%- endif %}
+  {%- set live_query = ("?kept=only" if from_kept else "?kept=1") if live_kept else "" %}
+  {%- set live_query = live_query ~ (("&" if live_query else "?") ~ "quiet=1" if quiet else "") %}
+  <div class="ov-alert quiet live"{% if live_kept or not from_kept %} hx-get="/overview/live{{ live_query }}" hx-trigger="load" hx-swap="outerHTML"{% endif %}><span class="dot"></span><p class="muted">Asking the scheduler and the sources' folders…</p></div>
+</section>
 
-<section class="mt-l" aria-labelledby="graphs-title">
-  <div class="row"><h2 id="graphs-title">Sources and their execution graphs</h2><span class="muted small">one graph per source, drawn from its settings · a source or a step opens the source's graph</span></div>
+<div class="ov-grid">
+<section aria-labelledby="sources-title">
+  <div class="ov-sec-h"><h2 id="sources-title">Sources</h2>{% if sources.ok and sources.rows %}<span class="muted small">{{ sources.rows | length }} source{{ "s" if sources.rows | length != 1 }}<span id="ov-total"></span></span>{% endif %}</div>
   {%- if not sources.ok %}
-  <p class="muted mt">The sources could not be read (see Needs attention).</p>
+  <p class="muted">The sources could not be read.</p>
   {%- elif not sources.rows %}
-  <p class="muted mt">No source is configured. Add one with <a href="/add-source">Add source</a>, or in a terminal with <code>python sdp.py source add &lt;name&gt;</code>.</p>
+  <p class="muted">No source is configured. Add one with <a href="/add-source">Add source</a>, or in a terminal with <code>python sdp.py source add &lt;name&gt;</code>.</p>
   {%- else %}
-  <div class="legend2 mt" id="graphs-legend"><span>✓ done</span><span>▶ running</span><span>✕ failed</span><span>… waiting: fewer files than the steps before</span><span>○ not run</span><span>N/M: a step's files against those of the steps before</span><span>beside a name: its size on disk (<code>source size</code>; ≥: a folder not read whole)</span></div>
-  <div class="card mt srcs">
+  <div class="ov-badges">
     {%- for r in grid %}
     {{ row(r) }}
     {%- endfor %}
   </div>
   {%- endif %}
 </section>
+
+<aside class="ov-side">
+  <section class="card" aria-labelledby="running-title">
+    <div class="ov-card-h"><h3 id="running-title">Running now</h3><a href="/runs">All runs →</a></div>
+    {%- if runs.ok %}
+    {%- for row in runs.rows %}
+    <div class="ov-line"><span class="dot run"></span><span class="grow">{% if row.label is not none %}<b>{{ row.label }}</b>{% else %}<b class="mono">{{ row.profile }}</b> on {% if row.source_href %}<a href="{{ row.source_href }}">{{ row.source }}</a>{% else %}{{ row.source }}{% endif %}{% endif %} · {{ row.state }}<span class="sub">since {{ row.started }} · <span class="mono">{{ row.id }}</span></span></span>{% if row.href %}<a class="btn sm" href="{{ row.href }}">Log</a>{% endif %}</div>
+    {%- else %}
+    <div class="ov-line"><span class="dot"></span><span class="grow muted">No run is alive.</span></div>
+    {%- endfor %}
+    {%- else %}
+    <div class="ov-line"><span class="dot bad"></span><span class="grow muted">The runs could not be read.</span></div>
+    {%- endif %}
+  </section>
+  <section class="card" aria-labelledby="services-title">
+    <div class="ov-card-h"><h3 id="services-title">Services</h3><a href="/databases">Databases →</a></div>
+    {%- if not databases.ok %}
+    <div class="ov-line"><span class="dot bad"></span><span class="grow muted">The databases could not be read.</span></div>
+    {%- elif not databases.configured %}
+    <div class="ov-line"><span class="dot"></span><span class="grow muted">No database is configured.</span></div>
+    {%- else %}
+    {%- for database in databases.rows %}
+    <div class="ov-line"><span class="dot{{ ' ok' if database.running }}"></span><span class="grow">{{ database.title }}</span><span class="right">{{ "running" if database.running else "stopped" }}</span></div>
+    {%- endfor %}
+    {%- if databases.mcp_running %}
+    <div class="ov-line"><span class="dot ok"></span><span class="grow">MCP servers</span><span class="right">{{ databases.mcp_running }} running</span></div>
+    {%- endif %}
+    {%- if databases.jobs_running is not none %}
+    <div class="ov-line"><span class="dot{{ ' ok' if databases.jobs_running }}"></span><span class="grow">Query scheduler</span><span class="right">{{ "running" if databases.jobs_running else "stopped" }}</span></div>
+    {%- endif %}
+    {%- endif %}
+  </section>
+  <section class="card" aria-labelledby="workers-title">
+    <div class="ov-card-h"><h3 id="workers-title">GPU workers</h3><a href="/workers">Workers →</a></div>
+    {#- "checking…" until the live figures send their state. #}
+    {{ wm.workers_line(workers) }}
+  </section>
+</aside>
+</div>
 </main>
 {% endblock %}

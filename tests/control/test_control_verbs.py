@@ -369,7 +369,7 @@ class TestDenyByDefault:
         shared = tmp_path / "shared"
         shared.mkdir()
         monkeypatch.setattr(sdp, "ROOT", tmp_path)
-        fields = verbs.validate_request("worker.add", {"name": "gpu", "shared_folder": str(shared), "gpu_shared_folder": "/mnt/gpu/sdp/"})
+        fields = verbs.validate_request("worker.add", {"name": "gpu", "shared_folder": str(shared), "gpus": [0, 1], "gpu_shared_folder": "/mnt/gpu/sdp/"})
 
         assert fields["gpu_shared_folder"] == "/mnt/gpu/sdp"
         assert sdp.do_worker_add(**fields) == 0

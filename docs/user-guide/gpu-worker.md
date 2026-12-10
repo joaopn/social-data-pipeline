@@ -11,9 +11,11 @@ A GPU worker runs the `ml` profile's classifiers on another machine, one with NV
 
 | On the main machine | On the GPU machine |
 |---|---|
-| **1. Add the worker.** In the web UI: **Management → Workers → Add a worker**, with a name, the shared folder as this machine mounts it and as the GPU machine mounts it (empty: the same path). In a terminal: `python sdp.py worker add gpu-01 --shared-folder /mnt/shared --gpu-shared-folder /data/shared`. It makes the worker's folder in the shared folder and shows the finished command to run on the GPU machine. | **2. Start the worker.** In a clone of SDP at the same version as the main machine, paste that command: `python sdp.py worker start gpu-01 --shared-folder /data/shared`. It ends with "Worker gpu-01 is running." |
+| **1. Add the worker.** In the web UI: **Management → Workers → Add a worker**, with a name, the shared folder as this machine mounts it and as the GPU machine mounts it (empty: the same path), and the worker's GPUs. In a terminal: `python sdp.py worker add gpu-01 --shared-folder /mnt/shared --gpus 0,1 --gpu-shared-folder /data/shared`. It makes the worker's folder in the shared folder and shows the finished command to run on the GPU machine. | **2. Start the worker.** In a clone of SDP at the same version as the main machine, paste that command: `python sdp.py worker start gpu-01 --shared-folder /data/shared`. It ends with "Worker gpu-01 is running." |
 
 The name is 1 to 32 characters from `a-z`, `0-9`, `_` and `-`, starting with a letter or digit. Each path of the shared folder is the absolute path at which that machine mounts it; the two may differ (`--gpu-shared-folder` defaults to `--shared-folder`). A path may not hold `:`, `,`, a quote or a control character.
+
+The GPUs are a setting of the worker, required when it is added: 1 to 16 GPU ids, comma-separated, as `nvidia-smi` numbers them on the GPU machine (`--gpus 0,1`). Every run sent to the worker uses them, whatever the source's own GPU setting (`gpu_classifiers.gpu_ids` in its `ml.yaml`) says; the source's configuration is not changed, and runs on the main machine keep using it. To change a worker's GPUs, remove it and add it again. A worker added before GPUs were a worker setting has none: `worker list` and the Workers tab say so, and a run on it is refused until it is removed and added again.
 
 `worker start` checks, each with one sentence that says what to do when it fails: that Docker answers, that the shared folder exists, and that the worker's folder `.sdp-workers/<name>/` is in it (made by step 1). It warns when Docker lists no NVIDIA runtime. Then it pulls the worker image `ghcr.io/joaopn/sdp-worker:<version>` (at a release checkout) or builds `sdp-worker:local` from the clone (otherwise), makes the Hugging Face cache `~/.cache/huggingface`, starts the container `sdp-worker-<name>` and checks that it runs. The container runs as your user with the Docker socket's group, mounts the Docker socket and the shared folder, and restarts unless you stop it. If the classifiers need a Hugging Face token (gated models), set `SDP_WORKER_HF_TOKEN` in the shell before `worker start`: it is passed to the container by name, never as text.
 
@@ -67,7 +69,7 @@ flowchart LR
 | Crosses | Does not cross |
 |---|---|
 | The task: the run id, the source's name, the classifier (or all), the file filter, the paths of the source's `parsed/` and `output/` and of the configuration copy, relative to the shared folder | `.env` and every password |
-| A copy of only the configuration the `ml` stage reads: `ml/pipeline.yaml`, `ml/gpu_classifiers.yaml`, `ml/user.yaml` when it exists, and the source's `platform.yaml` and `ml.yaml` | Database settings, credentials, and the configuration of other sources |
+| A copy of only the configuration the `ml` stage reads: `ml/pipeline.yaml`, `ml/gpu_classifiers.yaml`, `ml/user.yaml` when it exists, and the source's `platform.yaml` and `ml.yaml`, the copy of `ml.yaml` with `gpu_ids` set to the worker's GPUs | Database settings, credentials, and the configuration of other sources |
 | The ping and the pong (a token; the worker's SDP version, GPU image state and run in hand) | The Hugging Face token: it is a setting of the worker (`SDP_WORKER_HF_TOKEN`), never written to the shared folder |
 | The run's state and log, and a cancel file | Access to either machine's Docker |
 
@@ -77,7 +79,7 @@ The classifier container on the GPU machine mounts the source's `parsed/` read-o
 
 The worker writes why in the run's state, and the run ends with that sentence: a task of another SDP version than its own; a source name that is not a single folder name, or a classifier or file filter of the wrong form; a `parsed`, `output` or configuration path that leaves the shared folder (through `..` or a link) or does not exist; a task file it cannot read.
 
-Before anything is written, `run ml --worker` on the main machine refuses a profile other than `ml`, `--build` (the worker builds its own GPU image) and `--skip-lingua-files`; a worker not added here; a source without `ml.yaml`, or whose `parsed/` or `output/` is not inside the shared folder, or whose `parsed/` does not exist; and, last, a worker that does not answer the ping or runs another SDP version.
+Before anything is written, `run ml --worker` on the main machine refuses a profile other than `ml`, `--build` (the worker builds its own GPU image) and `--skip-lingua-files`; a worker not added here, or one without GPUs (added before GPUs were a worker setting); a source without `ml.yaml`, or whose `parsed/` or `output/` is not inside the shared folder, or whose `parsed/` does not exist; and, last, a worker that does not answer the ping or runs another SDP version.
 
 ## Cancel and a silent worker
 

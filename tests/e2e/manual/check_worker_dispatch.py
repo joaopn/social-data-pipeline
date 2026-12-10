@@ -113,7 +113,7 @@ def main():
         base.build(base.STANDIN_IMAGE, standin_context / "Dockerfile", standin_context)
 
         print("1. worker add and list")
-        code, out = deployment.cli("worker", "add", WORKER, "--shared-folder", str(shared), "--gpu-shared-folder", str(gpu))
+        code, out = deployment.cli("worker", "add", WORKER, "--shared-folder", str(shared), "--gpus", "0", "--gpu-shared-folder", str(gpu))
         check(code == 0 and os.path.isdir(os.path.join(folder, protocol.TASKS_FOLDER)), "the worker is added and its folder made")
         line = f"python sdp.py worker start {WORKER} --shared-folder {gpu}"
         check(out.rstrip().endswith(f"On the GPU machine, in a clone of SDP {SDP_VERSION}, run:\n\n    {line}"), f"it ends with the finished line to run on the GPU machine:\n{out}")

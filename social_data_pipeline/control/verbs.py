@@ -657,11 +657,11 @@ VERBS = _registry(
     ),
     Verb(
         name="worker.add", cls="step_up", cli=("worker", "add"),
-        cli_inputs={"name", "shared_folder", "gpu_shared_folder"},
-        # The shared folder is a host path (a wide input): the action refuses one that does not exist, is not writable or holds characters a mount line cannot take. The GPU machine's path of it (also a path, not looked at here: it only goes into the printed start line) defaults to the same.
-        socket_inputs={"name": Field(Name(), required=True), "shared_folder": Field(Path(), required=True), "gpu_shared_folder": Field(Path())},
+        cli_inputs={"name", "shared_folder", "gpus", "gpu_shared_folder"},
+        # The shared folder is a host path (a wide input): the action refuses one that does not exist, is not writable or holds characters a mount line cannot take. The GPU machine's path of it (also a path, not looked at here: it only goes into the printed start line) defaults to the same. The GPUs (the terminal's comma-separated `--gpus`) are the ids every run on the worker uses; the action refuses an empty list.
+        socket_inputs={"name": Field(Name(), required=True), "shared_folder": Field(Path(), required=True), "gpus": Field(ListOf(IntRange(0, 255), 16, unique=True), required=True), "gpu_shared_folder": Field(Path())},
         socket_enabled=True,
-        note="Records the worker in .sdp/workers.json, makes its folder in the shared folder and prints the command that starts it on the GPU machine (python sdp.py worker start).",
+        note="Records the worker with its GPUs in .sdp/workers.json, makes its folder in the shared folder and prints the command that starts it on the GPU machine (python sdp.py worker start).",
         action="do_worker_add",
     ),
     Verb(

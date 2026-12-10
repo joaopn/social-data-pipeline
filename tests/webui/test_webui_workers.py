@@ -98,11 +98,11 @@ def test_the_ml_form_posts_its_worker_and_never_a_rebuild_with_it(client, broker
 
 def test_the_confirm_page_of_adding_a_worker_draws_its_text_as_bullets(client):
     """Bug class: a list of short items drawn as one run-on sentence (or as a Python tuple's text) on the confirm page."""
-    path = pending_path(choose(client, "worker.add", form_token(client), name="gpu-01", shared_folder="/mnt/shared/sdp"))
+    path = pending_path(choose(client, "worker.add", form_token(client), name="gpu-01", shared_folder="/mnt/shared/sdp", gpus="0, 1"))
     page = client.get(path).text
     bullets = re.search(r'<ul class="notice bullets">(.*?)</ul>', page, re.S)[1]
-    assert [html.unescape(item) for item in re.findall(r"<li>(.*?)</li>", bullets)] == list(actions.worker_add_sentence({"name": "gpu-01", "shared_folder": "/mnt/shared/sdp"})) and "(&#39;" not in page
-    assert "<li>GPU machine&#39;s path to the share: /mnt/shared/sdp.</li>" in bullets
+    assert [html.unescape(item) for item in re.findall(r"<li>(.*?)</li>", bullets)] == list(actions.worker_add_sentence({"name": "gpu-01", "shared_folder": "/mnt/shared/sdp", "gpus": [0, 1]})) and "(&#39;" not in page
+    assert "<li>GPU machine&#39;s path to the share: /mnt/shared/sdp.</li>" in bullets and "<li>GPUs: 0, 1.</li>" in bullets
 
 
 @pytest.mark.parametrize("verb", ["worker.add", "worker.remove"])
@@ -115,7 +115,7 @@ def test_the_result_page_of_a_worker_added_or_removed_shows_only_its_heading_the
     }[verb]
     broker.answers[verb] = {"exit_code": 0, "output": output, "errors": ""}
     token = form_token(client)
-    fields = {"name": "gpu-01", "shared_folder": "/mnt/shared/sdp"} if verb == "worker.add" else {"name": "gpu-01"}
+    fields = {"name": "gpu-01", "shared_folder": "/mnt/shared/sdp", "gpus": "0"} if verb == "worker.add" else {"name": "gpu-01"}
     path = pending_path(choose(client, verb, token, **fields))
     done = confirm(client, path, token, PASSWORD)
     page = client.get(done.headers["location"]).text

@@ -1,10 +1,10 @@
 """The main deployment's side of a GPU worker: the record of the workers added here, the command that starts one on its machine, the ping that asks whether it answers, the checks before a run is sent, the configuration snapshot a run takes with it, and the follower that turns the worker's state and log into this side's output and exit code.
 
-The workers are recorded in `<root>/.sdp/workers.json` (`{"workers": {<name>: {"shared_folder": <absolute path>, "gpu_shared_folder": <absolute path>, "added": <time>}}}`; a record written before `gpu_shared_folder` existed has none, and its GPU machine's path is the shared folder), written with the broker's file rules (`control.files`: folder 0700, file 0600, replaced in one step). The shared folder is kept as it was given, not resolved: it is the path at which this machine mounts it; `gpu_shared_folder` is the path at which the GPU machine mounts it, which goes into the line that starts the worker there. The worker's machine may mount it at another path, so every path a task carries is relative to the shared folder (a folder of a source is resolved with `os.path.realpath`, checked to be inside the resolved shared folder and written relative to it); the worker joins it to its own path of the shared folder.
+The workers are recorded in `<root>/.sdp/workers.json` (`{"workers": {<name>: {"shared_folder": <absolute path>, "gpu_shared_folder": <absolute path>, "gpus": [<GPU id>, ...], "added": <time>}}}`; a record written before `gpu_shared_folder` existed has none, and its GPU machine's path is the shared folder; one written before `gpus` existed has none, and no run is sent to it), written with the broker's file rules (`control.files`: folder 0700, file 0600, replaced in one step). The shared folder is kept as it was given, not resolved: it is the path at which this machine mounts it; `gpu_shared_folder` is the path at which the GPU machine mounts it, which goes into the line that starts the worker there. The worker's machine may mount it at another path, so every path a task carries is relative to the shared folder (a folder of a source is resolved with `os.path.realpath`, checked to be inside the resolved shared folder and written relative to it); the worker joins it to its own path of the shared folder.
 
-A run sent to a worker takes a snapshot of exactly the configuration the `ml` stage reads (`core.config.load_profile_config("ml", ...)` and `load_platform_config`): `config/ml/pipeline.yaml`, `config/ml/gpu_classifiers.yaml`, `config/ml/user.yaml` when it exists (the stage's fallback when a source has no `ml.yaml`), and the source's `platform.yaml` and `ml.yaml`. Nothing else of `config/` is copied (no database settings, no other source) and nothing of `.env`: the worker's Hugging Face token is its own setting.
+A run sent to a worker takes a snapshot of exactly the configuration the `ml` stage reads (`core.config.load_profile_config("ml", ...)` and `load_platform_config`): `config/ml/pipeline.yaml`, `config/ml/gpu_classifiers.yaml`, `config/ml/user.yaml` when it exists (the stage's fallback when a source has no `ml.yaml`), and the source's `platform.yaml` and `ml.yaml`. Nothing else of `config/` is copied (no database settings, no other source) and nothing of `.env`: the worker's Hugging Face token is its own setting. The one change: the snapshot's copy of the source's `ml.yaml` has `gpu_classifiers.gpu_ids` set to the worker's GPUs (a setting of the worker, given when it was added), whatever the source's own says; the source's file is not changed.
 
-Standard library and this package only.
+Standard library and this package, plus PyYAML where the snapshot's `ml.yaml` is written (imported there).
 """
 
 import json
@@ -21,6 +21,9 @@ SDP_VERSION = social_data_pipeline.__version__
 REGISTRY_FOLDER = ".sdp"
 REGISTRY_NAME = "workers.json"
 REGISTRY_MAX_BYTES = 262144
+
+# The most GPUs a worker is given.
+GPUS_MAX = 16
 
 # How long `worker remove` waits for a worker's answer before it removes it: one look of a running worker at its folder (`protocol.PING_LOOK_SECONDS`) plus a margin, so that removing a worker that is not running does not wait the full `protocol.PING_WAIT_SECONDS`.
 REMOVE_PING_WAIT_SECONDS = 5
@@ -67,8 +70,14 @@ def _is_absolute_path(value):
     return isinstance(value, str) and value.startswith("/") and not protocol.has_line_break_or_control(value)
 
 
+def is_gpu_ids(value):
+    """Whether `value` can be a worker's GPUs: a list of 1 to `GPUS_MAX` distinct integers from 0 to 255 (the numbers nvidia-smi gives the GPUs on the GPU machine)."""
+    return isinstance(value, list) and 1 <= len(value) <= GPUS_MAX and all(type(item) is int and 0 <= item <= 255 for item in value) and len(set(value)) == len(value)
+
+
 def _is_record(value):
-    return isinstance(value, dict) and set(value) in ({"shared_folder", "added"}, {"shared_folder", "gpu_shared_folder", "added"}) and _is_absolute_path(value["shared_folder"]) and _is_absolute_path(value.get("gpu_shared_folder", "/")) and isinstance(value["added"], str)
+    keys = {"shared_folder", "added"}
+    return isinstance(value, dict) and set(value) in (keys, keys | {"gpu_shared_folder"}, keys | {"gpu_shared_folder", "gpus"}) and _is_absolute_path(value["shared_folder"]) and _is_absolute_path(value.get("gpu_shared_folder", "/")) and isinstance(value["added"], str) and ("gpus" not in value or is_gpu_ids(value["gpus"]))
 
 
 def gpu_shared_folder(record):
@@ -77,7 +86,7 @@ def gpu_shared_folder(record):
 
 
 def read_workers(root):
-    """The workers added here: {name: {"shared_folder", "added"} and, when it was given, "gpu_shared_folder"}, empty when none was ever added. Raises DispatchError for a file that cannot be read or is not such a record."""
+    """The workers added here: {name: {"shared_folder", "added", "gpu_shared_folder", "gpus"}}, empty when none was ever added; a record written before `gpu_shared_folder` existed has neither of the last two, one written before `gpus` existed has no `gpus`. Raises DispatchError for a file that cannot be read or is not such a record."""
     path = os.path.join(os.fspath(root), REGISTRY_FOLDER, REGISTRY_NAME)
     unusable = f"the list of workers {path} cannot be used: correct it, or remove it and add the workers again (sdp worker add)"
     try:
@@ -113,7 +122,7 @@ def worker_record(root, name):
         raise DispatchError("a worker name is 1 to 32 characters from a-z, 0-9, '_' and '-', starting with a letter or digit")
     record = read_workers(root).get(name)
     if record is None:
-        raise WorkerNotAdded(f"no worker named {name} was added here: add it with `sdp worker add {name} --shared-folder <path>` (`sdp worker list` shows the workers)")
+        raise WorkerNotAdded(f"no worker named {name} was added here: add it with `sdp worker add {name} --shared-folder <path> --gpus <ids>` (`sdp worker list` shows the workers)")
     return record, protocol.worker_folder(record["shared_folder"], name)
 
 
@@ -222,8 +231,25 @@ def snapshot_sources(config_dir, source):
     return found
 
 
-def write_snapshot(config_dir, source, folder, run_id):
-    """Copy the snapshot's files into `runs/<run id>/config/` of the worker's folder; the snapshot's folder. Raises DispatchError for a file that cannot be read or written."""
+def _with_gpu_ids(payload, relative, gpus):
+    """The source's `ml.yaml` (`payload`, bytes) with `gpu_classifiers.gpu_ids` set to `gpus`, the key the ml stage reads (`load_profile_config` merges the file's `gpu_classifiers` over `ml/gpu_classifiers.yaml`). Raises DispatchError for a file that is not such a mapping."""
+    import yaml
+
+    unusable = f"config/{relative} cannot be read as the ml configuration: correct it (sdp source configure)"
+    try:
+        data = yaml.safe_load(payload)
+    except yaml.YAMLError:
+        raise DispatchError(unusable) from None
+    data = {} if data is None else data
+    if not isinstance(data, dict) or not isinstance(data.setdefault("gpu_classifiers", {}), dict):
+        raise DispatchError(unusable)
+    data["gpu_classifiers"]["gpu_ids"] = list(gpus)
+    return yaml.safe_dump(data, sort_keys=False).encode("utf-8")
+
+
+def write_snapshot(config_dir, source, folder, run_id, gpus):
+    """Copy the snapshot's files into `runs/<run id>/config/` of the worker's folder, the source's `ml.yaml` with `gpu_classifiers.gpu_ids` set to the worker's GPUs `gpus`; the snapshot's folder. Raises DispatchError for a file that cannot be read or written."""
+    ml_file = f"sources/{source}/ml.yaml"
     for relative, path in snapshot_sources(config_dir, source):
         try:
             with open(path, "rb") as handle:
@@ -232,6 +258,8 @@ def write_snapshot(config_dir, source, folder, run_id):
             raise DispatchError(f"config/{relative} cannot be read ({error.strerror or type(error).__name__})") from None
         if len(payload) > SNAPSHOT_FILE_MAX_BYTES:
             raise DispatchError(f"config/{relative} is larger than {SNAPSHOT_FILE_MAX_BYTES} bytes")
+        if relative == ml_file:
+            payload = _with_gpu_ids(payload, relative, gpus)
         try:
             protocol.write_config_file(folder, run_id, relative, payload)
         except OSError as error:

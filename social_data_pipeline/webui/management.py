@@ -127,6 +127,15 @@ def _then_model(pending):
     return steps
 
 
+def comma_list(form, name):
+    """`form` with the comma-separated text posted under the plain name `name` (Add a worker's GPUs) posted as that list's items instead (`name[0]`, `name[1]`, ...: the scheme `actions.parse_form` reads); an empty text posts no item."""
+    if not isinstance(form.get(name), str):
+        return form
+    form = dict(form)
+    items = [item.strip() for item in form.pop(name).split(",") if item.strip()]
+    return {**form, **{actions.form_name(name, index): item for index, item in enumerate(items)}}
+
+
 # What a `worker add` that succeeded prints (`sdp.py` `do_worker_add`): the SDP version of the clone to run it in, then the one line that starts the worker on the GPU machine.
 WORKER_ADDED_VERSION = re.compile(r"^\s*On the GPU machine, in a clone of SDP (\S+), run:\s*$", re.MULTILINE)
 WORKER_START_LINE = re.compile(r"^\s*(python sdp\.py worker start (\S+) --shared-folder \S.*?)\s*$", re.MULTILINE)
@@ -489,6 +498,8 @@ def install(api, ctx, queue_hooks):
             return ctx.frame("refused.html", "overview", session, 400, title="Not taken", line=FORM_REFUSED, field=None)
         if action.door is not None:
             return await queue_hooks.make_pending(request, session, name, form)
+        if name == "worker.add":
+            form = comma_list(form, "gpus")
         try:
             fields = actions.parse_form(action, form)
         except actions.Refused as refused:

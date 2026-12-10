@@ -1,4 +1,4 @@
-{#- The Workers tab (`/workers`): one card per GPU worker added here, drawn at once from `worker.list` read without a ping: its state "checking…" until the state part (`/workers/state`, asked once the page has loaded) answers it (responding, with its SDP version, GPU image and run in hand, a link to the run's page when `run.list` lists it as a recorded run of this deployment; or not responding, and why), its shared folder, the finished command that starts it on the GPU machine (folded, with Copy) and Remove… (`worker.remove`); then the form that adds one (`worker.add`). -#}
+{#- The Workers tab (`/workers`): one card per GPU worker added here, drawn at once from `worker.list` read without a ping: its state "checking…" until the state part (`/workers/state`, asked once the page has loaded) answers it (responding, with its SDP version, GPU image and run in hand, a link to the run's page when `run.list` lists it as a recorded run of this deployment; or not responding, and why), its shared folder, its GPUs, the finished command that starts it on the GPU machine (folded, with Copy) and Remove… (`worker.remove`); then the form that adds one (`worker.add`). -#}
 {% extends "frame.html" %}
 {% import "_forms.html" as forms with context %}
 {% import "_worker_macros.html" as wm %}
@@ -10,7 +10,7 @@
   {%- if not workers.ok %}
   {%- with block = workers %}{% include "_failure.html" %}{% endwith %}
   {%- elif not rows %}
-  <p class="muted">No GPU worker is added. Add one below, or in a terminal with <code>python sdp.py worker add &lt;name&gt; --shared-folder &lt;path&gt;</code>.</p>
+  <p class="muted">No GPU worker is added. Add one below, or in a terminal with <code>python sdp.py worker add &lt;name&gt; --shared-folder &lt;path&gt; --gpus &lt;ids&gt;</code>.</p>
   {%- else %}
   <div hx-get="/workers/state" hx-trigger="load" hx-swap="outerHTML"></div>
   <div class="cards wcards">
@@ -20,6 +20,7 @@
     {{ wm.state(row, workers.sdp_version) }}
     <dl class="kv">
       <dt>Shared folder</dt><dd class="mono">{{ row.shared_folder }}{% if not row.folder_present %}<br><span class="small unfinished">The worker's folder is missing here: is the shared folder mounted?</span>{% endif %}</dd>
+      <dt>GPUs</dt><dd{% if row.gpus is not none %} class="mono"{% endif %}>{% if row.gpus is none %}<span class="unfinished">not set: remove and add the worker again</span>{% else %}{{ row.gpus }}{% endif %}</dd>
     </dl>
     <details class="mt startline">
       <summary>Start on the GPU machine</summary>
@@ -40,6 +41,7 @@
   {%- call forms.action("worker.add", "Add worker…") %}
   {{ forms.field("name", add_inputs["name"], hint="") }}
   {{ forms.field("shared_folder", add_inputs["shared_folder"], hint="Where this machine mounts the share.") }}
+  <label class="f">{{ add_inputs["gpus"].label }}<input type="text" class="mono" name="gpus" autocomplete="off" spellcheck="false" placeholder="0,1" required><span class="muted small">GPU numbers on the GPU machine, comma-separated, as nvidia-smi shows them.</span></label>
   {{ forms.field("gpu_shared_folder", add_inputs["gpu_shared_folder"], hint="Where the GPU machine mounts the share. Same as above unless it differs there.", placeholder_from="shared_folder") }}
   {%- endcall %}
 </section>

@@ -288,7 +288,7 @@ IMAGE_WORDS = {"built": "built", "building": "being built", "missing": "not buil
 
 
 def workers_block(result):
-    """`sdp_version` (this deployment's) and `rows` (one per GPU worker, in the answer's order) from a `worker.list` answer (`sdp.get_worker_list`, wrapped as `{"data": ...}`), read with a ping or without one. A row: `name`, `raw_name` (the name for a form, None when it is not a plain name), `key` (the name in hexadecimal, for an element id), `shared_folder`, `folder_present`, `start_line` (the command that starts it on the GPU machine), `state` (`unasked`: read without a ping; `responding`; `silent`: it did not answer) and `problem` (why it did not answer, or that it was not asked), `version` (the worker's, None unless it answered) and `version_differs`, `image` (what is said of its GPU image) and `image_tag`, `run` (the run id in hand, None for none) and `run_id` (that id when it has a run id's form), `attention` (it did not answer, or runs another SDP version). Raises ShapeError."""
+    """`sdp_version` (this deployment's) and `rows` (one per GPU worker, in the answer's order) from a `worker.list` answer (`sdp.get_worker_list`, wrapped as `{"data": ...}`), read with a ping or without one. A row: `name`, `raw_name` (the name for a form, None when it is not a plain name), `key` (the name in hexadecimal, for an element id), `shared_folder`, `gpus` (the GPU ids as one text, None for a worker added before GPUs were a worker setting), `folder_present`, `start_line` (the command that starts it on the GPU machine), `state` (`unasked`: read without a ping; `responding`; `silent`: it did not answer) and `problem` (why it did not answer, or that it was not asked), `version` (the worker's, None unless it answered) and `version_differs`, `image` (what is said of its GPU image) and `image_tag`, `run` (the run id in hand, None for none) and `run_id` (that id when it has a run id's form), `attention` (it did not answer, or runs another SDP version). Raises ShapeError."""
     data = _dict(_data(result))
     rows = []
     for worker in _list(data.get("workers")):
@@ -297,11 +297,11 @@ def workers_block(result):
         _need(responding is None or isinstance(responding, bool))
         _need(matches is None or isinstance(matches, bool))
         state = "unasked" if responding is None else "responding" if responding else "silent"
-        image, run = worker.get("image"), worker.get("run")
+        image, run, gpus = worker.get("image"), worker.get("run"), worker.get("gpus")
         answered = state == "responding"
         rows.append({
             "name": text(name), "raw_name": name if actions.is_plain_name(name) else None, "key": name.encode("utf-8", "replace").hex(),
-            "shared_folder": value_text(worker.get("shared_folder")), "folder_present": worker.get("folder_present") is not False,
+            "shared_folder": value_text(worker.get("shared_folder")), "gpus": None if gpus is None else ", ".join(value_text(gpu) for gpu in _list(gpus)), "folder_present": worker.get("folder_present") is not False,
             "start_line": value_text(worker.get("start_line")),
             "state": state, "problem": None if answered else value_text(worker.get("problem")),
             "version": value_text(worker.get("sdp_version")) if answered else None, "version_differs": answered and matches is False,

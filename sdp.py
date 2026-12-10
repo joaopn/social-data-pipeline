@@ -42,7 +42,7 @@ Usage:
     sdp.py runs logs <run_id> [--follow]     Print the output of a run (--tail for its last lines)
     sdp.py runs cancel <run_id>              Cancel a run by sending its container the interrupt signal
 
-    sdp.py worker add <name> --shared-folder <path> [--gpu-shared-folder <path>]  Add a GPU worker and print the command that starts it on the GPU machine
+    sdp.py worker add <name> --shared-folder <path> --gpus <ids> [--gpu-shared-folder <path>]  Add a GPU worker and print the command that starts it on the GPU machine
     sdp.py worker list [--no-ping]           List the GPU workers: whether each answers, SDP version, GPU image, run in hand
     sdp.py worker remove <name>              Remove a GPU worker (its record and its folder in the shared folder)
     sdp.py worker start <name> --shared-folder <path>  On the GPU machine: start the worker's container there
@@ -7087,7 +7087,7 @@ _RUN_ON_WORKER_NOT_ADDED = "No worker named {name} was added here. Runs on a wor
 def _run_on_worker(*, profile, source, worker, build, filter, skip_lingua_files, classifier, run_id):
     """`run ml --worker <name>`: send the run to a GPU worker and follow it until it ends; the exit code (`worker.dispatch.follow`). Asks nothing.
 
-    Refused, before anything is written, with ActionError: a profile other than `ml`, `--build`, a worker not added here, a source without its `ml` configuration, a source whose `parsed` or `output` folder is not inside the worker's shared folder after `os.path.realpath` (or whose parsed folder does not exist), and, last, a worker that does not answer a ping within `protocol.PING_WAIT_SECONDS` or runs another SDP version. Then the source's output folder is made when missing, the configuration snapshot is written into the run's folder in the shared folder, then the task. `run_id` is the id of the recorded run this call belongs to (the supervisor's `_run_id`), else a new id is made. SIGINT and SIGTERM while the run is followed write the cancel file and wait for the worker's report.
+    Refused, before anything is written, with ActionError: a profile other than `ml`, `--build`, a worker not added here, a worker added before GPUs were a worker setting (its record has no `gpus`), a source without its `ml` configuration, a source whose `parsed` or `output` folder is not inside the worker's shared folder after `os.path.realpath` (or whose parsed folder does not exist), and, last, a worker that does not answer a ping within `protocol.PING_WAIT_SECONDS` or runs another SDP version. Then the source's output folder is made when missing, the configuration snapshot is written into the run's folder in the shared folder (its copy of the source's `ml.yaml` with `gpu_classifiers.gpu_ids` set to the worker's GPUs, whatever the source's own says; the source's file is not changed), then the task. `run_id` is the id of the recorded run this call belongs to (the supervisor's `_run_id`), else a new id is made. SIGINT and SIGTERM while the run is followed write the cancel file and wait for the worker's report.
     """
     from social_data_pipeline.control import names
     from social_data_pipeline.setup.utils import read_source_config, resolve_source_name
@@ -7108,6 +7108,8 @@ def _run_on_worker(*, profile, source, worker, build, filter, skip_lingua_files,
         raise ActionError(_RUN_ON_WORKER_NOT_ADDED.format(name=worker)) from None
     except dispatch.DispatchError as e:
         raise ActionError(e.message) from None
+    if "gpus" not in record:
+        raise ActionError(f"the worker {worker} has no GPUs set (it was added before GPUs were a worker setting): remove it and add it again with its GPUs")
     shared = record["shared_folder"]
     try:
         source = resolve_source_name(source)
@@ -7153,7 +7155,7 @@ def _run_on_worker(*, profile, source, worker, build, filter, skip_lingua_files,
     # From here on files are written into the shared folder: the output folder, the snapshot, then the task, which the worker takes as soon as it appears.
     try:
         os.makedirs(folders["output"], exist_ok=True)
-        dispatch.write_snapshot(CONFIG_DIR, source, folder, run_id)
+        dispatch.write_snapshot(CONFIG_DIR, source, folder, run_id, record["gpus"])
     except dispatch.DispatchError as e:
         raise ActionError(e.message) from None
     except OSError as e:
@@ -7203,7 +7205,7 @@ def get_worker_list(*, ping=True):
 
     - `sdp_version`: this deployment's SDP version;
     - `ping_seconds`: how long a worker had to answer (`protocol.PING_WAIT_SECONDS`);
-    - `workers`, by name, each with `name`, `shared_folder` (as this machine mounts it), `added`, `folder_present` (whether its folder in the shared folder is there), `start_line` (the finished command to run on the GPU machine, `dispatch.start_line` with the GPU machine's path of the shared folder), `responding` (True when it answered the ping), `problem` (why it is not responding, a sentence; None when it is), and from its answer `sdp_version` (the worker's), `version_matches`, `image` (`missing`, `building`, `built`), `image_tag` (the GPU image it runs classifiers from) and `run` (the run id in hand, or None); these five are None when it is not responding. Without a ping `responding` and these five are None, and `problem` says that it was not asked.
+    - `workers`, by name, each with `name`, `shared_folder` (as this machine mounts it), `gpus` (the GPU ids every run on it uses; None for a worker added before GPUs were a worker setting), `added`, `folder_present` (whether its folder in the shared folder is there), `start_line` (the finished command to run on the GPU machine, `dispatch.start_line` with the GPU machine's path of the shared folder), `responding` (True when it answered the ping), `problem` (why it is not responding, a sentence; None when it is), and from its answer `sdp_version` (the worker's), `version_matches`, `image` (`missing`, `building`, `built`), `image_tag` (the GPU image it runs classifiers from) and `run` (the run id in hand, or None); these five are None when it is not responding. Without a ping `responding` and these five are None, and `problem` says that it was not asked.
 
     Raises ActionError when the list of workers cannot be read."""
     dispatch = _worker_dispatch()
@@ -7221,7 +7223,7 @@ def get_worker_list(*, ping=True):
         answer = answers[folders[name]]
         pong = answer.get("pong") or {}
         listed.append({
-            "name": name, "shared_folder": record["shared_folder"], "added": record["added"], "folder_present": os.path.isdir(folders[name]),
+            "name": name, "shared_folder": record["shared_folder"], "gpus": record.get("gpus"), "added": record["added"], "folder_present": os.path.isdir(folders[name]),
             "start_line": dispatch.start_line(name, dispatch.gpu_shared_folder(record)), "responding": answer["responding"], "problem": answer.get("why"),
             "sdp_version": pong.get("sdp_version"), "version_matches": None if not pong else pong["sdp_version"] == dispatch.SDP_VERSION,
             "image": pong.get("image"), "image_tag": pong.get("image_tag"), "run": pong.get("run"),
@@ -7232,7 +7234,7 @@ def get_worker_list(*, ping=True):
 def print_worker_list(data):
     """Print the text of `worker list` from the data of `get_worker_list`."""
     if not data["workers"]:
-        print("\n  No GPU workers. Add one with: sdp worker add <name> --shared-folder <path>\n")
+        print("\n  No GPU workers. Add one with: sdp worker add <name> --shared-folder <path> --gpus <ids>\n")
         return
     print()
     print("  Social Data Pipeline - GPU workers")
@@ -7241,6 +7243,7 @@ def print_worker_list(data):
         print()
         print(f"  {worker['name']}")
         print(f"    Shared folder: {worker['shared_folder']}" + ("" if worker["folder_present"] else " (the worker's folder is missing here: is the shared folder mounted?)"))
+        print("    GPUs:          " + (", ".join(str(gpu) for gpu in worker["gpus"]) if worker["gpus"] else "not set (remove and add the worker again)"))
         if worker["responding"] is None:
             print(f"    Contact:       {worker['problem']}")
             print(f"    Start it on the GPU machine: {worker['start_line']}")
@@ -7257,12 +7260,28 @@ def print_worker_list(data):
     print()
 
 
-def do_worker_add(*, name, shared_folder, gpu_shared_folder=None):
-    """Add a GPU worker: check the shared folder (an absolute path to an existing folder this user can write, as mounted here) and the GPU machine's path of it (`gpu_shared_folder`, absolute, not looked at: it is on the other machine; None: the same path as here), make the worker's folder `<shared folder>/.sdp-workers/<name>/` with its subfolders, record the worker with both paths in `.sdp/workers.json`, and print the finished command that starts it on the GPU machine (`dispatch.start_line`). Asks nothing; returns the exit code. Raises ActionError before anything is written for a name of the wrong shape, a name already added, a path that cannot be used and a worker folder that exists already."""
+# `worker add` without GPUs, or with GPU ids that are not 1 to 16 distinct numbers from 0 to 255.
+_WORKER_GPUS_MISSING = "give the worker's GPU ids, as nvidia-smi numbers them on the GPU machine: --gpus 0,1"
+
+
+def _gpu_ids_from_text(text):
+    """The GPU ids of `worker add --gpus` (comma-separated decimal numbers; the parser's `type`) as a list of ints; None for a malformed value (the range and the count are checked by `do_worker_add`)."""
+    if not isinstance(text, str):
+        return None
+    items = [item.strip() for item in text.split(",")]
+    if not all(re.fullmatch(r"[0-9]{1,3}", item) for item in items):
+        return None
+    return [int(item) for item in items]
+
+
+def do_worker_add(*, name, shared_folder, gpus, gpu_shared_folder=None):
+    """Add a GPU worker: check the shared folder (an absolute path to an existing folder this user can write, as mounted here), the worker's GPUs (`gpus`, 1 to 16 distinct GPU ids from 0 to 255 as nvidia-smi numbers them on the GPU machine: every run sent to it uses them) and the GPU machine's path of the shared folder (`gpu_shared_folder`, absolute, not looked at: it is on the other machine; None: the same path as here), make the worker's folder `<shared folder>/.sdp-workers/<name>/` with its subfolders, record the worker with both paths and its GPUs in `.sdp/workers.json`, and print the finished command that starts it on the GPU machine (`dispatch.start_line`). Asks nothing; returns the exit code. Raises ActionError before anything is written for a name of the wrong shape, missing or malformed GPUs, a name already added, a path that cannot be used and a worker folder that exists already."""
     dispatch = _worker_dispatch()
     protocol = dispatch.protocol
     if not protocol.is_worker_name(name):
         raise ActionError("a worker name is 1 to 32 characters from a-z, 0-9, '_' and '-', starting with a letter or digit")
+    if not dispatch.is_gpu_ids(gpus):
+        raise ActionError(_WORKER_GPUS_MISSING)
     why = dispatch.shared_folder_refusal(shared_folder)
     if why:
         raise ActionError(why)
@@ -7287,11 +7306,11 @@ def do_worker_add(*, name, shared_folder, gpu_shared_folder=None):
     except OSError as e:
         raise ActionError(f"the worker's folder {folder} could not be made ({e.strerror or type(e).__name__})") from None
     try:
-        dispatch.write_workers(ROOT, {**workers, name: {"shared_folder": shared_folder, "gpu_shared_folder": gpu_shared_folder, "added": protocol.now()}})
+        dispatch.write_workers(ROOT, {**workers, name: {"shared_folder": shared_folder, "gpu_shared_folder": gpu_shared_folder, "gpus": list(gpus), "added": protocol.now()}})
     except dispatch.DispatchError as e:
         shutil.rmtree(folder, ignore_errors=True)
         raise ActionError(e.message) from None
-    print(f"\n  Worker {name} added: its folder is {folder}.")
+    print(f"\n  Worker {name} added (GPUs {', '.join(str(gpu) for gpu in gpus)}): its folder is {folder}.")
     print(f"  On the GPU machine, in a clone of SDP {dispatch.SDP_VERSION}, run:\n")
     print(f"    {dispatch.start_line(name, gpu_shared_folder)}\n")
     return 0
@@ -7336,7 +7355,7 @@ def do_worker_remove(*, name):
 def cmd_worker_add(args):
     """Add a GPU worker."""
     try:
-        return do_worker_add(name=args.name, shared_folder=args.shared_folder, gpu_shared_folder=args.gpu_shared_folder)
+        return do_worker_add(name=args.name, shared_folder=args.shared_folder, gpus=args.gpus, gpu_shared_folder=args.gpu_shared_folder)
     except ActionError as e:
         print(f"\n  Error: {e.message}\n")
         return e.exit_code
@@ -8351,6 +8370,9 @@ def build_parser():
     worker_add_p.add_argument("--shared-folder", dest="shared_folder", required=True, metavar="PATH",
                               help="The shared folder, as the absolute path at which this machine mounts it (the worker's machine may mount it at another path); "
                                    "the sources whose classifiers run on the worker need their parsed and output folders inside it")
+    # Not `required=True`, and a malformed value is None: both are refused by `do_worker_add` with what to give.
+    worker_add_p.add_argument("--gpus", dest="gpus", metavar="IDS", type=_gpu_ids_from_text,
+                              help="Required: the GPUs the worker uses, comma-separated GPU ids as nvidia-smi numbers them on the GPU machine (e.g. 0,1); every run sent to the worker uses them, whatever the source's own GPU setting says")
     worker_add_p.add_argument("--gpu-shared-folder", dest="gpu_shared_folder", metavar="PATH",
                               help="The shared folder, as the absolute path at which the GPU machine mounts it (default: the same as --shared-folder); it goes into the printed command that starts the worker there")
     worker_add_p.set_defaults(func=cmd_worker_add)

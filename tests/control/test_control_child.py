@@ -118,7 +118,7 @@ class TestArguments:
                     "source.add": {"name": "new", "platform": "custom", "data_types": ["posts"], "dumps_path": "d", "extracted_path": "e", "parsed_path": "p", "output_path": "o", "file_format": "parquet", "profiles": ["parse"]},
                     "db.setup": {"databases": ["mongo"]}, "source.configure": {"name": "ok", "profiles": ["parse"]}, "source.add_classifiers": {"name": "ok"}, "source.settings": {"name": "ok"},
                     "db.index_targets": {"source": "ok", "db": "postgres"}, "db.create_indexes": {"source": "ok", "database": "postgres", "indexes": [{"table": "t", "columns": ["c"]}]}, "chat.query_limit": {"seconds": 90}, "chat.auto_title": {"value": "off"}, "chat.prompt": {"reset": True}, "chat.claude_code": {"version": "stable"},
-                    "worker.add": {"name": "gpu", "shared_folder": "/s"}, "worker.remove": {"name": "gpu"}}
+                    "worker.add": {"name": "gpu", "shared_folder": "/s", "gpus": [0]}, "worker.remove": {"name": "gpu"}}
         actions.result = {}
         with_action = sorted(name for name, verb in verbs.VERBS.items() if verb.action is not None)
 

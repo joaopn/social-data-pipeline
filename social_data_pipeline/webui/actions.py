@@ -661,6 +661,7 @@ def worker_add_sentence(fields):
         f"Refuses the name {name} if it is added here already, or used by another deployment in that folder.",
         f"Creates .sdp-workers/{name}/ in the shared folder and records the worker in .sdp/workers.json.",
         f"GPU machine's path to the share: {fields.get('gpu_shared_folder') or fields['shared_folder']}.",
+        f"GPUs: {', '.join(str(gpu) for gpu in fields['gpus'])}.",
         "Shows the one line to run on the GPU machine: nothing runs there until you run it.",
     )
 
@@ -828,9 +829,9 @@ TABLE = _table(
     ),
     Action(
         "worker.add", "step_up", "Add a GPU worker",
-        {"name": Input("name", "Name", required=True), "shared_folder": Input("path", "Shared folder on this machine", required=True), "gpu_shared_folder": Input("path", "Shared folder on the GPU machine")},
-        form="python sdp.py worker add <name> --shared-folder=<path> [--gpu-shared-folder=<path>]",
-        command=lambda fields: _command("worker", "add", _q(fields["name"]), "--shared-folder=" + _q(fields["shared_folder"]), *(["--gpu-shared-folder=" + _q(fields["gpu_shared_folder"])] if "gpu_shared_folder" in fields else [])),
+        {"name": Input("name", "Name", required=True), "shared_folder": Input("path", "Shared folder on this machine", required=True), "gpus": Input("list", "GPUs", item=Input("int", "GPU", lo=0, hi=255), max_items=16, unique=True, required=True), "gpu_shared_folder": Input("path", "Shared folder on the GPU machine")},
+        form="python sdp.py worker add <name> --shared-folder=<path> --gpus=<ids> [--gpu-shared-folder=<path>]",
+        command=lambda fields: _command("worker", "add", _q(fields["name"]), "--shared-folder=" + _q(fields["shared_folder"]), "--gpus=" + ",".join(str(gpu) for gpu in fields["gpus"]), *(["--gpu-shared-folder=" + _q(fields["gpu_shared_folder"])] if "gpu_shared_folder" in fields else [])),
         also=worker_add_sentence,
     ),
     Action(

@@ -27,12 +27,17 @@ def _config_tree(config, sources):
             (config / "sources" / name / file_name).write_text(yaml.safe_dump(value))
 
 
+def _cli(*argv):
+    args = sdp.build_parser().parse_args(list(argv))
+    return args.func(args)
+
+
 def _tree(folder):
     return sorted(str(path.relative_to(folder)) for path in Path(folder).rglob("*"))
 
 
-def test_the_snapshot_loads_the_same_ml_configuration_as_the_full_tree(tmp_path):
-    """Bug class: the worker's classifier container reading a configuration other than the one `sdp run ml` reads here (a base file or the source's override left out of the snapshot), or the snapshot carrying more than the ml stage reads (database settings, another source, .env) into the shared folder."""
+def test_the_snapshot_loads_the_same_ml_configuration_as_the_full_tree_with_the_workers_gpus(tmp_path):
+    """Bug class: the worker's classifier container reading a configuration other than the one `sdp run ml` reads here (a base file or the source's override left out of the snapshot), or the snapshot carrying more than the ml stage reads (database settings, another source, .env) into the shared folder; or the run using the source's GPU ids instead of the worker's (the override written where the ml stage does not read it), or the source's own ml.yaml changed by a run on a worker."""
     config = tmp_path / "config"
     demo = {
         "platform.yaml": {"file_format": "parquet", "mandatory_fields": ["id", "created_utc"], "data_types": ["submissions"], "paths": {"parsed": "/s/parsed/demo", "output": "/s/output/demo"}},
@@ -45,12 +50,15 @@ def test_the_snapshot_loads_the_same_ml_configuration_as_the_full_tree(tmp_path)
     (tmp_path / ".env").write_text("HF_TOKEN=made-up\n")
     folder = protocol.worker_folder(tmp_path / "shared", "gpu")
 
-    snapshot = dispatch.write_snapshot(config, "demo", folder, RUN_ID)
+    source_ml = (config / "sources" / "demo" / "ml.yaml").read_bytes()
+
+    snapshot = dispatch.write_snapshot(config, "demo", folder, RUN_ID, [2, 3])
 
     assert snapshot == protocol.config_folder(folder, RUN_ID)
     full = load_profile_config("ml", str(config), source="demo", quiet=True)
     assert full["batch_size"] == 7 and full["gpu_ids"] == [1]
-    assert load_profile_config("ml", snapshot, source="demo", quiet=True) == full
+    assert load_profile_config("ml", snapshot, source="demo", quiet=True) == {**full, "gpu_ids": [2, 3]}
+    assert (config / "sources" / "demo" / "ml.yaml").read_bytes() == source_ml
     assert load_platform_config(snapshot, source="demo") == load_platform_config(str(config), source="demo")
     assert _tree(snapshot) == ["ml", "ml/gpu_classifiers.yaml", "ml/pipeline.yaml", "sources", "sources/demo", "sources/demo/ml.yaml", "sources/demo/platform.yaml"]
 
@@ -61,8 +69,8 @@ def test_worker_add_keeps_the_gpu_machines_path_and_prints_the_finished_line_wit
     shared.mkdir()
     monkeypatch.setattr(sdp, "ROOT", tmp_path)
 
-    assert sdp.do_worker_add(name="gpu", shared_folder=str(shared), gpu_shared_folder="/mnt/gpu share/sdp/") == 0
-    assert sdp.do_worker_add(name="same", shared_folder=str(shared)) == 0
+    assert sdp.do_worker_add(name="gpu", shared_folder=str(shared), gpus=[0], gpu_shared_folder="/mnt/gpu share/sdp/") == 0
+    assert sdp.do_worker_add(name="same", shared_folder=str(shared), gpus=[0]) == 0
     printed = [line.strip() for line in capsys.readouterr().out.splitlines() if line.strip()]
     workers = dispatch.read_workers(tmp_path)
     dispatch.write_workers(tmp_path, {**workers, "old": {"shared_folder": str(shared), "added": workers["gpu"]["added"]}})
@@ -93,7 +101,7 @@ def test_a_run_on_a_worker_is_refused_before_anything_is_written_when_the_source
     monkeypatch.setattr(utils, "ROOT", root)
     monkeypatch.setattr(utils, "CONFIG_DIR", root / "config")
     monkeypatch.setattr(utils, "SOURCES_DIR", root / "config" / "sources")
-    assert sdp.do_worker_add(name="gpu", shared_folder=str(shared)) == 0
+    assert sdp.do_worker_add(name="gpu", shared_folder=str(shared), gpus=[0]) == 0
     before = _tree(shared)
 
     with pytest.raises(sdp.ActionError) as refused:
@@ -118,7 +126,7 @@ def test_a_run_on_a_worker_writes_paths_relative_to_the_shared_folder(tmp_path, 
     monkeypatch.setattr(dispatch, "follow", lambda *args, **kwargs: 0)
     pong = protocol.make_pong(token=protocol.make_ping()["token"], sdp_version=dispatch.SDP_VERSION, image=protocol.IMAGE_BUILT, image_tag="sdp-gpu:test", run=None)
     monkeypatch.setattr(dispatch, "ping_workers", lambda folders, **kwargs: {folder: {"responding": True, "pong": pong} for folder in folders})
-    assert sdp.do_worker_add(name="gpu", shared_folder=str(shared)) == 0
+    assert sdp.do_worker_add(name="gpu", shared_folder=str(shared), gpus=[0]) == 0
     printed = [line.strip() for line in capsys.readouterr().out.splitlines() if line.strip()]
     assert printed[-2:] == [f"On the GPU machine, in a clone of SDP {dispatch.SDP_VERSION}, run:", f"python sdp.py worker start gpu --shared-folder {shared}"]
     folder = protocol.worker_folder(shared, "gpu")
@@ -128,6 +136,34 @@ def test_a_run_on_a_worker_writes_paths_relative_to_the_shared_folder(tmp_path, 
     task, why = protocol.read_task(folder, RUN_ID)
     assert why is None
     assert (task["parsed"], task["output"], task["config"]) == ("parsed/demo", "output/demo", f".sdp-workers/gpu/runs/{RUN_ID}/config")
+
+
+def test_worker_add_without_gpus_and_a_run_on_a_worker_without_gpus_are_refused_before_anything_is_written(tmp_path, monkeypatch, capsys):
+    """Bug class: a worker added without its GPUs (the run would fall back to the source's GPU ids, numbered on another machine), a malformed --gpus taken, or a worker recorded before GPUs were a worker setting sent a run with the source's GPU ids instead of being refused."""
+    root = tmp_path / "project"
+    shared = tmp_path / "shared"
+    (shared / "parsed" / "demo").mkdir(parents=True)
+    root.mkdir()
+    _config_tree(root / "config", {"demo": {"platform.yaml": {"data_types": ["submissions"], "paths": {"parsed": str(shared / "parsed" / "demo"), "output": str(shared / "output" / "demo")}}, "ml.yaml": {}}})
+    for module in (sdp, utils):
+        monkeypatch.setattr(module, "ROOT", root)
+        monkeypatch.setattr(module, "CONFIG_DIR", root / "config")
+    monkeypatch.setattr(utils, "SOURCES_DIR", root / "config" / "sources")
+
+    for gpus in ([], ["--gpus", "0,x"], ["--gpus", "0,0"], ["--gpus", "256"], ["--gpus", ",".join(str(gpu) for gpu in range(17))]):
+        assert _cli("worker", "add", "gpu", "--shared-folder", str(shared), *gpus) == 1
+        assert "give the worker's GPU ids, as nvidia-smi numbers them on the GPU machine: --gpus 0,1" in capsys.readouterr().out
+    assert _tree(shared) == ["parsed", "parsed/demo"] and not (root / ".sdp").exists()
+    assert _cli("worker", "add", "gpu", "--shared-folder", str(shared), "--gpus", "1, 0") == 0
+    assert dispatch.read_workers(root)["gpu"]["gpus"] == [1, 0]
+
+    workers = dispatch.read_workers(root)
+    dispatch.write_workers(root, {"gpu": {key: value for key, value in workers["gpu"].items() if key != "gpus"}})
+    before = _tree(shared)
+    with pytest.raises(sdp.ActionError) as refused:
+        sdp.do_run_start(profile="ml", source="demo", worker="gpu")
+    assert refused.value.message == "the worker gpu has no GPUs set (it was added before GPUs were a worker setting): remove it and add it again with its GPUs"
+    assert _tree(shared) == before
 
 
 def _write_state(folder, state, **fields):

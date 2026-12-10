@@ -665,3 +665,27 @@ var sdpTabStore = {
     }
   });
 })();
+
+// A Copy button (`button[data-copy]`: the Workers tab's start lines, the outcome of Add a worker) copies the text of the element its value names to the clipboard (the page is served over HTTPS, so the clipboard API is there) and says "Copied" for 2 seconds.
+(function () {
+  document.addEventListener("click", function (event) {
+    var button = event.target.closest ? event.target.closest("button[data-copy]") : null;
+    if (!button) {
+      return;
+    }
+    var source = document.getElementById(button.getAttribute("data-copy"));
+    if (!source || !navigator.clipboard) {
+      return;
+    }
+    if (!button.hasAttribute("data-label")) {
+      button.setAttribute("data-label", button.textContent);
+    }
+    navigator.clipboard.writeText(source.textContent).then(function () {
+      button.textContent = "Copied";
+      clearTimeout(button.sdpCopied);
+      button.sdpCopied = setTimeout(function () {
+        button.textContent = button.getAttribute("data-label");
+      }, 2000);
+    }, function () {});
+  });
+})();

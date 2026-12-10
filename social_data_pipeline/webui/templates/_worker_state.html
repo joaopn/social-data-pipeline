@@ -1,0 +1,10 @@
+{#- The Workers tab's state part (`GET /workers/state`): in the place of its empty placeholder nothing, or the line of a failed read; each card's state out of band (`ws-<name in hexadecimal>`), or on a failure "not checked" in every card. -#}
+{%- import "_worker_macros.html" as wm %}
+{%- if state.get("line") %}
+<p class="notice notice-bad mt">The workers could not be asked whether they answer: {{ state.line }}</p>
+<div hx-swap-oob="innerHTML:.wstate"><dt>State</dt><dd class="muted">not checked</dd></div>
+{%- else %}
+{%- for row in state.rows %}
+{{ wm.state(row, state.workers.sdp_version, oob=True) }}
+{%- endfor %}
+{%- endif %}

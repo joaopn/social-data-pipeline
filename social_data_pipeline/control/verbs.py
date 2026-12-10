@@ -58,6 +58,8 @@ TERMINAL_ONLY = MappingProxyType({
     ("chat", "rebuild"): "Rebuilds and restarts the chat's gateway, which holds the model's secret, and its sandbox, which only the operator at the terminal decides.",
     ("chat", "status"): "Says whether the chat's containers run and which databases they can read, which the operator asks at the terminal.",
     ("chat", "unsetup"): "Deletes the model's secret and the chat's settings (and, if asked, all chats), which a session must not be able to do.",
+    ("worker", "start"): "Runs on the GPU machine and starts a container on that machine's Docker; the broker and the web UI run on the main machine.",
+    ("worker", "stop"): "Runs on the GPU machine and stops a container on that machine's Docker; the broker and the web UI run on the main machine.",
 })
 
 # Literal copies of the CLI parser's choices.
@@ -424,6 +426,9 @@ VERBS = _registry(
     ),
     Verb(
         name="worker.list", cls="read", cli=("worker", "list"),
+        cli_inputs={"ping"},
+        # False: the workers are listed without a ping, so nothing waits up to 10 s for a worker that does not answer (`worker list --no-ping`).
+        socket_inputs={"ping": Field(Bool())},
         socket_enabled=True,
         action="get_worker_list",
     ),
@@ -656,7 +661,7 @@ VERBS = _registry(
         # The shared folder is a host path (a wide input): the action refuses one that does not exist, is not writable or holds characters a mount line cannot take.
         socket_inputs={"name": Field(Name(), required=True), "shared_folder": Field(Path(), required=True)},
         socket_enabled=True,
-        note="Records the worker in .sdp/workers.json, makes its folder in the shared folder and prints the lines that start it on its machine.",
+        note="Records the worker in .sdp/workers.json, makes its folder in the shared folder and prints the command that starts it on the GPU machine (python sdp.py worker start).",
         action="do_worker_add",
     ),
     Verb(

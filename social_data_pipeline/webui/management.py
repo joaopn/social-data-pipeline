@@ -4,7 +4,7 @@ Pages, each read in one worker of the pages' bound, each block failing on its ow
 
 - `GET /sources` and `GET /sources/<name>` (a plain name, else not found): the rail of sources (`source.list`) and one source, the one named or the first with a plain name: its ingestion state (`source.status`), the finished files per stage (`source.progress`), the runs (`run.list`, for the stages that run now), the error logs (`source.error_logs`, once per profile of the source among `postgres_ingest`, `postgres_ml`, `mongo_ingest`; one too large to send is answered with the terminal command to use instead), its settings (`source.settings`, from which `graph` builds its execution graph) and the files of its folders (`source.size`, with the Overview's short time limit: only the dumps folder's file count is shown), the graph's steps with their states drawn from those reads (`graph_model`; `?step=` the step whose details are shown under it), one small form per profile the source has, and "Remove…". `?tab=` picks the tab shown (Graph, Configuration, Errors; `pipeline`, the old name of the first, is the graph); every tab is rendered, the others hidden, so each read still fails in one place only.
 - `GET /databases` and `GET /databases/<database>` (one of the three, else not found): `db.status` and `db.verify` per database (`?tab=`: Servers, MCP servers, Queue setup, Verify); the forms to start and stop services, to reset and remove a database, to remove the MCP servers' and the scheduler's configuration, and to keep or forget the database admin password for the session.
-- `GET /workers`: the GPU workers (`worker.list`), each with its contact, SDP version, GPU image and the run in hand (a link when `run.list` lists it as a recorded run), Remove… (`worker.remove`), and the form that adds one (`worker.add`, whose outcome shows the lines to run on the GPU machine). The `ml` form of a source's page offers "Run on" its workers (`run.start`'s `worker`), and while a recorded run of `ml` on a worker is alive the source's classifier steps carry the worker's name.
+- `GET /workers`: the GPU workers (`worker.list` without a ping, so nothing waits), each card "checking…" until `GET /workers/state` (a part asked once the page has loaded, on a bound of its own) pings them and answers each one's state: responding, with its SDP version, GPU image and the run in hand (a link when `run.list` lists it as a recorded run), or not responding and why; its start line folded, with Copy; Remove… (`worker.remove`), and the form that adds one (`worker.add`, whose outcome shows the one line to run on the GPU machine with Copy, and Done back to this tab). The `ml` form of a source's page offers "Run on" its workers (`run.start`'s `worker`), and while a recorded run of `ml` on a worker is alive the source's classifier steps carry the worker's name.
 - `GET /runs`: `run.list`. `GET /runs/<run id>` (either form of a run id, else not found; `?offset=` where a view starts): the run's facts, a cancel form while it is alive, and the output view.
 - `GET /system`: the broker's `hello`, the newest 200 lines of the audit log, the table of actions (`?tab=`: Broker and verbs, Audit log).
 
@@ -22,11 +22,11 @@ from functools import partial
 
 import anyio
 from fastapi import Request
-from fastapi.responses import PlainTextResponse, RedirectResponse
+from fastapi.responses import PlainTextResponse, RedirectResponse, Response
 
-from social_data_pipeline.webui import actions, graph, output, overview, pages, queue
+from social_data_pipeline.webui import actions, graph, output, overview, pages, queue, words
 from social_data_pipeline.webui.setup_source_change import NotUsable, checked_settings
-from social_data_pipeline.webui.calls import BUSY_GATE, SESSION_ENDING_CODES, call_broker, session_ends, why
+from social_data_pipeline.webui.calls import BUSY_GATE, SESSION_ENDING_CODES, Gate, call_broker, session_ends, why
 from social_data_pipeline.webui.work import ID_PATTERN, VIEW_ID_PATTERN, Outcome, View, new_id
 
 BUSY = "The web UI is busy with other requests: try again in a moment."
@@ -49,6 +49,8 @@ def _title(action, then):
     """The title of a pending action or an outcome: a restart's own, else the table entry's."""
     return RESTART_TITLE if action.name == "db.stop" and then else action.title
 RUN_PAGE_LIST_LIMIT = 1000
+# The time limit of the Workers tab's state part (`GET /workers/state`): above the 10 s that `worker.list` waits for a worker that does not answer its ping.
+WORKER_STATE_SECONDS = 20
 AUDIT_LINES = 200
 # The tabs of a source's page, of the Databases page and of the System page (`?tab=`); the first is the one shown without one.
 SOURCE_TABS = ("graph", "configuration", "errors")
@@ -125,10 +127,26 @@ def _then_model(pending):
     return steps
 
 
+# What a `worker add` that succeeded prints (`sdp.py` `do_worker_add`): the SDP version of the clone to run it in, then the one line that starts the worker on the GPU machine.
+WORKER_ADDED_VERSION = re.compile(r"^\s*Run this on the GPU machine, in a clone of SDP (\S+):\s*$", re.MULTILINE)
+WORKER_START_LINE = re.compile(r"^\s*(python sdp\.py worker start (\S+) --shared-folder \S.*?)\s*$", re.MULTILINE)
+
+
+def worker_added(outcome):
+    """For a `worker add` that ended with exit code 0: {"name", "version", "start_line"} read from its output, which the outcome shows instead of the output; None for any other outcome, or when the output does not hold both lines (the output is then shown as it is)."""
+    if outcome.action != "worker.add" or outcome.kind != "result" or outcome.exit_code != 0 or not isinstance(outcome.output, str):
+        return None
+    version, line = WORKER_ADDED_VERSION.search(outcome.output), WORKER_START_LINE.search(outcome.output)
+    if version is None or line is None:
+        return None
+    return {"name": line[2], "version": version[1], "start_line": line[1]}
+
+
 def outcome_model(outcome):
     """What the outcome page shows of an outcome."""
     action = actions.TABLE[outcome.action]
     return {
+        "worker_added": worker_added(outcome),
         "id": outcome.id,
         "title": _title(action, outcome.then),
         "command": outcome.command,
@@ -211,7 +229,7 @@ def install(api, ctx, queue_hooks):
             if name is None:
                 return answers
             answers["name"] = ("ok", name)
-            for key, verb, fields, timeout in (("status", "source.status", {"name": name}, None), ("progress", "source.progress", {"name": name}, None), ("runs", "run.list", {}, None), ("settings", "source.settings", {"name": name}, None), ("size", "source.size", {"name": name}, overview.LIVE_SECONDS), ("workers", "worker.list", {}, None)):
+            for key, verb, fields, timeout in (("status", "source.status", {"name": name}, None), ("progress", "source.progress", {"name": name}, None), ("runs", "run.list", {}, None), ("settings", "source.settings", {"name": name}, None), ("size", "source.size", {"name": name}, overview.LIVE_SECONDS), ("workers", "worker.list", {"ping": False}, None)):
                 answers[key] = ask(verb, fields, timeout)
                 if answers[key][0] == "error" and session_ends(answers[key][1]):
                     return answers
@@ -305,15 +323,54 @@ def install(api, ctx, queue_hooks):
 
     @api.get("/workers")
     async def workers_page(request: Request):
+        # Read without a ping: the cards are drawn at once, "checking…", and the state part (`/workers/state`) answers each one's state.
         def build(session, answers):
-            blocks = pages.build(answers, {"workers": pages.workers_block, "runs": pages.runs_block})
-            runs = blocks["runs"]
-            # The runs of this deployment's record: a worker's run in hand is a link only when it is one of them (a run followed in a terminal is recorded nowhere here).
-            recorded = {row["raw_id"]: row for row in runs["rows"] if row["raw_id"] and row["kind"] != "terminal"} if runs["ok"] else {}
-            rows = [dict(row, recorded=recorded.get(row["run_id"])) for row in blocks["workers"]["rows"]] if blocks["workers"]["ok"] else []
-            return {"workers": blocks["workers"], "rows": rows, "runs": runs, "add_inputs": actions.TABLE["worker.add"].inputs}
+            blocks = pages.build(answers, {"workers": pages.workers_block})
+            return {"workers": blocks["workers"], "rows": blocks["workers"]["rows"] if blocks["workers"]["ok"] else [], "add_inputs": actions.TABLE["worker.add"].inputs}
 
-        return await page(request, "workers", "Workers", "workers.html", plan_of(("workers", "worker.list", {}), ("runs", "run.list", {"limit": RUN_PAGE_LIST_LIMIT})), build)
+        return await page(request, "workers", "Workers", "workers.html", plan_of(("workers", "worker.list", {"ping": False})), build)
+
+    worker_states = Gate(limits.worker_state_workers)
+
+    @api.get("/workers/state")
+    async def workers_state(request: Request):
+        """The Workers tab's state part, asked once the page has loaded: the broker asked first whether it still knows the session, then `worker.list` with a ping (up to 10 s for a worker that does not answer) and, when a worker has a run in hand, `run.list` (a run in hand is a link only when it is a recorded run of this deployment), each with WORKER_STATE_SECONDS. Each card's state is sent out of band; a failure is the part's one line and every card says it was not checked. A full bound answers 204."""
+        session_id, session = ctx.current(request)
+        if session is None:
+            return ctx.to_login(request, clear_cookie=bool(session_id))
+
+        def ask(verb, fields):
+            return call_broker(lambda: ctx.broker(token=session.token, timeout=WORKER_STATE_SECONDS), lambda made: actions.call(made, verb, fields))
+
+        def work():
+            error = queue.broker_session_error(ctx, session, timeout=WORKER_STATE_SECONDS)
+            if error is not None:
+                return {"error": error}
+            answers = {"workers": ask("worker.list", {"ping": True})}
+            if answers["workers"][0] == "error":
+                return {"error": answers["workers"][1]}
+            workers = pages.build(answers, {"workers": pages.workers_block})["workers"]
+            if not workers["ok"]:
+                return {"line": workers["sentence"]}
+            recorded = {}
+            if any(row["run_id"] for row in workers["rows"]):
+                kind, value = ask("run.list", {"limit": RUN_PAGE_LIST_LIMIT})
+                if kind == "error" and session_ends(value):
+                    return {"error": value}
+                runs = pages.build({"runs": (kind, value)}, {"runs": pages.runs_block})["runs"]
+                # The runs of this deployment's record: a run followed in a terminal is recorded nowhere here.
+                recorded = {row["raw_id"]: row for row in runs["rows"] if row["raw_id"] and row["kind"] != "terminal"} if runs["ok"] else {}
+            return {"workers": workers, "rows": [dict(row, recorded=recorded.get(row["run_id"])) for row in workers["rows"]]}
+
+        made = await worker_states.run(work)
+        if made is BUSY_GATE:
+            return Response(status_code=204)
+        if "error" in made:
+            ending = queue.ended_session(ctx, request, session_id, made["error"])
+            if ending is not None:
+                return ending
+            made = {"line": words.sentence(made["error"])}
+        return ctx.render("_worker_state.html", state=made)
 
     # ── runs ──
 

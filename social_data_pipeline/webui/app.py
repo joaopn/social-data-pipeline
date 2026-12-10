@@ -11,7 +11,7 @@ Routes, each behind the checks of `guard` (host, origin, body, form token):
 - `GET /`: a redirect to the login's Chat window, the address of the top bar's Chat tab (`chat_address`: the chat last opened in this login, else `/chat`); without a session, the login page.
 - `GET /overview`: the Overview, from five read verbs (`overview.READ_VERBS`); a block whose read failed says why, and the others stay. A session the broker no longer knows (`unauthorized`, `session_ended`) or a broker that cannot be reached ends the session here too, and the browser is sent to the login page with a line saying why (an htmx request gets 204 with `HX-Redirect`). The answers of a read that ended no session are kept in the login's session (`WebSession.overview`): from the second opening on, the page is drawn at once from them, without asking the broker, and its main area asks `GET /overview?fresh=1` once drawn, which reads the five verbs again, keeps their answers and takes the main area's place (a full bound answers that request 204, which leaves the page as it is).
 - `GET /overview/live`: the Overview's live figures (the queries that wait for approval, each source's execution graph with its steps' states), a part of the page that the Overview asks once it has loaded, so that a slow scheduler or a large source never slows it: see `overview.read_live`. Its own bound (`Limits.live_workers`); a full bound answers 204, which leaves the page as it is. The figures are kept in the login's session (`WebSession.live`) unless the broker did not confirm the session; `?kept=1` answers the kept ones at once, with no call, and asks the fresh ones right after (as the plain route when none are kept), `?kept=only` (the page drawn from its kept read) the kept ones alone (204 when none are kept).
-- The Management pages (`/sources`, `/sources/<name>`, `/databases`, `/databases/<database>`, `/workers`, `/runs`, `/runs/<run id>`, `/system`), the actions (`POST /pending`, `/pending/<id>`, `POST /pending/<id>/confirm`, `/actions/<id>`) and the output view of a run (`/runs/<run id>/output`): see `management`.
+- The Management pages (`/sources`, `/sources/<name>`, `/databases`, `/databases/<database>`, `/workers` with its state part `/workers/state`, `/runs`, `/runs/<run id>`, `/system`), the actions (`POST /pending`, `/pending/<id>`, `POST /pending/<id>/confirm`, `/actions/<id>`) and the output view of a run (`/runs/<run id>/output`): see `management`.
 - The Queue window (`/queue`, `/queue/running-rows`, `/queue/auto-accept`, `/queue/<job id>`, `/queue/<job id>/preview`, `/queue/<job id>/download/<part>`), whose actions go through the same pending, confirm and outcome routes: see `queue`.
 - The Chat window (`/chat`, `/chat/new`, `/chat/reach`, `/chat/<id>`, its events part, send, stop, delete, its files and images): see `chat`. Its notice of Claude Code and the one-click install (`/chat/claude-code`, `/chat/claude-code/install`), which the settings box uses too: see `claude_install`.
 - `GET /settings/deployment`: the settings box's section "This deployment" (the read-only query limit for chats, `chat.settings`, and its form, which goes through `POST /pending` like every action; Claude Code's install form, which posts to `POST /chat/claude-code/install` with one click), a part the box asks the first time it is opened.
@@ -94,6 +94,8 @@ class Limits:
     status_workers: int = 2
     # The Overview's live figures (`/overview/live`) have a bound of their own too: one request asks up to 52 calls in at most about 20 seconds, and must never take a page's place.
     live_workers: int = 2
+    # The Workers tab's state part (`/workers/state`) too: its ping waits up to 10 s for a worker that does not answer.
+    worker_state_workers: int = 2
     local_login_workers: int = 1
     remote_login_workers: int = 2
     logout_workers: int = 2
@@ -326,7 +328,7 @@ def create_app(settings, *, broker, scheduler=None, assistant=None, clock=time.m
             # One after the other in one worker: a page takes one place of the bound. A session that has ended stops the reads.
             answers = {}
             for verb in overview.READ_VERBS:
-                answers[verb] = call_broker(lambda: read_client(session.token), lambda made, verb=verb: actions.call(made, verb, {}))
+                answers[verb] = call_broker(lambda: read_client(session.token), lambda made, verb=verb: actions.call(made, verb, overview.READ_FIELDS.get(verb, {})))
                 if answers[verb][0] == "error" and session_ends(answers[verb][1]):
                     break
             return answers
@@ -467,8 +469,8 @@ def create_app(settings, *, broker, scheduler=None, assistant=None, clock=time.m
         if session is None:
             return to_login(request, clear_cookie=bool(session_id))
 
-        def ask(verb, fields):
-            return call_broker(lambda: broker(token=session.token, timeout=overview.LIVE_SECONDS), lambda made: actions.call(made, verb, fields))
+        def ask(verb, fields, timeout=overview.LIVE_SECONDS):
+            return call_broker(lambda: broker(token=session.token, timeout=timeout), lambda made: actions.call(made, verb, fields))
 
         quiet = request.query_params.get("quiet") == "1"
         kept = request.query_params.get("kept")

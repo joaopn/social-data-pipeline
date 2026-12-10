@@ -1,8 +1,9 @@
-"""The main deployment's side of a GPU worker: the configuration a run takes with it, the refusal of a source the worker cannot reach, and the follower that turns the worker's files into an exit code."""
+"""The main deployment's side of a GPU worker: the configuration a run takes with it, the refusal of a source the worker cannot reach, the ping, and the follower that turns the worker's files into an exit code; and the GPU machine's `worker start`."""
 
 import os
 import shutil
-from datetime import datetime, timedelta, timezone
+import subprocess
+import threading
 from pathlib import Path
 
 import pytest
@@ -11,7 +12,7 @@ import yaml
 import sdp
 from social_data_pipeline.core.config import load_platform_config, load_profile_config
 from social_data_pipeline.setup import utils
-from social_data_pipeline.worker import dispatch, protocol
+from social_data_pipeline.worker import dispatch, host, protocol
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RUN_ID = "r20261209T120000-abc123"
@@ -73,8 +74,6 @@ def test_a_run_on_a_worker_is_refused_before_anything_is_written_when_the_source
     monkeypatch.setattr(utils, "CONFIG_DIR", root / "config")
     monkeypatch.setattr(utils, "SOURCES_DIR", root / "config" / "sources")
     assert sdp.do_worker_add(name="gpu", shared_folder=str(shared)) == 0
-    folder = protocol.worker_folder(shared, "gpu")
-    protocol.write_heartbeat(folder, protocol.make_heartbeat(sdp_version=dispatch.SDP_VERSION, worker="gpu", image=protocol.IMAGE_BUILT, image_tag="sdp-gpu:test", run=None))
     before = _tree(shared)
 
     with pytest.raises(sdp.ActionError) as refused:
@@ -85,8 +84,8 @@ def test_a_run_on_a_worker_is_refused_before_anything_is_written_when_the_source
     assert not (shared / "output").exists()
 
 
-def test_a_run_on_a_worker_writes_paths_relative_to_the_shared_folder_and_the_lines_ask_for_the_gpu_machine_path(tmp_path, monkeypatch, capsys):
-    """Bug class: a task carrying this machine's absolute paths (which the GPU machine, mounting the shared folder elsewhere, cannot use), or printed lines that bind this machine's path on the GPU machine instead of the path set there."""
+def test_a_run_on_a_worker_writes_paths_relative_to_the_shared_folder_and_the_start_line_has_a_placeholder(tmp_path, monkeypatch, capsys):
+    """Bug class: a task carrying this machine's absolute paths (which the GPU machine, mounting the shared folder elsewhere, cannot use), or a printed start line that gives this machine's path of the share to the GPU machine instead of a placeholder for its own."""
     root = tmp_path / "project"
     shared = tmp_path / "shared"
     (shared / "parsed" / "demo").mkdir(parents=True)
@@ -97,14 +96,12 @@ def test_a_run_on_a_worker_writes_paths_relative_to_the_shared_folder_and_the_li
         monkeypatch.setattr(module, "CONFIG_DIR", root / "config")
     monkeypatch.setattr(utils, "SOURCES_DIR", root / "config" / "sources")
     monkeypatch.setattr(dispatch, "follow", lambda *args, **kwargs: 0)
+    pong = protocol.make_pong(token=protocol.make_ping()["token"], sdp_version=dispatch.SDP_VERSION, image=protocol.IMAGE_BUILT, image_tag="sdp-gpu:test", run=None)
+    monkeypatch.setattr(dispatch, "ping_workers", lambda folders, **kwargs: {folder: {"responding": True, "pong": pong} for folder in folders})
     assert sdp.do_worker_add(name="gpu", shared_folder=str(shared)) == 0
-    printed = [line.strip() for line in capsys.readouterr().out.splitlines()]
-    shared_line = printed.index(f"SHARED={shared}")
-    assert printed[shared_line - 1].startswith("# The path at which this GPU machine mounts the shared folder")
-    assert {'-v "$SHARED":"$SHARED" \\', '-e SDP_WORKER_SHARED_FOLDER="$SHARED" \\', '"$SHARED"/.sdp-workers/gpu'} <= set(printed)
-    assert not [line for line in printed[shared_line + 1:] if str(shared) in line and not line.startswith("Then")]
+    printed = [line.strip() for line in capsys.readouterr().out.splitlines() if line.strip()]
+    assert printed[-2:] == [f"Run this on the GPU machine, in a clone of SDP {dispatch.SDP_VERSION}:", "python sdp.py worker start gpu --shared-folder <where this machine mounts the share>"]
     folder = protocol.worker_folder(shared, "gpu")
-    protocol.write_heartbeat(folder, protocol.make_heartbeat(sdp_version=dispatch.SDP_VERSION, worker="gpu", image=protocol.IMAGE_BUILT, image_tag="sdp-gpu:test", run=None))
 
     assert sdp.do_run_start(profile="ml", source="demo", worker="gpu", _run_id=RUN_ID) == 0
 
@@ -115,12 +112,6 @@ def test_a_run_on_a_worker_writes_paths_relative_to_the_shared_folder_and_the_li
 
 def _write_state(folder, state, **fields):
     protocol.write_state(folder, protocol.make_state(run_id=RUN_ID, state=state, taken=protocol.now(), **fields))
-
-
-def _write_heartbeat(folder, seconds_ago=0):
-    heartbeat = protocol.make_heartbeat(sdp_version=dispatch.SDP_VERSION, worker="gpu", image=protocol.IMAGE_BUILT, image_tag="sdp-gpu:test", run=RUN_ID)
-    heartbeat["time"] = (datetime.now(timezone.utc) - timedelta(seconds=seconds_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    protocol.write_heartbeat(folder, heartbeat)
 
 
 def _write_log(folder, text):
@@ -136,18 +127,16 @@ SCENARIOS = {
     "ended": ([lambda f: _write_state(f, protocol.STATE_ACCEPTED), lambda f: (_write_state(f, protocol.STATE_RUNNING, started=protocol.now()), _write_log(f, "classifying RS_2024-01")), lambda f: _write_state(f, protocol.STATE_ENDED, exit_code=3, started=protocol.now())], 3, "with exit code 3"),
     "refused": ([lambda f: _write_state(f, protocol.STATE_REFUSED, reason="the task is for SDP 0.0.0")], 1, "refused the run: the task is for SDP 0.0.0"),
     "failed": ([lambda f: _write_state(f, protocol.STATE_ACCEPTED), lambda f: _write_state(f, protocol.STATE_FAILED, reason="docker run ended with exit code 125")], 1, "failed on the worker gpu: docker run ended with exit code 125"),
-    "lost": ([lambda f: _write_state(f, protocol.STATE_RUNNING, started=protocol.now()), lambda f: _write_heartbeat(f, seconds_ago=protocol.HEARTBEAT_STALE_SECONDS + 30)], 1, "lost contact"),
     "cancelled": ([lambda f: _write_state(f, protocol.STATE_RUNNING, started=protocol.now()), "interrupt", lambda f: _write_state(f, protocol.STATE_CANCELLED, exit_code=3, started=protocol.now()) if protocol.cancel_requested(f, RUN_ID) else None], 130, "cancelled on the worker gpu"),
 }
 
 
 @pytest.mark.parametrize("scenario", sorted(SCENARIOS))
 def test_the_follower_turns_the_worker_states_into_the_exit_code(tmp_path, scenario):
-    """Bug class: a run on a worker that ends with the wrong exit code here (a refusal or a failure read as success, a cancel not reported), a follower that waits for ever on a worker that stopped checking in, an interrupt that does not reach the worker as a cancel file, or the worker's log not copied to this side's output."""
+    """Bug class: a run on a worker that ends with the wrong exit code here (a refusal or a failure read as success, a cancel not reported), an interrupt that does not reach the worker as a cancel file, or the worker's log not copied to this side's output."""
     steps, expected_code, expected_line = SCENARIOS[scenario]
     folder = protocol.worker_folder(tmp_path, "gpu")
     protocol.make_worker_folders(folder)
-    _write_heartbeat(folder)
     steps = list(steps)
     interrupts = []
     said, written = [], []
@@ -167,3 +156,91 @@ def test_the_follower_turns_the_worker_states_into_the_exit_code(tmp_path, scena
     if scenario == "ended":
         assert b"classifying RS_2024-01\n" in b"".join(written)
     assert protocol.cancel_requested(folder, RUN_ID) == (scenario == "cancelled")
+
+
+class _FakeClock:
+    """A monotonic clock that moves only when the code under test sleeps."""
+
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+def test_a_ping_is_answered_by_a_worker_that_writes_the_pong_and_not_by_a_silent_one(tmp_path):
+    """Bug class: a worker that never answered read as responding (an old pong from before the ping taken for an answer), or one that answered read as not responding; and the pong's facts not handed back."""
+    answering, silent = (protocol.worker_folder(tmp_path, name) for name in ("gpu", "quiet"))
+    for folder in (answering, silent):
+        protocol.make_worker_folders(folder)
+    old = protocol.make_pong(token=protocol.make_ping()["token"], sdp_version="0.0.1", image=protocol.IMAGE_MISSING, image_tag="sdp-gpu:old", run=None)
+    protocol.write_pong(silent, old)
+    stop = threading.Event()
+
+    def worker():
+        while not stop.is_set():
+            ping, _ = protocol.read_ping(answering)
+            if ping is not None:
+                protocol.write_pong(answering, protocol.make_pong(token=ping["token"], sdp_version=dispatch.SDP_VERSION, image=protocol.IMAGE_BUILT, image_tag="sdp-gpu:test", run=RUN_ID))
+                return
+            stop.wait(0.05)
+
+    thread = threading.Thread(target=worker)
+    thread.start()
+    try:
+        answers = dispatch.ping_workers([answering, silent], wait_seconds=1.5)
+    finally:
+        stop.set()
+        thread.join(5)
+
+    assert answers[answering]["responding"] is True
+    assert (answers[answering]["pong"]["run"], answers[answering]["pong"]["token"]) == (RUN_ID, protocol.read_ping(answering)[0]["token"])
+    assert answers[silent] == {"responding": False, "why": "no answer within 1.5 s: is the worker started on the GPU machine?"}
+    assert dispatch.ping_refusal("quiet", answers[silent]).startswith("the worker quiet does not answer")
+
+
+def test_the_follower_ends_a_quiet_run_whose_worker_does_not_answer_as_lost_contact(tmp_path):
+    """Bug class: a follower that waits for ever on a worker that stopped (no heartbeat any more: only a ping tells), or one that gives up on a run that is only quiet for less than the quiet time."""
+    folder = protocol.worker_folder(tmp_path, "gpu")
+    protocol.make_worker_folders(folder)
+    _write_state(folder, protocol.STATE_RUNNING, started=protocol.now())
+    clock = _FakeClock()
+    said = []
+
+    code = dispatch.follow(folder, RUN_ID, name="gpu", write=lambda data: None, say=said.append, signals=lambda: 0, clock=clock, sleep=clock.sleep, poll_seconds=1.0)
+
+    assert code == dispatch.EXIT_FAILED
+    assert said[-1].startswith(f"lost contact: the run's log and state have not changed for {protocol.QUIET_SECONDS} s and the worker gpu does not answer")
+    assert protocol.read_ping(folder)[0] is not None
+    assert clock.now - 1000.0 >= protocol.QUIET_SECONDS + protocol.PING_WAIT_SECONDS
+
+
+def test_worker_start_refuses_a_worker_not_added_with_one_sentence_naming_the_main_machine(tmp_path, monkeypatch):
+    """Bug class: `worker start` starting a container for a worker whose folder the main machine never made (it would refuse inside its container, in a restart loop), or a refusal that does not say where to add the worker."""
+    calls = []
+
+    def fake_docker(arguments, **kwargs):
+        calls.append(arguments)
+        assert arguments[:2] == ["docker", "info"], arguments
+        return subprocess.CompletedProcess(arguments, 0, stdout="nvidia runc ", stderr="")
+
+    monkeypatch.setattr(host, "_docker", fake_docker)
+
+    with pytest.raises(host.Refused) as refused:
+        host.start(tmp_path, "gpu", str(tmp_path), {})
+
+    assert refused.value.message.startswith(f"The worker gpu is not added yet ({tmp_path}/.sdp-workers/gpu does not exist): add the worker on the main machine first, in its web UI (Management → Workers) or with `python sdp.py worker add gpu")
+    assert len(calls) == 1
+
+
+def test_a_run_on_a_worker_not_added_here_says_runs_start_on_the_main_machine(tmp_path, monkeypatch):
+    """Bug class: `run ml --worker` typed on the GPU machine answered with "add it here", which sends the operator to add the worker on the wrong machine."""
+    monkeypatch.setattr(sdp, "ROOT", tmp_path)
+
+    with pytest.raises(sdp.ActionError) as refused:
+        sdp.do_run_start(profile="ml", source="demo", worker="compute")
+
+    assert "Runs on a worker are started from the main machine (the one with the databases and the web UI), in its web UI (Run on) or with this command there. On the GPU machine, `python sdp.py worker start compute --shared-folder <path>` starts the worker." in refused.value.message

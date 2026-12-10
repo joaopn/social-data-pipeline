@@ -1,4 +1,4 @@
-"""The worker's loop: it checks in, takes one task at a time from its folder in the shared folder, refuses what it must not run, builds the GPU image when it is missing, runs the classifier container on this machine's Docker, streams its output into the run's log and stops it on a cancel file.
+"""The worker's loop: it answers pings, takes one task at a time from its folder in the shared folder, refuses what it must not run, builds the GPU image when it is missing, runs the classifier container on this machine's Docker, streams its output into the run's log and stops it on a cancel file.
 
 Settings come from the worker's environment:
 
@@ -8,18 +8,17 @@ Settings come from the worker's environment:
 | `SDP_WORKER_NAME` | The worker's name; its folder is `<shared folder>/.sdp-workers/<name>` (required) |
 | `SDP_WORKER_HF_CACHE` | The Hugging Face cache on this machine, a host path mounted at `/root/.cache/huggingface` (required; it must exist) |
 | `SDP_WORKER_HF_TOKEN` | The Hugging Face token handed to the classifier container (optional) |
-| `SDP_WORKER_POLL_SECONDS` | How often the tasks folder is looked at, 0.5 to 60 (optional, 2) |
+| `SDP_WORKER_POLL_SECONDS` | How often the tasks folder is looked at, 0.5 to 60 (optional, 2); `ping.json` is looked at at least every `protocol.PING_LOOK_SECONDS` whatever this is |
 | `SDP_WORKER_TEST_IMAGE` | For checks only: an image to run instead of building `sdp-gpu:<version>` |
 | `SDP_WORKER_TEST_NO_GPUS` | For checks only: `1` runs the container without `--gpus all` |
 
-The token is removed from the worker's own environment at start and reaches only the environment of the `docker run` call (never an argument list or a file). Every Docker call is an argument list, never a shell line. When the worker is stopped (SIGTERM, SIGINT) during a run, the container keeps running; the next start of the worker finds it by its label and follows it again rather than starting the run twice.
+While idle the worker only reads its folder: it writes `pong.json` when it finds a ping it has not answered yet, and nothing else. The token is removed from the worker's own environment at start and reaches only the environment of the `docker run` call (never an argument list or a file). Every Docker call is an argument list, never a shell line. When the worker is stopped (SIGTERM, SIGINT) during a run, the container keeps running; the next start of the worker finds it by its label and follows it again rather than starting the run twice.
 """
 
 import os
 import re
 import subprocess
 import sys
-import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -172,20 +171,24 @@ class Worker:
         self.image_tag = settings.test_image or container.gpu_image_tag(SDP_VERSION)
         self.image = protocol.IMAGE_MISSING
         self.run_id = None
-        self._last_beat = None
+        # The token of the last ping answered, so that a ping is answered once.
+        self._answered = None
         # What every Docker process gets: the worker's environment, which no longer holds the token.
         self.environment = dict(os.environ)
 
-    # ── heartbeat and states ──
+    # ── ping and states ──
 
-    def beat(self, *, now=False):
-        if not now and self._last_beat is not None and time.monotonic() - self._last_beat < protocol.HEARTBEAT_SECONDS:
+    def answer_ping(self):
+        """Answer a ping not answered yet with `pong.json`; a ping that cannot be read is left alone."""
+        ping, _ = protocol.read_ping(self.folder)
+        if ping is None or ping["token"] == self._answered:
             return
-        self._last_beat = time.monotonic()
         try:
-            protocol.write_heartbeat(self.folder, protocol.make_heartbeat(sdp_version=SDP_VERSION, worker=self.settings.name, image=self.image, image_tag=self.image_tag, run=self.run_id))
+            protocol.write_pong(self.folder, protocol.make_pong(token=ping["token"], sdp_version=SDP_VERSION, image=self.image, image_tag=self.image_tag, run=self.run_id))
         except OSError as error:
-            say(f"could not write the heartbeat: {error.strerror or type(error).__name__}")
+            say(f"could not answer the ping: {error.strerror or type(error).__name__}")
+            return
+        self._answered = ping["token"]
 
     def set_state(self, run_id, state, taken, **fields):
         protocol.write_state(self.folder, protocol.make_state(run_id=run_id, state=state, taken=taken, **fields))
@@ -197,7 +200,7 @@ class Worker:
         return present
 
     def wait_tick(self, seconds=_TICK):
-        self.beat()
+        self.answer_ping()
         self.stop.wait(seconds)
 
     # ── the loop ──
@@ -205,14 +208,13 @@ class Worker:
     def serve(self):
         say(f"SDP {SDP_VERSION}, folder {self.folder}, image {self.image_tag}")
         self.refresh_image()
-        self.beat(now=True)
         self.recover()
         while not self.stop.is_set():
             pending = protocol.pending_task_ids(self.folder)
             if pending:
                 self.take(pending[0])
             else:
-                self.wait_tick(min(self.settings.poll_seconds, protocol.HEARTBEAT_SECONDS))
+                self.wait_tick(min(self.settings.poll_seconds, protocol.PING_LOOK_SECONDS))
 
     def recover(self):
         """Follow again the container of a run that had not ended when the worker last stopped; a run without a container is recorded as failed."""
@@ -233,12 +235,10 @@ class Worker:
                 since = int(os.fstat(log).st_mtime)
                 protocol.append_log(log, f"{_LOG_PREFIX}the worker started again and follows the run's container (output from {since} on, Unix time)")
                 self.run_id = run_id
-                self.beat(now=True)
                 self.follow(run_id, state["taken"], state["started"] or protocol.now(), cid, log, since=since, cancelling=state["state"] == protocol.STATE_CANCELLING)
             finally:
                 os.close(log)
                 self.run_id = None
-                self.beat(now=True)
 
     def take(self, run_id):
         taken = protocol.now()
@@ -256,7 +256,6 @@ class Worker:
             self.set_state(run_id, protocol.STATE_REFUSED, taken, reason=why)
             return
         self.run_id = run_id
-        self.beat(now=True)
         log = protocol.open_log(self.folder, run_id)
         try:
             if protocol.cancel_requested(self.folder, run_id):
@@ -279,7 +278,6 @@ class Worker:
         finally:
             os.close(log)
             self.run_id = None
-            self.beat(now=True)
 
     def ensure_image(self, run_id, taken, log):
         if self.refresh_image():
@@ -289,7 +287,6 @@ class Worker:
             return False
         self.set_state(run_id, protocol.STATE_BUILDING_IMAGE, taken)
         self.image = protocol.IMAGE_BUILDING
-        self.beat(now=True)
         args = container.build_args(BUILD_FOLDER, self.image_tag)
         protocol.append_log(log, f"{_LOG_PREFIX}building the GPU image {self.image_tag} (the first run on this machine; it takes a while)")
         try:
@@ -312,7 +309,7 @@ class Worker:
         return True
 
     def wait_process(self, process, run_id):
-        """Wait for a process while writing heartbeats: "done" when it ended, "cancelled" or "stopped" when it was ended for a cancel file or a stop of the worker."""
+        """Wait for a process while answering pings: "done" when it ended, "cancelled" or "stopped" when it was ended for a cancel file or a stop of the worker."""
         while process.poll() is None:
             if self.stop.is_set():
                 _end_process(process)

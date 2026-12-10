@@ -218,7 +218,7 @@ def test_the_pages_call_nothing_but_read_verbs(client, broker, make_app, make_cl
     called = broker.verbs_called()
     assert called and set(called) <= {name for name, verb in verbs.VERBS.items() if verb.cls == "read"}
     assert set(overview.READ_VERBS) <= set(called)
-    assert all(call[3] == {} for call in broker.calls if call[0] == "call" and call[2] in overview.READ_VERBS)
+    assert all(call[3] == overview.READ_FIELDS.get(call[2], {}) for call in broker.calls if call[0] == "call" and call[2] in overview.READ_VERBS)
 
 
 # ── i. a slow broker ────────────────────────────────────────────────────────
@@ -329,8 +329,11 @@ def test_the_live_figures_fill_the_queue_line_and_each_sources_graph_from_table_
     assert live_row(part.text, third) == ({}, "third " + overview.LIVE_CUT.format(2, 3))
     asked = [(call[2], call[3]) for call in broker.calls if call[0] == "call"]
     per_source = ["source.settings", "source.progress", "source.status", "source.size"]
+    # The workers are pinged in a thread of their own, alongside the rest, with a time limit above the ping's 10 s.
+    assert asked.count(("worker.list", {"ping": True})) == 1 and {timeout for kind, verb, timeout in broker.timeouts[-12:] if verb == "worker.list"} == {overview.LIVE_WORKERS_SECONDS}
+    asked.remove(("worker.list", {"ping": True}))
     assert asked == [("audit.list", {"limit": 1}), ("source.list", {}), ("run.list", {})] + [(verb, {"name": name}) for name in ("demo", "b.2") for verb in per_source]
-    assert {timeout for kind, verb, timeout in broker.timeouts[-10:]} == {overview.LIVE_SECONDS}
+    assert {timeout for kind, verb, timeout in broker.timeouts[-12:] if verb != "worker.list"} == {overview.LIVE_SECONDS}
     assert door.ops() == ["counts"] and door.timeouts == [("counts", overview.LIVE_SECONDS)]
 
     door.jobs.clear()

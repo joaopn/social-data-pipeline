@@ -1,6 +1,7 @@
-{#- The Workers tab (`/workers`): one card per GPU worker added here (`worker.list`): its contact, shared folder, SDP version, GPU image and the run it has in hand (a link to the run's page when `run.list` lists it as a recorded run of this deployment), with Remove… (`worker.remove`); then the form that adds one (`worker.add`), whose outcome page shows the lines to run on the GPU machine. -#}
+{#- The Workers tab (`/workers`): one card per GPU worker added here, drawn at once from `worker.list` read without a ping: its state "checking…" until the state part (`/workers/state`, asked once the page has loaded) answers it (responding, with its SDP version, GPU image and run in hand, a link to the run's page when `run.list` lists it as a recorded run of this deployment; or not responding, and why), its shared folder, its start line (folded, with Copy) and Remove… (`worker.remove`); then the form that adds one (`worker.add`). -#}
 {% extends "frame.html" %}
 {% import "_forms.html" as forms with context %}
+{% import "_worker_macros.html" as wm %}
 
 {% block shell %}
 <main class="main">
@@ -11,25 +12,20 @@
   {%- elif not rows %}
   <p class="muted">No GPU worker is added. Add one below, or in a terminal with <code>python sdp.py worker add &lt;name&gt; --shared-folder &lt;path&gt;</code>.</p>
   {%- else %}
-  {%- if not runs.ok %}
-  <p class="notice notice-warn">The runs could not be read, so a worker's run in hand is not linked to its page: {{ runs.sentence }}</p>
-  {%- endif %}
+  <div hx-get="/workers/state" hx-trigger="load" hx-swap="outerHTML"></div>
   <div class="cards wcards">
   {%- for row in rows %}
   <section class="card" aria-labelledby="worker-{{ loop.index }}-title">
-    <div class="row"><h2 id="worker-{{ loop.index }}-title" class="mono">{{ row.name }}</h2><span class="pill right"><span class="dot {{ 'ok' if row.contact == 'ok' else 'bad' }}"></span>{{ "in contact" if row.contact == "ok" else "no contact" }}</span></div>
-    <dl class="kv mt">
-      <dt>Contact</dt><dd>{{ row.contact_text }}</dd>
+    <div class="row"><h2 id="worker-{{ loop.index }}-title" class="mono">{{ row.name }}</h2></div>
+    {{ wm.state(row, workers.sdp_version) }}
+    <dl class="kv">
       <dt>Shared folder</dt><dd class="mono">{{ row.shared_folder }}{% if not row.folder_present %}<br><span class="small unfinished">The worker's folder is missing here: is the shared folder mounted?</span>{% endif %}</dd>
-      {%- if row.version is not none %}
-      <dt>SDP version</dt><dd>{{ row.version }}{% if row.version_differs %}<br><span class="small unfinished">This deployment runs {{ workers.sdp_version }}: run the same version on both machines.</span>{% endif %}</dd>
-      <dt>GPU image</dt><dd><span class="mono">{{ row.image_tag }}</span> · {{ row.image }}</dd>
-      <dt>{{ "Run in hand" if row.contact == "ok" else "Last run in hand" }}</dt><dd>
-        {%- if row.run is none %}none
-        {%- elif row.recorded %}<a class="mono" href="/runs/{{ row.run_id }}">{{ row.run }}</a> <span class="small muted">{{ row.recorded.profile }} on {{ row.recorded.source }} · {{ row.recorded.state }}</span>
-        {%- else %}<span class="mono">{{ row.run }}</span> <span class="small muted">(not a recorded run of this deployment: one followed in a terminal)</span>{% endif %}</dd>
-      {%- endif %}
     </dl>
+    <details class="mt startline">
+      <summary>Start line</summary>
+      <p class="muted small mt">Run it on the GPU machine, in a clone of SDP {{ workers.sdp_version }}, with the path where that machine mounts the share in place of the placeholder.</p>
+      {{ wm.copyable("start-" ~ row.key, row.start_line) }}
+    </details>
     {%- if row.raw_name %}
     <div class="cli mt"><span>python sdp.py run ml --source &lt;name&gt; --worker <b>{{ row.name }}</b></span></div>
     <div class="row mt"><span class="right">{{ forms.button("worker.remove", "Remove…", {"name": row.raw_name}, "danger", "Remove the worker " ~ row.name) }}</span></div>
@@ -42,7 +38,7 @@
 
 <section class="card mt-l narrow" aria-labelledby="add-worker-title">
   <h3 id="add-worker-title">Add a worker</h3>
-  <p class="muted small">The shared folder must be mounted on this machine and on the GPU machine, at any path on each. Adding the worker makes its folder there and shows the lines to run on the GPU machine (Docker with the NVIDIA runtime), the <code>docker run</code> line that starts it among them.</p>
+  <p class="muted small">The shared folder must be mounted on this machine and on the GPU machine, at any path on each. Adding the worker makes its folder there and shows the one line that starts it on the GPU machine (Docker with the NVIDIA runtime).</p>
   {%- call forms.action("worker.add", "Add the worker…") %}
   {{ forms.field("name", add_inputs["name"], hint="") }}
   <span class="muted small">1 to 32 characters from a-z, 0-9, _ and -, starting with a letter or digit.</span>

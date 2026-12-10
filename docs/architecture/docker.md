@@ -77,7 +77,7 @@ Four more containers live outside the Compose file:
 | `sdp-webui` | `sdp-webui` from `Dockerfile.webui` | `python sdp.py webui setup` or `webui rebuild` | `python sdp.py webui start` |
 | `sdp-gateway` | `sdp-gateway` from `Dockerfile.gateway` | `python sdp.py chat setup` or `chat rebuild` | `python sdp.py chat start` |
 | `sdp-sandbox` | `sdp-sandbox` from `Dockerfile.sandbox` | `python sdp.py chat setup` or `chat rebuild` | `python sdp.py chat start` |
-| `sdp-worker-<name>`, on a GPU machine | `ghcr.io/joaopn/sdp-worker:<version>` at a release, else `sdp-worker:local` from `Dockerfile.worker` | Published by a release, or the `docker build` line `python sdp.py worker add` prints | The `docker run` line `worker add` prints, run on the GPU machine; it builds and runs the GPU image there (see [A GPU worker](../user-guide/gpu-worker.md)) |
+| `sdp-worker-<name>`, on a GPU machine | `ghcr.io/joaopn/sdp-worker:<version>` at a release, else `sdp-worker:local` from `Dockerfile.worker` | Published by a release (pulled by `python sdp.py worker start`), or built by `worker start` from the clone on the GPU machine | `python sdp.py worker start <name> --shared-folder <path>` on the GPU machine; it builds and runs the GPU image there (see [A GPU worker](../user-guide/gpu-worker.md)) |
 
 ### Published images
 

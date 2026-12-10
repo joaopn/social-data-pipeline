@@ -4,12 +4,15 @@ One worker's exchange lives in `<shared folder>/.sdp-workers/<worker name>/`:
 
 | Path | Writer | Content |
 |---|---|---|
-| `heartbeat.json` | worker | time, SDP version, worker name, image state and tag, the run in hand |
+| `ping.json` | main | a random token: the main deployment asks whether the worker answers |
+| `pong.json` | worker | the token of the last ping it read, its SDP version, image state and tag, the run in hand |
 | `tasks/<run id>.json` | main | one classifier run to do (nothing secret) |
 | `cancel/<run id>` | main | empty; its presence asks the worker to stop that run |
 | `runs/<run id>/state.json` | worker | where the run is: accepted, refused, building image, running, cancelling, ended, cancelled, failed |
 | `runs/<run id>/log` | worker | the run's output, appended in pieces |
 | `runs/<run id>/config/` | main | the snapshot of the configuration the `ml` stage reads, written before the task; mounted read-only at `/app/config` |
+
+Liveness is asked on demand: the main deployment writes `ping.json` when it needs to know (a listing of the workers, the check before a run, a run whose log and state have been quiet for a while) and waits up to PING_WAIT_SECONDS for `pong.json` to change; the worker, which looks at its folder every few seconds and otherwise writes nothing while idle, answers a ping it has not answered yet on its next look. No time from one machine is compared with the other's clock.
 
 Each file has one writer. Every write other than an append to a log goes to a temporary file in the same folder that is then renamed into place (`os.replace`), so a reader on either machine sees the old content or the new and never a part of either, and no lock has to cross machines. Files are created with mode 0644 and folders with 0755 (less what the umask removes): the two sides may read each other's files as different users, and nothing here is secret.
 
@@ -31,11 +34,12 @@ from social_data_pipeline import runstore
 RUN_ID_PATTERN = runstore.RUN_ID_PATTERN
 new_run_id = runstore.new_run_id
 
-# Version 2: the task's paths are relative to the shared folder (version 1 had absolute paths, the same on both machines).
-PROTOCOL_VERSION = 2
+# Version 3: liveness by ping and pong instead of a heartbeat. Version 2: the task's paths are relative to the shared folder (version 1 had absolute paths, the same on both machines).
+PROTOCOL_VERSION = 3
 
 WORKERS_FOLDER = ".sdp-workers"
-HEARTBEAT_NAME = "heartbeat.json"
+PING_NAME = "ping.json"
+PONG_NAME = "pong.json"
 TASKS_FOLDER = "tasks"
 TASK_SUFFIX = ".json"
 CANCEL_FOLDER = "cancel"
@@ -45,10 +49,12 @@ LOG_NAME = "log"
 
 CONFIG_FOLDER = "config"
 
-# The worker writes its heartbeat at least this often; the main deployment judges it alive from the heartbeat's time.
-HEARTBEAT_SECONDS = 5
-# The main deployment sends no run to a worker whose heartbeat is older than this, and a run it follows ends as "lost contact" when the heartbeat gets older than this before the run has ended. Measured against the main deployment's clock, so the two machines' clocks must agree to a few seconds (NTP).
-HEARTBEAT_STALE_SECONDS = 60
+# The worker looks at `ping.json` at least this often, whatever its task poll setting.
+PING_LOOK_SECONDS = 2
+# How long the main deployment waits for the answer to a ping: twice the worker's look plus a margin for a shared folder over NFS, which can hold a new file back for a few seconds. Measured on the main deployment's own monotonic clock.
+PING_WAIT_SECONDS = 10
+# A run followed by the main deployment whose log and state have not changed for this long is pinged; no answer ends it as "lost contact".
+QUIET_SECONDS = 300
 # How long the main deployment waits, after it wrote a cancel file, for the worker to report the run cancelled: the worker looks for the file about once a second, stops the container with the interrupt signal and up to 30 s of grace, and a shared folder over NFS can hold a new file back for a few seconds.
 CANCEL_WAIT_SECONDS = 90
 
@@ -56,9 +62,11 @@ CANCEL_WAIT_SECONDS = 90
 WORKER_NAME_PATTERN = r"[a-z0-9][a-z0-9_-]{0,31}"
 _TIME_PATTERN = r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"
 _VERSION_PATTERN = r"[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}"
+_TOKEN_PATTERN = r"[0-9a-f]{32}"
 
 TASK_MAX_BYTES = 16384
-HEARTBEAT_MAX_BYTES = 4096
+PING_MAX_BYTES = 1024
+PONG_MAX_BYTES = 4096
 STATE_MAX_BYTES = 8192
 REASON_MAX_CHARS = 1000
 PATH_MAX_CHARS = 4096
@@ -86,8 +94,10 @@ _EXIT_CODE_STATES = (STATE_ENDED, STATE_CANCELLED)
 
 # protocol, sdp_version, run_id: who wrote it and for which run. source, classifier (None: every configured classifier), file_filter (None: every file): what the stage gets as SOURCE, CLASSIFIER, FILE_FILTER. parsed, output, config: the source's parsed/ and output/ folders and the configuration folder mounted at /app/config, as paths relative to the shared folder (each machine joins them to the path at which it mounts the shared folder).
 TASK_FIELDS = ("protocol", "sdp_version", "run_id", "source", "classifier", "file_filter", "parsed", "output", "config")
-# time: when it was written. image: one of IMAGE_STATES, for image_tag (the image the worker runs classifiers from). run: the run id in hand, or None.
-HEARTBEAT_FIELDS = ("protocol", "time", "sdp_version", "worker", "image", "image_tag", "run")
+# token: 32 lower-case hex digits, new for every ping.
+PING_FIELDS = ("protocol", "token")
+# token: the ping's it answers. image: one of IMAGE_STATES, for image_tag (the image the worker runs classifiers from). run: the run id in hand, or None.
+PONG_FIELDS = ("protocol", "token", "sdp_version", "image", "image_tag", "run")
 # state: one of RUN_STATES. reason: why, for refused and failed only. exit_code: the container's, for ended and cancelled (None for a run cancelled before its container started). taken: when the worker took the task; started: when its container started (None before); ended: when the state became final (None before); time: when this state was written.
 STATE_FIELDS = ("protocol", "run_id", "state", "reason", "exit_code", "taken", "started", "ended", "time")
 
@@ -107,11 +117,6 @@ _FOLDER_MODE = 0o755
 def now():
     """The current UTC time as the files hold it: `YYYY-MM-DDTHH:MM:SSZ`."""
     return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-
-
-def parse_time(value):
-    """The aware datetime of a time read from a file (one that passed the readers' checks)."""
-    return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
 
 
 def is_worker_name(name):
@@ -157,8 +162,12 @@ def log_path(folder, run_id):
     return os.path.join(run_folder(folder, run_id), LOG_NAME)
 
 
-def heartbeat_path(folder):
-    return os.path.join(folder, HEARTBEAT_NAME)
+def ping_path(folder):
+    return os.path.join(folder, PING_NAME)
+
+
+def pong_path(folder):
+    return os.path.join(folder, PONG_NAME)
 
 
 def config_folder(folder, run_id):
@@ -231,20 +240,31 @@ def task_refusal(task, run_id):
     return None
 
 
-def heartbeat_refusal(heartbeat):
-    why = _shape_refusal(heartbeat, HEARTBEAT_FIELDS, "heartbeat")
+def _is_token(value):
+    return isinstance(value, str) and re.fullmatch(_TOKEN_PATTERN, value) is not None
+
+
+def ping_refusal(ping):
+    why = _shape_refusal(ping, PING_FIELDS, "ping")
     if why:
         return why
-    if not _is_time(heartbeat["time"]):
-        return "the heartbeat's time is not a time"
-    if not _is_version(heartbeat["sdp_version"]):
-        return "the heartbeat's sdp_version is not a version"
-    if not is_worker_name(heartbeat["worker"]):
-        return "the heartbeat's worker is not a worker name"
-    if heartbeat["image"] not in IMAGE_STATES or not _is_text(heartbeat["image_tag"], IMAGE_TAG_MAX_CHARS):
-        return "the heartbeat's image state or tag is not valid"
-    if heartbeat["run"] is not None and not is_run_id(heartbeat["run"]):
-        return "the heartbeat's run is neither a run id nor null"
+    if not _is_token(ping["token"]):
+        return "the ping's token is not 32 hex digits"
+    return None
+
+
+def pong_refusal(pong):
+    why = _shape_refusal(pong, PONG_FIELDS, "pong")
+    if why:
+        return why
+    if not _is_token(pong["token"]):
+        return "the pong's token is not 32 hex digits"
+    if not _is_version(pong["sdp_version"]):
+        return "the pong's sdp_version is not a version"
+    if pong["image"] not in IMAGE_STATES or not _is_text(pong["image_tag"], IMAGE_TAG_MAX_CHARS):
+        return "the pong's image state or tag is not valid"
+    if pong["run"] is not None and not is_run_id(pong["run"]):
+        return "the pong's run is neither a run id nor null"
     return None
 
 
@@ -279,8 +299,13 @@ def make_task(*, sdp_version, run_id, source, classifier, file_filter, parsed, o
     return {"protocol": PROTOCOL_VERSION, "sdp_version": sdp_version, "run_id": run_id, "source": source, "classifier": classifier, "file_filter": file_filter, "parsed": parsed, "output": output, "config": config}
 
 
-def make_heartbeat(*, sdp_version, worker, image, image_tag, run):
-    return {"protocol": PROTOCOL_VERSION, "time": now(), "sdp_version": sdp_version, "worker": worker, "image": image, "image_tag": image_tag, "run": run}
+def make_ping():
+    """A ping with a new random token."""
+    return {"protocol": PROTOCOL_VERSION, "token": secrets.token_hex(16)}
+
+
+def make_pong(*, token, sdp_version, image, image_tag, run):
+    return {"protocol": PROTOCOL_VERSION, "token": token, "sdp_version": sdp_version, "image": image, "image_tag": image_tag, "run": run}
 
 
 def make_state(*, run_id, state, taken, reason=None, exit_code=None, started=None, ended=None):
@@ -357,12 +382,20 @@ def read_task(folder, run_id):
     return (None, why) if why else (task, None)
 
 
-def read_heartbeat(folder):
-    heartbeat, why = _read_json(heartbeat_path(folder), HEARTBEAT_MAX_BYTES)
-    if heartbeat is None:
+def read_ping(folder):
+    ping, why = _read_json(ping_path(folder), PING_MAX_BYTES)
+    if ping is None:
         return None, why
-    why = heartbeat_refusal(heartbeat)
-    return (None, why) if why else (heartbeat, None)
+    why = ping_refusal(ping)
+    return (None, why) if why else (ping, None)
+
+
+def read_pong(folder):
+    pong, why = _read_json(pong_path(folder), PONG_MAX_BYTES)
+    if pong is None:
+        return None, why
+    why = pong_refusal(pong)
+    return (None, why) if why else (pong, None)
 
 
 def read_state(folder, run_id):
@@ -494,12 +527,20 @@ def write_config_file(folder, run_id, relative, payload):
     _replace(os.path.join(config_folder(folder, run_id), *parts), payload)
 
 
-def write_heartbeat(folder, heartbeat):
-    """Worker side. The worker's folder must exist (the main deployment makes it when the worker is added)."""
-    why = heartbeat_refusal(heartbeat)
+def write_ping(folder, ping):
+    """Main side. The worker's folder must exist."""
+    why = ping_refusal(ping)
     if why:
         raise ValueError(why)
-    _replace(heartbeat_path(folder), _payload(heartbeat, HEARTBEAT_MAX_BYTES), create_folder=False)
+    _replace(ping_path(folder), _payload(ping, PING_MAX_BYTES), create_folder=False)
+
+
+def write_pong(folder, pong):
+    """Worker side. The worker's folder must exist (the main deployment makes it when the worker is added)."""
+    why = pong_refusal(pong)
+    if why:
+        raise ValueError(why)
+    _replace(pong_path(folder), _payload(pong, PONG_MAX_BYTES), create_folder=False)
 
 
 def write_state(folder, state):

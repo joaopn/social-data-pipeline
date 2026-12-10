@@ -1,18 +1,18 @@
 {#- The Overview, as the mock-up draws it: "Needs attention" and "Right now" side by side, then one row per source with its compact execution graph. The page shows what its five reads say at once; the queue's line and each source's row with its graph come from `/overview/live` once the page has loaded (`_overview_live.html`), first the login's kept figures (`?kept=1`, when `live_kept`) and then the fresh ones. `from_kept`: the page is drawn from the login's kept read, so the main area asks the fresh page (`/overview?fresh=1`) once drawn and takes its main area in its place (`hx-disinherit` keeps its `hx-select` from the live part's request), and the live part shows only the kept figures (`?kept=only`; nothing is asked when none are kept), since the fresh main area asks for the fresh ones itself. -#}
 {% extends "frame.html" %}
 {% from "_overview_row.html" import row with context %}
+{% import "_worker_macros.html" as wm %}
 {% block shell %}
 {%- set databases = blocks["db.status"] %}
 {%- set sources = blocks["source.list"] %}
 {%- set runs = blocks["run.list"] %}
 {%- set restarts = blocks["db.restart_needed"] %}
 {%- set workers = blocks["worker.list"] %}
-{%- set troubled = workers.rows | selectattr("attention") | list if workers.ok else [] %}
 <main class="main"{% if from_kept %} hx-get="/overview?fresh=1" hx-trigger="load" hx-select="main.main" hx-swap="outerHTML" hx-disinherit="*"{% endif %}>
 <div class="cards ov-top">
   <section class="card" aria-labelledby="attention-title">
     <h3 id="attention-title">Needs attention</h3>
-    {%- set quiet = databases.ok and sources.ok and runs.ok and not databases.unauthenticated and not databases.open_ports and runs.docker_available and restarts.ok and not restarts.services and workers.ok and not troubled %}
+    {%- set quiet = databases.ok and sources.ok and runs.ok and not databases.unauthenticated and not databases.open_ports and runs.docker_available and restarts.ok and not restarts.services and workers.ok %}
     {%- for label, block in (("Databases", databases), ("Sources", sources), ("Runs", runs), ("Restart check", restarts), ("Workers", workers)) %}
     {%- if not block.ok %}
     <div class="att"><span class="dot bad"></span><div class="grow"><p><b>{{ label }}:</b> {{ block.sentence }}</p>
@@ -32,9 +32,6 @@
     <div class="att"><span class="dot warn"></span><p><b>Restart to apply:</b> the settings of
       {%- for row in restarts.services %} {{ row.service }} ({{ row.files | join(", ") }}){% if not loop.last %},{% endif %}{% endfor %} changed after it started. Nothing restarts by itself.</p><span class="right"><a class="btn sm" href="/restart?services={{ restarts.restart | join(',') }}">Restart…</a></span></div>
     {%- endif %}
-    {%- for worker in troubled %}
-    <div class="att"><span class="dot {{ 'warn' if worker.contact == 'ok' else 'bad' }}"></span><p><b>GPU worker {{ worker.name }}:</b> {% if worker.contact != "ok" %}{{ worker.contact_text }}{% if worker.contact != "unreadable" %}. Is its container running on its machine?{% endif %}{% endif %}{% if worker.contact != "ok" and worker.version_differs %} {% endif %}{% if worker.version_differs %}It runs SDP {{ worker.version }} and this deployment SDP {{ workers.sdp_version }}: run the same version on both machines.{% endif %}</p><span class="right row"><a class="btn sm" href="/workers">Open workers</a></span></div>
-    {%- endfor %}
     {%- if runs.ok and not runs.docker_available %}
     <div class="att"><span class="dot warn"></span><p>Docker cannot be asked: runs started in a terminal are not listed.</p></div>
     {%- endif %}
@@ -65,11 +62,8 @@
       {%- if databases.mcp_running %} · {{ databases.mcp_running }} MCP server{{ "s" if databases.mcp_running != 1 }} running{% endif %}
       {%- if databases.jobs_running is not none %} · the scheduler {{ "running" if databases.jobs_running else "stopped" }}{% endif %}</p><span class="right"><a class="btn sm" href="/databases">Open databases</a></span></div>
     {%- endif %}
-    {%- if workers.ok and workers.rows %}
-    {#- The GPU workers, only when one was added: each one's contact, and the run it has in hand. #}
-    <div class="att"><span class="dot {{ 'bad' if troubled | selectattr('contact', 'ne', 'ok') | list else 'warn' if troubled else 'ok' }}"></span><p><b>Workers:</b>
-      {%- for worker in workers.rows %} <b>{{ worker.name }}</b> {{ worker.contact_text }}{% if worker.run and worker.contact == "ok" %}, run <span class="mono small">{{ worker.run }}</span> in hand{% endif %}{% if not loop.last %} ·{% endif %}{% endfor %}</p><span class="right"><a class="btn sm" href="/workers">Open workers</a></span></div>
-    {%- endif %}
+    {#- The GPU workers, only when one was added: "checking…" until the live figures send their state. #}
+    {{ wm.workers_line(workers) }}
   </section>
 </div>
 

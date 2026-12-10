@@ -288,35 +288,28 @@ IMAGE_WORDS = {"built": "built", "building": "being built", "missing": "not buil
 
 
 def workers_block(result):
-    """`sdp_version` (this deployment's), `stale_seconds` and `rows` (one per GPU worker, in the answer's order) from a `worker.list` answer (`sdp.get_worker_list`, wrapped as `{"data": ...}`). A row: `name`, `raw_name` (the name for a form, None when it is not a plain name), `shared_folder`, `folder_present`, `contact` (`ok`: checked in within `stale_seconds`; `silent`: longer ago; `never`; `unreadable`: its heartbeat cannot be read) and `contact_text`, `version` (the worker's, None without a heartbeat) and `version_differs`, `image` (what is said of its GPU image) and `image_tag`, `run` (the run id it last reported in hand, None for none) and `run_id` (that id when it has a run id's form), `attention` (no contact, or another SDP version). Raises ShapeError."""
+    """`sdp_version` (this deployment's) and `rows` (one per GPU worker, in the answer's order) from a `worker.list` answer (`sdp.get_worker_list`, wrapped as `{"data": ...}`), read with a ping or without one. A row: `name`, `raw_name` (the name for a form, None when it is not a plain name), `key` (the name in hexadecimal, for an element id), `shared_folder`, `folder_present`, `start_line` (the command that starts it on the GPU machine), `state` (`unasked`: read without a ping; `responding`; `silent`: it did not answer) and `problem` (why it did not answer, or that it was not asked), `version` (the worker's, None unless it answered) and `version_differs`, `image` (what is said of its GPU image) and `image_tag`, `run` (the run id in hand, None for none) and `run_id` (that id when it has a run id's form), `attention` (it did not answer, or runs another SDP version). Raises ShapeError."""
     data = _dict(_data(result))
-    stale = data.get("stale_seconds")
-    _need(isinstance(stale, int) and not isinstance(stale, bool))
     rows = []
     for worker in _list(data.get("workers")):
         _dict(worker)
-        name, age, matches = _string(worker.get("name")), worker.get("heartbeat_age"), worker.get("version_matches")
-        _need(age is None or (isinstance(age, int) and not isinstance(age, bool) and age >= 0))
+        name, responding, matches = _string(worker.get("name")), worker.get("responding"), worker.get("version_matches")
+        _need(responding is None or isinstance(responding, bool))
         _need(matches is None or isinstance(matches, bool))
-        if age is None:
-            problem = worker.get("heartbeat_problem")
-            contact = "never" if problem == "never checked in" else "unreadable"
-            contact_text = "never checked in" if contact == "never" else "its heartbeat cannot be read: " + value_text(problem)
-        elif worker.get("alive") is True:
-            contact, contact_text = "ok", f"checked in {age} s ago"
-        else:
-            contact, contact_text = "silent", f"silent, last checked in {age} s ago (more than {stale} s)"
+        state = "unasked" if responding is None else "responding" if responding else "silent"
         image, run = worker.get("image"), worker.get("run")
+        answered = state == "responding"
         rows.append({
-            "name": text(name), "raw_name": name if actions.is_plain_name(name) else None,
+            "name": text(name), "raw_name": name if actions.is_plain_name(name) else None, "key": name.encode("utf-8", "replace").hex(),
             "shared_folder": value_text(worker.get("shared_folder")), "folder_present": worker.get("folder_present") is not False,
-            "contact": contact, "contact_text": contact_text,
-            "version": None if age is None else value_text(worker.get("sdp_version")), "version_differs": matches is False,
-            "image": None if age is None else IMAGE_WORDS.get(image, value_text(image)), "image_tag": value_text(worker.get("image_tag")),
-            "run": None if run is None else value_text(run), "run_id": run if actions.is_run_id(run) else None,
-            "attention": contact != "ok" or matches is False,
+            "start_line": value_text(worker.get("start_line")),
+            "state": state, "problem": None if answered else value_text(worker.get("problem")),
+            "version": value_text(worker.get("sdp_version")) if answered else None, "version_differs": answered and matches is False,
+            "image": IMAGE_WORDS.get(image, value_text(image)) if answered else None, "image_tag": value_text(worker.get("image_tag")) if answered else None,
+            "run": None if run is None or not answered else value_text(run), "run_id": run if answered and actions.is_run_id(run) else None,
+            "attention": state == "silent" or (answered and matches is False),
         })
-    return {"sdp_version": value_text(data.get("sdp_version")), "stale_seconds": stale, "rows": rows}
+    return {"sdp_version": value_text(data.get("sdp_version")), "rows": rows}
 
 
 def hello_block(result):

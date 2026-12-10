@@ -1,4 +1,4 @@
-"""The main deployment's side of a GPU worker: the record of the workers added here, the `docker run` line that starts one on its machine, the checks before a run is sent, the configuration snapshot a run takes with it, and the follower that turns the worker's state and log into this side's output and exit code.
+"""The main deployment's side of a GPU worker: the record of the workers added here, the command that starts one on its machine, the ping that asks whether it answers, the checks before a run is sent, the configuration snapshot a run takes with it, and the follower that turns the worker's state and log into this side's output and exit code.
 
 The workers are recorded in `<root>/.sdp/workers.json` (`{"workers": {<name>: {"shared_folder": <absolute path>, "added": <time>}}}`), written with the broker's file rules (`control.files`: folder 0700, file 0600, replaced in one step). The shared folder is kept as it was given, not resolved: it is the path at which this machine mounts it. The worker's machine may mount it at another path, so every path a task carries is relative to the shared folder (a folder of a source is resolved with `os.path.realpath`, checked to be inside the resolved shared folder and written relative to it); the worker joins it to its own path of the shared folder.
 
@@ -9,12 +9,9 @@ Standard library and this package only.
 
 import json
 import os
-import shlex
 import time
-from datetime import datetime, timezone
 
 import social_data_pipeline
-from social_data_pipeline import images
 from social_data_pipeline.control import files
 from social_data_pipeline.worker import protocol
 
@@ -26,9 +23,8 @@ REGISTRY_MAX_BYTES = 262144
 
 WORKER_IMAGE = "sdp-worker"
 CONTAINER_PREFIX = "sdp-worker-"
-# Suggested on the worker's machine; the operator's shell there expands it.
-HF_CACHE_SUGGESTION = "$HOME/.cache/huggingface"
-# The value of the printed `SHARED=` line, which the operator replaces with the worker machine's path of the shared folder.
+# What the start line shows for the GPU machine's path of the shared folder, which the operator fills in there.
+SHARED_FOLDER_PLACEHOLDER = "<where this machine mounts the share>"
 
 # The files of the snapshot, relative to `config/`: (path, whether it must exist). `{source}` is the source's name.
 SNAPSHOT_FILES = (
@@ -44,7 +40,7 @@ SNAPSHOT_FILE_MAX_BYTES = 4 * 1024 * 1024
 EXIT_FAILED = 1
 EXIT_CANCELLED = 130
 LOG_PIECE_BYTES = 65536
-# The most of the worker's log the follower copies in one look, so a long log does not hold back the look at the state and the heartbeat.
+# The most of the worker's log the follower copies in one look, so a long log does not hold back the look at the state.
 LOG_BYTES_PER_LOOK = 16 * LOG_PIECE_BYTES
 
 # Characters a shared folder may not hold: a `-v` value is split at ':' and a `--mount` value at ',' (the worker mounts folders below it that way), and a quote or a line break has no place in a path that is printed into a shell line.
@@ -57,6 +53,10 @@ class DispatchError(Exception):
     def __init__(self, message):
         super().__init__(message)
         self.message = message
+
+
+class WorkerNotAdded(DispatchError):
+    """No worker of that name was added here."""
 
 
 # ── the record of the workers ───────────────────────────────────────────────
@@ -103,7 +103,7 @@ def worker_record(root, name):
         raise DispatchError("a worker name is 1 to 32 characters from a-z, 0-9, '_' and '-', starting with a letter or digit")
     record = read_workers(root).get(name)
     if record is None:
-        raise DispatchError(f"no worker named {name} was added here: add it with `sdp worker add {name} --shared-folder <path>` (`sdp worker list` shows the workers)")
+        raise WorkerNotAdded(f"no worker named {name} was added here: add it with `sdp worker add {name} --shared-folder <path>` (`sdp worker list` shows the workers)")
     return record, protocol.worker_folder(record["shared_folder"], name)
 
 
@@ -123,58 +123,53 @@ def shared_folder_refusal(path):
 # ── the line that starts a worker ───────────────────────────────────────────
 
 
-def start_lines(name, shared_folder, image_tag):
-    """The lines to run on the worker's machine, as a list of text lines: set `SHARED` to the path at which that machine mounts the shared folder (this deployment's path by default; the operator edits it when the machine mounts the share elsewhere), make the Hugging Face cache, (on a checkout that is not a release) build the worker image from a clone at the same version, then `docker run`, which binds `"$SHARED"` at the same path in the worker's container. `shared_folder` is the path at which this deployment mounts it, named in the comment. `image_tag` is `images.image_tag` of this deployment: a version, or `images.LOCAL_TAG` for a checkout that is not a release."""
-    lines = [
-        "# The path at which this GPU machine mounts the shared folder: this deployment's path, edit it if the GPU machine mounts the share elsewhere",
-        f"SHARED={shlex.quote(shared_folder)}",
-        f'mkdir -p "{HF_CACHE_SUGGESTION}"',
-    ]
-    if image_tag == images.LOCAL_TAG:
-        image = f"{WORKER_IMAGE}:{images.LOCAL_TAG}"
-        lines += [
-            f"# This deployment is not a release checkout, so no worker image is published for it: in a clone of SDP {SDP_VERSION} on that machine, first",
-            f"docker build -f Dockerfile.worker -t {image} .",
-        ]
-    else:
-        image = images.published(WORKER_IMAGE, image_tag)
-    lines += [
-        f"docker run -d --name {CONTAINER_PREFIX}{name} --restart unless-stopped \\",
-        '  --user "$(id -u):$(id -g)" --group-add "$(stat -c %g /var/run/docker.sock)" \\',
-        "  -v /var/run/docker.sock:/var/run/docker.sock \\",
-        '  -v "$SHARED":"$SHARED" \\',
-        '  -e SDP_WORKER_SHARED_FOLDER="$SHARED" \\',
-        f"  -e SDP_WORKER_NAME={name} \\",
-        f'  -e SDP_WORKER_HF_CACHE="{HF_CACHE_SUGGESTION}" \\',
-        "  -e SDP_WORKER_HF_TOKEN \\",
-        f"  {image} \\",
-        f'  "$SHARED"/{protocol.WORKERS_FOLDER}/{name}',
-    ]
-    return lines
+def start_line(name):
+    """The command to run on the GPU machine, in a clone of SDP at this version, that starts the worker `name`: `python sdp.py worker start <name> --shared-folder <where this machine mounts the share>`, the placeholder left for the operator (the GPU machine may mount the share at another path than this one)."""
+    return f"python sdp.py worker start {name} --shared-folder {SHARED_FOLDER_PLACEHOLDER}"
 
 
-# ── heartbeat ───────────────────────────────────────────────────────────────
+# ── ping ────────────────────────────────────────────────────────────────────
 
 
-def heartbeat_status(folder, now=None):
-    """What the worker's heartbeat says: `heartbeat` (the file's fields, or None), `why` (why there is none: never checked in, damaged), `age` (whole seconds, or None) and `alive` (a heartbeat not older than HEARTBEAT_STALE_SECONDS)."""
-    heartbeat, why = protocol.read_heartbeat(folder)
-    if heartbeat is None:
-        return {"heartbeat": None, "why": "never checked in" if why == protocol.NOT_FOUND else why, "age": None, "alive": False}
-    now = datetime.now(timezone.utc).timestamp() if now is None else now
-    age = max(0, int(now - protocol.parse_time(heartbeat["time"]).timestamp()))
-    return {"heartbeat": heartbeat, "why": None, "age": age, "alive": age <= protocol.HEARTBEAT_STALE_SECONDS}
+def ping_workers(folders, *, wait_seconds=protocol.PING_WAIT_SECONDS, clock=time.monotonic, sleep=time.sleep, look_seconds=0.2):
+    """Ask the workers whose folders are `folders` whether they answer: write a new `ping.json` into each, then wait up to `wait_seconds` (all of them at once) for each worker's `pong.json` to change. Returns {folder: answer}; an answer is `{"responding": True, "pong": <the pong's fields>}` or `{"responding": False, "why": <why not, a sentence>}`.
+
+    A worker answers when its pong carries the token of the ping, or any token other than the pong's before the ping was written: only the worker writes the pong, so a change proves it wrote one after this call began (two processes here pinging at once replace each other's ping, and the worker answers the newest). No time of the other machine is compared with this one's.
+    """
+    answers, waiting = {}, {}
+    for folder in folders:
+        if not os.path.isdir(folder):
+            answers[folder] = {"responding": False, "why": "the worker's folder is missing here: is the shared folder mounted?"}
+            continue
+        before, _ = protocol.read_pong(folder)
+        ping = protocol.make_ping()
+        try:
+            protocol.write_ping(folder, ping)
+        except OSError as error:
+            answers[folder] = {"responding": False, "why": f"the ping could not be written into the worker's folder ({error.strerror or type(error).__name__})"}
+            continue
+        waiting[folder] = before["token"] if before else None
+    deadline = clock() + wait_seconds
+    while waiting:
+        for folder, before in list(waiting.items()):
+            pong, _ = protocol.read_pong(folder)
+            # The ping's own token differs from `before` too.
+            if pong is not None and pong["token"] != before:
+                answers[folder] = {"responding": True, "pong": pong}
+                del waiting[folder]
+        if not waiting or clock() >= deadline:
+            break
+        sleep(look_seconds)
+    for folder in waiting:
+        answers[folder] = {"responding": False, "why": f"no answer within {wait_seconds} s: is the worker started on the GPU machine?"}
+    return answers
 
 
-def heartbeat_refusal(name, status):
-    """None when a run may be sent to the worker with this heartbeat status, else why not, with what to do."""
-    if status["heartbeat"] is None:
-        if status["why"] == "never checked in":
-            return f"the worker {name} has never checked in: start it on its machine with the lines `sdp worker add` printed"
-        return f"the worker {name}'s heartbeat cannot be read ({status['why']}): look at the worker on its machine (docker logs {CONTAINER_PREFIX}{name})"
-    if not status["alive"]:
-        return f"the worker {name} last checked in {status['age']} s ago (more than {protocol.HEARTBEAT_STALE_SECONDS} s): is its container running on its machine? (docker ps; docker logs {CONTAINER_PREFIX}{name})"
-    version = status["heartbeat"]["sdp_version"]
+def ping_refusal(name, answer):
+    """None when a run may be sent to the worker `name` after this answer of `ping_workers`, else why not, with what to do."""
+    if not answer["responding"]:
+        return f"the worker {name} does not answer ({answer['why']}). On the GPU machine, `{start_line(name)}` starts it"
+    version = answer["pong"]["sdp_version"]
     if version != SDP_VERSION:
         return f"the worker {name} runs SDP {version} and this deployment SDP {SDP_VERSION}: run the same version on both machines"
     return None
@@ -261,18 +256,19 @@ def _outcome(name, state, say):
     return EXIT_FAILED
 
 
-def follow(folder, run_id, *, name, write, say, signals, clock=time.time, sleep=time.sleep, poll_seconds=1.0, stale_seconds=protocol.HEARTBEAT_STALE_SECONDS, cancel_wait_seconds=protocol.CANCEL_WAIT_SECONDS):
-    """Follow a run sent to the worker `name` (its folder `folder`) until it ends, and return the exit code: the run's own when it ended (1 when it is no exit code), EXIT_CANCELLED when it was cancelled, EXIT_FAILED when the worker refused it or it failed, and EXIT_FAILED when contact was lost (the heartbeat got older than `stale_seconds` before the run ended: the worker may still finish it).
+def follow(folder, run_id, *, name, write, say, signals, clock=time.monotonic, sleep=time.sleep, poll_seconds=1.0, quiet_seconds=protocol.QUIET_SECONDS, cancel_wait_seconds=protocol.CANCEL_WAIT_SECONDS):
+    """Follow a run sent to the worker `name` (its folder `folder`) until it ends, and return the exit code: the run's own when it ended (1 when it is no exit code), EXIT_CANCELLED when it was cancelled, EXIT_FAILED when the worker refused it or it failed, and EXIT_FAILED when contact was lost (the run's log and state did not change for `quiet_seconds` and the worker did not answer a ping: it may still finish the run).
 
-    `write(bytes)` gets the worker's log as it grows, `say(text)` a line of this side's own; `signals()` answers how many times this process was told to stop. At the first, the cancel file is written and the follower waits for the worker to report the end, at most `cancel_wait_seconds`; at the second it stops following at once. The cancel file stays in either case, so the worker stops the run when it reads it. `clock` is the wall clock in seconds since the epoch (compared with the heartbeat's time), `sleep` waits between looks.
+    `write(bytes)` gets the worker's log as it grows, `say(text)` a line of this side's own; `signals()` answers how many times this process was told to stop. At the first, the cancel file is written and the follower waits for the worker to report the end, at most `cancel_wait_seconds`; at the second it stops following at once. The cancel file stays in either case, so the worker stops the run when it reads it. `clock` is this machine's monotonic clock in seconds, `sleep` waits between looks (both are handed to the ping too).
     """
-    beat = clock()
     offset = 0
     shown = None
-    busy_said = False
+    last_state = None
+    changed_at = clock()
     cancel_at = None
     signals_seen = 0
     while True:
+        before = offset
         offset = _copy_log(folder, run_id, offset, write)
         state, _ = protocol.read_state(folder, run_id)
         if state is not None and state["state"] in protocol.FINAL_STATES:
@@ -281,15 +277,19 @@ def follow(folder, run_id, *, name, write, say, signals, clock=time.time, sleep=
         if state is not None and state["state"] != shown:
             shown = state["state"]
             say(_STATE_TEXT.get(shown, shown))
-        heartbeat, _ = protocol.read_heartbeat(folder)
-        if heartbeat is not None:
-            beat = protocol.parse_time(heartbeat["time"]).timestamp()
-            if state is None and heartbeat["run"] not in (None, run_id) and not busy_said:
-                busy_said = True
-                say(f"the worker {name} is busy with the run {heartbeat['run']}; this run waits for it")
-        if clock() - beat > stale_seconds:
-            say(f"lost contact: the worker {name} has not checked in for more than {stale_seconds} s and the run has not ended. The worker may still finish it: its outputs count, and a new run skips the files already classified. Look at the worker on its machine (docker logs {CONTAINER_PREFIX}{name}).")
-            return EXIT_FAILED
+        if offset != before or state != last_state:
+            last_state = state
+            changed_at = clock()
+        elif clock() - changed_at >= quiet_seconds:
+            answer = ping_workers([folder], clock=clock, sleep=sleep)[folder]
+            if not answer["responding"]:
+                state, _ = protocol.read_state(folder, run_id)
+                if state is not None and state["state"] in protocol.FINAL_STATES:
+                    _copy_log(folder, run_id, offset, write)
+                    return _outcome(name, state, say)
+                say(f"lost contact: the run's log and state have not changed for {quiet_seconds} s and the worker {name} does not answer ({answer['why']}). The worker may still finish the run: its outputs count, and a new run skips the files already classified. Look at the worker on its machine (docker logs {CONTAINER_PREFIX}{name}).")
+                return EXIT_FAILED
+            changed_at = clock()
         count = signals()
         if count > signals_seen:
             signals_seen = count

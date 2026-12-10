@@ -653,22 +653,25 @@ def _chat_prompt_command(fields):
     return _command("chat", "prompt", "--instructions-file=<a file holding the instructions>", "--queue-file=<a file holding the queue instructions>")
 
 
-# What `worker add` does (`sdp.py` `do_worker_add`, `worker.dispatch.shared_folder_refusal`, `start_lines`, `worker.protocol.make_worker_folders`), clause by clause.
-WORKER_ADD_SENTENCE = (
-    "It checks the shared folder as this machine sees it: an absolute path holding no ':', ',', quote or control character, to an existing folder the broker's user can write; it refuses a worker name already added here, and a folder .sdp-workers/<name> that exists already in the shared folder (another deployment may use that name there). "
-    "Then it makes that folder with its subfolders tasks, cancel and runs, records the worker (its name, the shared folder and the time) in .sdp/workers.json, and prints the lines to run on the GPU machine, which the outcome page shows: a line that sets SHARED to the path at which that machine mounts the shared folder (to be edited there), a mkdir of the Hugging Face cache there, then the docker run line that starts the worker (on a deployment that is not a release checkout, a docker build of the worker image comes before it). "
-    "It reaches no other machine and starts nothing: the worker checks in once its container runs on the GPU machine, with the shared folder mounted there."
-)
+def worker_add_sentence(fields):
+    """What `worker add` does (`sdp.py` `do_worker_add`, `worker.dispatch.shared_folder_refusal`, `start_line`), clause by clause: a list, which the confirm page draws as bullets."""
+    name = fields["name"]
+    return (
+        "Checks that the shared folder exists on this machine and can be written.",
+        f"Refuses the name {name} if it is added here already, or used by another deployment in that folder.",
+        f"Creates .sdp-workers/{name}/ in the shared folder and records the worker in .sdp/workers.json.",
+        "Shows the one line to run on the GPU machine: nothing runs there until you run it.",
+    )
 
 
 def worker_remove_sentence(fields):
-    """What `worker remove` destroys (`sdp.py` `do_worker_remove`), clause by clause: (the sentence, the name of what is destroyed)."""
+    """What `worker remove` destroys (`sdp.py` `do_worker_remove`), clause by clause: (a list, which the confirm page draws as bullets, the name of what is destroyed)."""
     name = fields["name"]
     sentence = (
-        f"It is refused, with nothing removed, while a run of this deployment on {name} is starting or running, and while {name} checked in within the last minute naming a run in hand (such as one followed in a terminal). "
-        f"Otherwise it removes the worker's folder .sdp-workers/{name} in the shared folder, when it is there, with everything in it (its heartbeat, tasks, cancel files, and each run's state, log and copy of the configuration), then its record in .sdp/workers.json; the records and logs of its runs in Runs are kept. "
-        "When that path is a link or not a folder nothing is removed, and when the folder cannot be removed whole part of it may be gone: in both cases the record is kept, and the action can be taken again once the folder is removed by hand. "
-        f"It does not reach the GPU machine: the worker's container there is neither stopped nor removed (docker rm -f sdp-worker-{name} on that machine does it, as the output says)."
+        f"Refused while a run on {name} is going, or while {name} answers with a run in hand.",
+        f"Deletes .sdp-workers/{name}/ in the shared folder (its tasks, run states and logs) and its record in .sdp/workers.json.",
+        "Keeps the records of its runs.",
+        f"Does not stop the worker on the GPU machine: python sdp.py worker stop {name} there does.",
     )
     return sentence, f"the worker {name}"
 
@@ -702,7 +705,7 @@ TABLE = _table(
     Action("db.settings", "read", "The current answers of the database setup", form="python sdp.py db settings"),
     Action("source.settings", "read", "The current answers of a source's setup", {"name": _SOURCE}, form="python sdp.py source settings <name>"),
     Action("source.classifiers", "read", "The GPU classifiers the base configuration defines", form="python sdp.py source classifiers"),
-    Action("worker.list", "read", "List the GPU workers", form="python sdp.py worker list"),
+    Action("worker.list", "read", "List the GPU workers", {"ping": Input("bool", "Ping the workers", absent="yes")}, form="python sdp.py worker list [--no-ping]"),
     Action("chat.settings", "read", "The chat's settings for the whole deployment (the read-only query limit, generated chat titles, the starting prompt of new chats, the installed and the tested Claude Code version)", form="python sdp.py chat settings"),
     # ── write ──
     Action(
@@ -826,7 +829,7 @@ TABLE = _table(
         "worker.add", "step_up", "Add a GPU worker",
         {"name": Input("name", "Worker name", required=True), "shared_folder": Input("path", "Shared folder", required=True)},
         form="python sdp.py worker add <name> --shared-folder=<path>", command=lambda fields: _command("worker", "add", _q(fields["name"]), "--shared-folder=" + _q(fields["shared_folder"])),
-        also=lambda fields: WORKER_ADD_SENTENCE,
+        also=worker_add_sentence,
     ),
     Action(
         "worker.remove", "step_up", "Remove a GPU worker", {"name": Input("name", "Worker", required=True)},

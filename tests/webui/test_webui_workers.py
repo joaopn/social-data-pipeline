@@ -11,9 +11,10 @@ import pytest
 pytest.importorskip("fastapi")
 pytest.importorskip("starlette.testclient")
 
-from webui_helpers import RUN_ID, a_run, a_worker, choose, confirm, form_token, log_in, pending_path, run_list, source_settings, source_status, worker_list
+from webui_helpers import PASSWORD, RUN_ID, a_run, a_worker, choose, confirm, form_token, log_in, pending_path, run_list, source_settings, source_status, worker_list
 
 from social_data_pipeline.control.broker import Broker
+from social_data_pipeline.webui import actions
 
 
 @pytest.fixture
@@ -24,29 +25,55 @@ def client(make_app, make_client):
 
 
 def test_the_real_getters_answer_as_the_broker_wraps_it_draws_the_workers_tab(client, broker, tmp_path, monkeypatch):
-    """Bug class: a parser and the stand-in agreeing on a shape the broker never sends (B102): the real `get_worker_list` wrapped by the broker's `_getter_reply` must draw one worker in contact with its recorded run linked and one that never checked in, each with Remove."""
+    """Bug class: a parser and the stand-in agreeing on a shape the broker never sends (B102): the real `get_worker_list` wrapped by the broker's `_getter_reply`, read without a ping, must draw both cards "checking…" with Remove and their start lines with Copy; read with a ping, the state part must draw one worker responding with its recorded run linked and one not responding with the reason."""
+    import functools
+    import threading
+
     import sdp
     from social_data_pipeline.worker import dispatch, protocol
 
     monkeypatch.setattr(sdp, "ROOT", tmp_path)
+    monkeypatch.setattr(dispatch, "ping_workers", functools.partial(dispatch.ping_workers, wait_seconds=1.0))
     shared = tmp_path / "shared"
     shared.mkdir()
     dispatch.write_workers(tmp_path, {name: {"shared_folder": str(shared), "added": protocol.now()} for name in ("gpu-01", "gpu-02")})
     for name in ("gpu-01", "gpu-02"):
         protocol.make_worker_folders(protocol.worker_folder(str(shared), name))
-    protocol.write_heartbeat(protocol.worker_folder(str(shared), "gpu-01"), protocol.make_heartbeat(sdp_version=dispatch.SDP_VERSION, worker="gpu-01", image=protocol.IMAGE_BUILT, image_tag="sdp-gpu:test", run=RUN_ID))
-    child = SimpleNamespace(stdout=json.dumps(sdp.get_worker_list()).encode(), stderr=b"", trimmed={})
-    reply = Broker._getter_reply(None, "exited", 0, child)
-    assert reply["ok"] is True
-    broker.answers["worker.list"] = reply["result"]
-    broker.answers["run.list"] = run_list(a_run(profile="ml", flags={"worker": "gpu-01"}))
 
+    def wrapped(**fields):
+        child = SimpleNamespace(stdout=json.dumps(sdp.get_worker_list(**fields)).encode(), stderr=b"", trimmed={})
+        reply = Broker._getter_reply(None, "exited", 0, child)
+        assert reply["ok"] is True
+        return reply["result"]
+
+    broker.answers["worker.list"] = wrapped(ping=False)
     page = client.get("/workers").text
-
     assert "could not be read" not in page and "did not have the expected shape" not in page
-    assert re.search(r"<dt>Contact</dt><dd>checked in [01] s ago</dd>", page) and "<dt>Contact</dt><dd>never checked in</dd>" in page
-    assert f'<a class="mono" href="/runs/{RUN_ID}">{RUN_ID}</a>' in page and "sdp-gpu:test" in page
+    assert page.count("checking…") == 2 and 'hx-get="/workers/state" hx-trigger="load"' in page
     assert page.count('value="worker.remove"') == 2 and 'value="worker.add"' in page
+    assert page.count('data-copy="start-') == 2 and "python sdp.py worker start gpu-02 --shared-folder &lt;where this machine mounts the share&gt;</code>" in page
+
+    folder = protocol.worker_folder(str(shared), "gpu-01")
+
+    def answer():
+        for _ in range(100):
+            ping, _ = protocol.read_ping(folder)
+            if ping is not None:
+                protocol.write_pong(folder, protocol.make_pong(token=ping["token"], sdp_version=dispatch.SDP_VERSION, image=protocol.IMAGE_BUILT, image_tag="sdp-gpu:test", run=RUN_ID))
+                return
+            threading.Event().wait(0.02)
+
+    thread = threading.Thread(target=answer)
+    thread.start()
+    pinged = wrapped(ping=True)
+    thread.join(5)
+    broker.answers["worker.list"] = pinged
+    broker.answers["run.list"] = run_list(a_run(profile="ml", flags={"worker": "gpu-01"}))
+    part = client.get("/workers/state", headers={"hx-request": "true"}).text
+    assert part.count('hx-swap-oob="true"') == 2 and "checking…" not in part
+    assert f'<a class="mono" href="/runs/{RUN_ID}">{RUN_ID}</a>' in part and "sdp-gpu:test" in part
+    assert "not responding: no answer within 1.0 s: is the worker started on the GPU machine?" in part
+    assert [request["fields"] for request in broker.requests if request["verb"] == "worker.list"][-1] == {"ping": True}
 
 
 def test_the_ml_form_posts_its_worker_and_never_a_rebuild_with_it(client, broker):
@@ -56,6 +83,8 @@ def test_the_ml_form_posts_its_worker_and_never_a_rebuild_with_it(client, broker
     page = client.get("/sources/demo").text
     forms = dict(re.findall(r'<div class="runform" id="run-(\w+)">(.*?)</div>', page, re.S))
     assert '<select name="worker">' in forms["ml"] and '<option value="gpu-01">' in forms["ml"] and 'name="worker"' not in forms["parse"]
+    # The source page never waits on a ping: its "Run on" needs the names only.
+    assert [request["fields"] for request in broker.requests if request["verb"] == "worker.list"] == [{"ping": False}]
     token = form_token(client)
 
     refused = choose(client, "run.start", token, profile="ml", source="demo", worker="gpu-01", build="yes")
@@ -64,6 +93,29 @@ def test_the_ml_form_posts_its_worker_and_never_a_rebuild_with_it(client, broker
     assert "python sdp.py run ml --source=demo --worker=gpu-01" in client.get(path).text
     assert confirm(client, path, token).status_code == 303
     assert [request["fields"] for request in broker.requests if request["verb"] == "run.start"] == [{"profile": "ml", "source": "demo", "worker": "gpu-01"}]
+
+
+def test_the_confirm_page_of_adding_a_worker_draws_its_text_as_bullets(client):
+    """Bug class: a list of short items drawn as one run-on sentence (or as a Python tuple's text) on the confirm page."""
+    path = pending_path(choose(client, "worker.add", form_token(client), name="gpu-01", shared_folder="/mnt/shared/sdp"))
+    page = client.get(path).text
+    bullets = re.search(r'<ul class="notice bullets">(.*?)</ul>', page, re.S)[1]
+    assert re.findall(r"<li>(.*?)</li>", bullets) == list(actions.worker_add_sentence({"name": "gpu-01"})) and "(&#39;" not in page
+
+
+def test_the_outcome_of_a_worker_added_shows_its_start_line_with_copy_and_done_and_no_output(client, broker):
+    """Bug class: the start line left inside the raw output, with no way to copy it and no way back to the Workers tab (the notice the maintainer could not close)."""
+    line = "python sdp.py worker start gpu-01 --shared-folder <where this machine mounts the share>"
+    output = f"\n  Worker gpu-01 added: its folder is /mnt/shared/sdp/.sdp-workers/gpu-01.\n  Run this on the GPU machine, in a clone of SDP 3.1.0:\n\n    {line}\n\n"
+    broker.answers["worker.add"] = {"exit_code": 0, "output": output, "errors": ""}
+    token = form_token(client)
+    path = pending_path(choose(client, "worker.add", token, name="gpu-01", shared_folder="/mnt/shared/sdp"))
+    done = confirm(client, path, token, PASSWORD)
+    page = client.get(done.headers["location"]).text
+    assert "<h3 class=\"mt\">Worker gpu-01 added</h3>" in page and "in a clone of SDP 3.1.0: put the path where that machine mounts the share in place of the placeholder." in page
+    assert '<code id="start-line">python sdp.py worker start gpu-01 --shared-folder &lt;where this machine mounts the share&gt;</code></pre><button type="button" class="btn sm" data-copy="start-line">Copy</button>' in page
+    assert '<a class="btn primary right" href="/workers">Done</a>' in page
+    assert "its folder is" not in page and '<pre class="output">' not in page and "Output" not in page
 
 
 def test_a_classifier_step_names_the_worker_its_running_run_is_on(client, broker):

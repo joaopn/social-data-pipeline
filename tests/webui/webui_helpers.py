@@ -113,14 +113,25 @@ def db_verify(results=None, ok=True, warnings=()):
 
 def worker_list(*workers, sdp_version="3.1.0"):
     """A `worker.list` answer, shaped as `sdp.get_worker_list` gives it and the broker wraps it (no worker by default)."""
-    return {"data": {"sdp_version": sdp_version, "stale_seconds": 60, "workers": list(workers)}}
+    return {"data": {"sdp_version": sdp_version, "ping_seconds": 10, "workers": list(workers)}}
 
 
 def a_worker(**fields):
-    """One worker of `worker_list`: in contact, the same version, its image built, no run in hand."""
-    worker = {"name": "gpu-01", "shared_folder": "/mnt/shared/sdp", "added": "2026-12-09T10:00:00Z", "folder_present": True, "heartbeat_age": 3, "heartbeat_problem": None, "alive": True, "sdp_version": "3.1.0", "version_matches": True, "image": "built", "image_tag": "sdp-gpu:3.1.0", "run": None}
+    """One worker of `worker_list`, as read with a ping: responding, the same version, its image built, no run in hand."""
+    name = fields.get("name", "gpu-01")
+    worker = {
+        "name": name, "shared_folder": "/mnt/shared/sdp", "added": "2026-12-09T10:00:00Z", "folder_present": True,
+        "start_line": f"python sdp.py worker start {name} --shared-folder <where this machine mounts the share>", "responding": True, "problem": None,
+        "sdp_version": "3.1.0", "version_matches": True, "image": "built", "image_tag": "sdp-gpu:3.1.0", "run": None,
+    }
     worker.update(fields)
     return worker
+
+
+def workers_by_ping(*workers, sdp_version="3.1.0"):
+    """A `worker.list` answer as a function of the fields, as `sdp.get_worker_list` answers: `workers` as given with a ping, and without one (`ping` false) not asked."""
+    unasked = {"responding": None, "problem": "not asked: the list was read without a ping", "sdp_version": None, "version_matches": None, "image": None, "image_tag": None, "run": None}
+    return lambda fields: worker_list(*(workers if fields.get("ping", True) else [dict(worker, **unasked) for worker in workers]), sdp_version=sdp_version)
 
 
 def a_run(**fields):

@@ -151,7 +151,7 @@
     <select name="worker">
       <option value="" selected>this machine</option>
       {%- for worker in workers.rows if worker.raw_name %}
-      <option value="{{ worker.raw_name }}">the GPU worker {{ worker.name }} ({{ "in contact" if worker.contact == "ok" else worker.contact_text }})</option>
+      <option value="{{ worker.raw_name }}">the GPU worker {{ worker.name }}</option>
       {%- endfor %}
     </select>
   </label>

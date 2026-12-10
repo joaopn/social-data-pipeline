@@ -101,10 +101,10 @@ def test_readers_refuse_damaged_or_hostile_files(tmp_path):
         whole[: len(whole) // 2],
         b"",
         b"[1, 2]",
-        b'{"protocol": 2, "protocol": 2}',
-        whole.replace(b'"protocol": 2', b'"protocol": NaN'),
-        whole.replace(b'"protocol": 2', b'"protocol": true'),
-        whole.replace(b'"protocol": 2', b'"protocol": 3'),
+        b'{"protocol": 3, "protocol": 3}',
+        whole.replace(b'"protocol": 3', b'"protocol": NaN'),
+        whole.replace(b'"protocol": 3', b'"protocol": true'),
+        whole.replace(b'"protocol": 3', b'"protocol": 4'),
         json.dumps({**_task(), "extra": 1}).encode(),
         json.dumps(_task(run_id="r20261209T120000-ffffff")).encode(),
         json.dumps(_task(parsed="/s/parsed/demo")).encode(),
@@ -120,7 +120,7 @@ def test_readers_refuse_damaged_or_hostile_files(tmp_path):
         task, why = protocol.read_task(folder, RUN_ID)
         assert task is None and why, content[:40]
 
-    Path(path).write_bytes(whole.replace(b'"protocol": 2', b'"protocol": 1'))
+    Path(path).write_bytes(whole.replace(b'"protocol": 3', b'"protocol": 2'))
     assert "run the same SDP version on both machines" in protocol.read_task(folder, RUN_ID)[1]
 
     os.unlink(path)

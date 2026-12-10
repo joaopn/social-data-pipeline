@@ -197,3 +197,15 @@ ul.writes { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: 
 @media (max-width: 1100px) { .wiz { grid-template-columns: minmax(0, 1fr); } .wiz-side { position: static; } }
 /* The ml run form: no rebuild box while a GPU worker is chosen in "Run on" (the worker builds its GPU image itself; `run.start` refuses the two together). */
 .runform:has(select[name="worker"] option:checked:not([value=""])) .build-box { display: none; }
+
+/* A confirm page's text that is a list of short items (`actions.worker_add_sentence`), and a line with its Copy button (the Workers tab's start lines, the outcome of Add a worker). */
+ul.notice.bullets { padding-left: 28px; display: flex; flex-direction: column; gap: 4px; }
+.notice > ul.bullets { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.copyline { align-items: flex-start; }
+.copyline > pre { min-width: 0; flex-wrap: nowrap; }
+.copyline code { min-width: 0; }
+.wstate .dot { display: inline-block; margin-right: 4px; }
+details.startline > summary { font-size: 13px; color: var(--ink-2); }
+/* The Overview's line of the GPU workers in "Right now" (`_worker_macros.html` `workers_line`): its holder draws no box, and is empty when no worker was added. */
+.ov-workers { display: contents; }
+.att:has(+ .ov-workers:empty:last-child) { border-bottom: 0; }

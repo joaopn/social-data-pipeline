@@ -29,8 +29,11 @@
   <h4>What it will run</h4>
   <pre class="output whole">{{ pending.preview | join("\n") }}</pre>
   {%- endif %}
-  {%- if pending.also %}
+  {%- if pending.also is string %}
   <p class="notice">{{ pending.also }}</p>
+  {%- elif pending.also %}
+  {#- A list of short items (`actions.worker_add_sentence`): drawn as bullets. #}
+  <ul class="notice bullets">{% for item in pending.also %}<li>{{ item }}</li>{% endfor %}</ul>
   {%- endif %}
   {%- for warning in pending.warns or [] %}
   <p class="notice notice-bad"><strong>Warning</strong>: {{ warning }}</p>
@@ -58,7 +61,11 @@
   </ul>
   {%- endif %}
   {%- if pending.destroys %}
+  {%- if pending.destroys[0] is string %}
   <p class="notice notice-bad"><strong>{{ pending.destroys[1] }}</strong>: {{ pending.destroys[0] }}</p>
+  {%- else %}
+  <div class="notice notice-bad"><strong>{{ pending.destroys[1] }}</strong>:<ul class="bullets">{% for item in pending.destroys[0] %}<li>{{ item }}</li>{% endfor %}</ul></div>
+  {%- endif %}
   {%- endif %}
   {%- if pending.note %}
   <p class="notice">{{ pending.note }}</p>

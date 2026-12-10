@@ -188,3 +188,31 @@ def test_readers_answer_as_usual_when_the_listing_fails(tmp_path, monkeypatch):
         assert read()[1] is None, path
         os.unlink(path)
         assert read() == (None, protocol.NOT_FOUND), path
+
+
+def test_the_gpu_image_is_built_at_the_first_task_after_the_worker_starts_and_not_again(tmp_path, monkeypatch):
+    """Bug class: the worker building `sdp-gpu:<version>` only when it is missing, so updated classifier code never reaches the GPU machine at the same version, or building it again at every task."""
+    folder = tmp_path / ".sdp-workers" / "gpu"
+    folder.mkdir(parents=True)
+    settings = run.Settings(shared_root=str(tmp_path), name="gpu", folder=str(folder), hf_cache="/hf", hf_token="", poll_seconds=2.0, test_image=None, gpus=True)
+    monkeypatch.setattr(run, "_docker", lambda args, **kwargs: run.subprocess.CompletedProcess(args, 0, stdout=b"sha256:x", stderr=b""))
+    builds = []
+
+    class Built:
+        returncode = 0
+
+        def __init__(self, args, **kwargs):
+            builds.append(args[:2])
+
+        def poll(self):
+            return 0
+
+    monkeypatch.setattr(run.subprocess, "Popen", Built)
+    worker = run.Worker(settings, stop=None)
+    log = os.open(tmp_path / "log", os.O_WRONLY | os.O_CREAT)
+    try:
+        assert worker.ensure_image(RUN_ID, protocol.now(), log)
+        assert worker.ensure_image(RUN_ID, protocol.now(), log)
+    finally:
+        os.close(log)
+    assert builds == [["docker", "build"]]

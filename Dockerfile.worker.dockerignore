@@ -1,0 +1,3 @@
+# The worker image is compared with a running worker by content (`sdp worker start`): bytecode that running sdp.py writes into the clone must not change it.
+**/__pycache__
+**/*.pyc

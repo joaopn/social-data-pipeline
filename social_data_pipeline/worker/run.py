@@ -1,4 +1,4 @@
-"""The worker's loop: it answers pings, takes one task at a time from its folder in the shared folder, refuses what it must not run, builds the GPU image when it is missing, runs the classifier container on this machine's Docker, streams its output into the run's log and stops it on a cancel file.
+"""The worker's loop: it answers pings, takes one task at a time from its folder in the shared folder, refuses what it must not run, builds the GPU image at the first task after it started (so updated classifier code reaches it; Docker's build cache makes this quick when nothing changed), runs the classifier container on this machine's Docker, streams its output into the run's log and stops it on a cancel file.
 
 Settings come from the worker's environment:
 
@@ -171,6 +171,8 @@ class Worker:
         self.image_tag = settings.test_image or container.gpu_image_tag(SDP_VERSION)
         self.image = protocol.IMAGE_MISSING
         self.run_id = None
+        # Whether the GPU image was built since this worker started: it is built at the first task, then not again until the next start.
+        self._built_this_start = False
         # The token of the last ping answered, so that a ping is answered once.
         self._answered = None
         # What every Docker process gets: the worker's environment, which no longer holds the token.
@@ -280,7 +282,7 @@ class Worker:
             self.run_id = None
 
     def ensure_image(self, run_id, taken, log):
-        if self.refresh_image():
+        if self.refresh_image() and (self.settings.test_image or self._built_this_start):
             return True
         if self.settings.test_image:
             self.set_state(run_id, protocol.STATE_FAILED, taken, reason=f"the image {self.image_tag} named by {TEST_IMAGE_ENV} does not exist on this machine")
@@ -288,7 +290,7 @@ class Worker:
         self.set_state(run_id, protocol.STATE_BUILDING_IMAGE, taken)
         self.image = protocol.IMAGE_BUILDING
         args = container.build_args(BUILD_FOLDER, self.image_tag)
-        protocol.append_log(log, f"{_LOG_PREFIX}building the GPU image {self.image_tag} (the first run on this machine; it takes a while)")
+        protocol.append_log(log, f"{_LOG_PREFIX}building the GPU image {self.image_tag} (at the first run after the worker started; quick when nothing changed, it takes a while the first time on this machine)")
         try:
             process = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=self.environment)
         except OSError as error:
@@ -306,6 +308,7 @@ class Worker:
         if process.returncode != 0 or self.image != protocol.IMAGE_BUILT:
             self.set_state(run_id, protocol.STATE_FAILED, taken, reason=f"the GPU image could not be built (docker build ended with exit code {process.returncode}); its output is in the run's log")
             return False
+        self._built_this_start = True
         return True
 
     def wait_process(self, process, run_id):

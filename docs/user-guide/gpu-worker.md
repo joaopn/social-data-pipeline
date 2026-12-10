@@ -17,7 +17,7 @@ The name is 1 to 32 characters from `a-z`, `0-9`, `_` and `-`, starting with a l
 
 The GPUs are a setting of the worker, required when it is added: 1 to 16 GPU ids, comma-separated, as `nvidia-smi` numbers them on the GPU machine (`--gpus 0,1`). Every run sent to the worker uses them, whatever the source's own GPU setting (`gpu_classifiers.gpu_ids` in its `ml.yaml`) says; the source's configuration is not changed, and runs on the main machine keep using it. To change a worker's GPUs, remove it and add it again. A worker added before GPUs were a worker setting has none: `worker list` and the Workers tab say so, and a run on it is refused until it is removed and added again.
 
-`worker start` checks, each with one sentence that says what to do when it fails: that Docker answers, that the shared folder exists, and that the worker's folder `.sdp-workers/<name>/` is in it (made by step 1). It warns when Docker lists no NVIDIA runtime. Then it pulls the worker image `ghcr.io/joaopn/sdp-worker:<version>` (at a release checkout) or builds `sdp-worker:local` from the clone (otherwise), makes the Hugging Face cache `~/.cache/huggingface`, starts the container `sdp-worker-<name>` and checks that it runs. The container runs as your user with the Docker socket's group, mounts the Docker socket and the shared folder, and restarts unless you stop it. If the classifiers need a Hugging Face token (gated models), set `SDP_WORKER_HF_TOKEN` in the shell before `worker start`: it is passed to the container by name, never as text.
+`worker start` checks, each with one sentence that says what to do when it fails: that Docker answers, that the shared folder exists, and that the worker's folder `.sdp-workers/<name>/` is in it (made by step 1). It warns when Docker lists no NVIDIA runtime. Then it pulls the worker image `ghcr.io/joaopn/sdp-worker:<version>` (at a release checkout) or builds `sdp-worker:local` from the clone (otherwise). When the worker is running already with that image, it says so and stops there; when it runs another image (the clone was updated), it stops and removes it, and starts the updated one. It then makes the Hugging Face cache `~/.cache/huggingface`, starts the container `sdp-worker-<name>` and checks that it runs. The container runs as your user with the Docker socket's group, mounts the Docker socket and the shared folder, and restarts unless you stop it. If the classifiers need a Hugging Face token (gated models), set `SDP_WORKER_HF_TOKEN` in the shell before `worker start`: it is passed to the container by name, never as text.
 
 Then run the classifiers from the main machine: the `ml` form of a source's page in the web UI has **Run on**, or in a terminal:
 
@@ -26,7 +26,7 @@ python sdp.py run ml --source <name> --worker gpu-01
 python sdp.py run ml --source <name> --classifier toxic_roberta --filter "RS_2024-*" --worker gpu-01
 ```
 
-The worker's output follows in the terminal (or on the run's page) until the run ends, and the exit code is the run's. The first run on a machine builds the GPU image `sdp-gpu:<version>` there, which takes a while; later runs reuse it. NVIDIA's terms keep that image unpublished, so it is always built on the machine that runs it. `python sdp.py run ml` without `--worker` stays on the main machine. `run ml --worker` typed on the GPU machine, where the worker was not added, says that runs are started from the main machine.
+The worker's output follows in the terminal (or on the run's page) until the run ends, and the exit code is the run's. The first run after the worker starts builds the GPU image `sdp-gpu:<version>` there: the first time on a machine this takes a while, later Docker's build cache makes it quick when nothing changed. Later runs reuse it until the worker starts again. NVIDIA's terms keep that image unpublished, so it is always built on the machine that runs it. `python sdp.py run ml` without `--worker` stays on the main machine. `run ml --worker` typed on the GPU machine, where the worker was not added, says that runs are started from the main machine.
 
 ## What you need
 
@@ -94,7 +94,7 @@ On the GPU machine, `python sdp.py worker stop gpu-01` stops and removes the wor
 
 On the main machine, `python sdp.py worker remove gpu-01` (or **Remove…** on the worker's card in the web UI, with the management password) removes the worker's record and its folder in the shared folder (its tasks, run states and logs). It is refused while a run of the worker started from the web UI is alive, and while the worker answers a ping naming a run in hand (it waits up to 5 seconds for that answer).
 
-To move both machines to a new SDP version: update the main machine, `worker stop` on the GPU machine, update its clone, and `worker start` again.
+To update the worker, update its clone on the GPU machine and run the `worker start` line again: it replaces the running worker with the updated one (a classifier run it had in hand goes on, and the new worker follows it again), and the next run rebuilds the GPU image. To move both machines to a new SDP version: update the main machine, then do this on the GPU machine.
 
 ## Limits
 

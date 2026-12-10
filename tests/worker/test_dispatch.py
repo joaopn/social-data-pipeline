@@ -323,3 +323,56 @@ def test_a_run_on_a_worker_not_added_here_says_runs_start_on_the_main_machine(tm
         sdp.do_run_start(profile="ml", source="demo", worker="compute")
 
     assert "Runs on a worker are started from the main machine (the one with the databases and the web UI), in its web UI (Run on) or with this command there. On the GPU machine, `python sdp.py worker start compute --shared-folder <path>` starts the worker." in refused.value.message
+
+
+@pytest.mark.parametrize("running_image", ["sha256:old", "sha256:new", "sha256:rebuilt"])
+def test_worker_start_replaces_a_running_worker_only_when_its_image_differs(tmp_path, monkeypatch, running_image):
+    """Bug class: `worker start` after an update of the clone answering "running already" and leaving the worker on its old code, or replacing a worker that already runs the current image (also when a rebuild of the same tree gave it another image ID and removed the old one)."""
+    (tmp_path / ".sdp-workers" / "gpu").mkdir(parents=True)
+    socket = tmp_path / "docker.sock"
+    socket.touch()
+    monkeypatch.setattr(host, "DOCKER_SOCKET", str(socket))
+    monkeypatch.setattr(host, "HF_CACHE", str(tmp_path / "hf"))
+    built = []
+    # Building moves the tag: under the containerd image store the old image is gone afterwards.
+    monkeypatch.setattr(host, "_worker_image", lambda root: built.append(True) or "sdp-worker:local")
+    container = {"image": running_image}
+    calls = []
+
+    def fake_docker(arguments, **kwargs):
+        calls.append(arguments[:3])
+
+        def done(stdout="", code=0):
+            return subprocess.CompletedProcess(arguments, code, stdout=stdout, stderr="")
+
+        if arguments[:2] == ["docker", "info"]:
+            return done("nvidia runc ")
+        if arguments[:3] == ["docker", "image", "inspect"]:
+            # Layers and configuration by image: a rebuild of the same tree gets another ID with the same content.
+            if built and arguments[-1] not in ("sdp-worker:local", "sha256:new"):
+                return done(code=1)
+            return done({"sdp-worker:local": "content-new", "sha256:new": "content-new", "sha256:rebuilt": "content-new", "sha256:old": "content-old"}[arguments[-1]] + "\n")
+        if arguments[:3] == ["docker", "container", "inspect"]:
+            if not container:
+                return done(code=1)
+            return done("running\n" if "{{.State.Status}}" in arguments else container["image"] + "\n")
+        if arguments[:2] == ["docker", "stop"]:
+            return done()
+        if arguments[:2] == ["docker", "rm"]:
+            container.clear()
+            return done()
+        if arguments[:2] == ["docker", "run"]:
+            container["image"] = "sha256:new"
+            return done("c" * 64)
+        raise AssertionError(arguments)
+
+    monkeypatch.setattr(host, "_docker", fake_docker)
+
+    assert host.start(tmp_path, "gpu", str(tmp_path), {}, sleep=lambda seconds: None) == 0
+
+    replaced = [call[:2] for call in calls if call[:2] in (["docker", "stop"], ["docker", "rm"], ["docker", "run"])]
+    if running_image == "sha256:old":
+        assert replaced == [["docker", "stop"], ["docker", "rm"], ["docker", "run"]]
+    else:
+        assert replaced == []
+    assert container == {"image": "sha256:new" if running_image == "sha256:old" else running_image}

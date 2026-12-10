@@ -1,6 +1,6 @@
 """The GPU machine's side of a worker: `sdp worker start <name> --shared-folder <path>` and `sdp worker stop <name>`, run in a clone of SDP on that machine. They act on this machine's Docker only and contact no other machine: the main deployment and the worker talk through files in the shared folder.
 
-`start` checks Docker, the shared folder and the worker's folder in it (made by `worker add` on the main machine), gets the worker image (pulled at a release checkout, else built as `sdp-worker:local` from this clone's `Dockerfile.worker`), makes the Hugging Face cache, starts the container `sdp-worker-<name>` and checks that it runs. Every Docker call is an argument list, never a shell line; the Hugging Face token is passed to the container by name only (`--env SDP_WORKER_HF_TOKEN`), so its value stays in the environment of the `docker` process and never reaches an argument list or the shared folder.
+`start` checks Docker, the shared folder and the worker's folder in it (made by `worker add` on the main machine), gets the worker image (pulled at a release checkout, else built as `sdp-worker:local` from this clone's `Dockerfile.worker`), replaces a running worker container whose image is another one (so that running `start` again after updating the clone runs the updated code), makes the Hugging Face cache, starts the container `sdp-worker-<name>` and checks that it runs. Every Docker call is an argument list, never a shell line; the Hugging Face token is passed to the container by name only (`--env SDP_WORKER_HF_TOKEN`), so its value stays in the environment of the `docker` process and never reaches an argument list or the shared folder.
 """
 
 import os
@@ -86,8 +86,24 @@ def _worker_image(root):
     return image
 
 
+# What makes two worker images the same: their layers and their configuration. Not the image ID: with Docker's containerd image store a rebuild of an unchanged tree gets a new ID every time (its build attestation differs).
+_IMAGE_CONTENT = "{{json .RootFS.Layers}}{{json .Config}}"
+
+
+def _image_content(image):
+    """The layers and configuration of `image` (a name or an ID) as one text, or None when Docker cannot say."""
+    result = _docker(["docker", "image", "inspect", "--format", _IMAGE_CONTENT, image])
+    return result.stdout.strip() or None if result.returncode == 0 else None
+
+
+def _running_image_content(name):
+    """`_image_content` of the image the container `sdp-worker-<name>` runs, or None. Read before the image is built again: a rebuild that moves the tag can remove the old image, after which its ID can no longer be inspected."""
+    running = _docker(["docker", "container", "inspect", "--format", "{{.Image}}", container_name(name)])
+    return _image_content(running.stdout.strip()) if running.returncode == 0 and running.stdout.strip() else None
+
+
 def start(root, name, shared_folder, environ, *, sleep=time.sleep):
-    """`sdp worker start`: start the worker `name` on this machine's Docker, the shared folder being at `shared_folder` here; `root` is this clone. Prints what it does and returns 0; raises Refused, with one sentence, at the first check that fails."""
+    """`sdp worker start`: start the worker `name` on this machine's Docker, the shared folder being at `shared_folder` here; `root` is this clone. A worker running already is left alone when it runs the image just got, else stopped, removed and started again with it. Prints what it does and returns 0; raises Refused, with one sentence, at the first check that fails."""
     if not protocol.is_worker_name(name):
         raise Refused("A worker name is 1 to 32 characters from a-z, 0-9, '_' and '-', starting with a letter or digit: use the name the worker was added with on the main machine.")
     info = _docker(["docker", "info", "--format", "{{range $name, $_ := .Runtimes}}{{$name}} {{end}}"])
@@ -104,11 +120,18 @@ def start(root, name, shared_folder, environ, *, sleep=time.sleep):
     if "nvidia" not in (info.stdout or "").split():
         print("  Warning: Docker on this machine lists no NVIDIA runtime (docker info): classifier runs need the NVIDIA Container Toolkit. Starting the worker anyway.", flush=True)
     state = _container_state(name)
+    running_content = _running_image_content(name) if state == "running" else None
+    image = _worker_image(root)
     if state == "running":
-        print(f"\n  Worker {name} is running already (container {container_name(name)}); `python sdp.py worker stop {name}` stops it.\n")
-        return 0
-    if state is not None:
+        if running_content is not None and running_content == _image_content(image):
+            print(f"\n  Worker {name} is running already (container {container_name(name)}); `python sdp.py worker stop {name}` stops it.\n")
+            return 0
+        print(f"  Worker {name} runs another image: replacing it with the updated one.", flush=True)
+        # As `stop` does; a classifier container of a run in progress keeps running and the new worker follows it again.
+        _docker(["docker", "stop", "-t", "30", container_name(name)])
+    elif state is not None:
         print(f"  Removing the container {container_name(name)} left from before ({state}).", flush=True)
+    if state is not None:
         removed = _docker(["docker", "rm", "--force", container_name(name)])
         if removed.returncode != 0:
             raise Refused(f"The old container {container_name(name)} could not be removed ({_last_line(removed)}): remove it with `docker rm -f {container_name(name)}`, then run this again.")
@@ -116,7 +139,6 @@ def start(root, name, shared_folder, environ, *, sleep=time.sleep):
         socket_group = os.stat(DOCKER_SOCKET).st_gid
     except OSError:
         raise Refused(f"This machine's Docker socket {DOCKER_SOCKET} cannot be found, and the worker needs it to start classifier containers: run this where Docker listens on that socket.") from None
-    image = _worker_image(root)
     hf_cache = os.path.expanduser(HF_CACHE)
     try:
         os.makedirs(hf_cache, exist_ok=True)

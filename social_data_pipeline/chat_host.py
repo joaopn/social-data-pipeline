@@ -1407,9 +1407,14 @@ def label_arguments(db, tag):
 
 
 def _check_copy_image(root, db):
-    """Raise Refused when the image of the chat's copy of `db`'s server (at the tag of the deployment folder `root`) is missing or was built before the limit (no `QUERY_LABEL`: it would ignore the limit silently), naming the build command."""
+    """Raise Refused when the image of the chat's copy of `db`'s server (at the tag of the deployment folder `root`) was built before the limit (no `QUERY_LABEL`: it would ignore the limit silently), naming the build command. A missing image is built first (`docker compose --profile <db> --profile <db>_mcp build <service>` in `root`, with the tag in Compose's environment and Docker's output printed as it comes), as `db start` builds it; it is refused, naming the build command, when that fails or still leaves no image with the label."""
     tag = images.image_tag(root)
     labelled = _docker(label_arguments(db, tag))
+    if labelled.returncode != 0:
+        print(f"  Building the image {db.image(tag)} of the MCP server of {db.name} (it is missing) ...", flush=True)
+        built = _docker(["docker", "compose", "--project-directory", root, "--profile", db.name, "--profile", f"{db.name}_mcp", "build", db.service], capture=False, timeout=3600, env={**os.environ, images.TAG_VARIABLE: tag})
+        if built.returncode == 0:
+            labelled = _docker(label_arguments(db, tag))
     if labelled.returncode != 0 or labelled.stdout.strip() != "1":
         what = "is missing" if labelled.returncode != 0 else "was built before the query time limit and would ignore it"
         variable = "" if tag == images.LOCAL_TAG else f"{images.TAG_VARIABLE}={tag} "
@@ -1417,7 +1422,7 @@ def _check_copy_image(root, db):
 
 
 def _start_copy(root, db, seconds):
-    """Start the chat's copy of the MCP server of `db` with the query time limit `seconds` (given to Compose as `CHAT_QUERY_TIMEOUT_SECONDS`, so that the value checked here is the one the copy gets, whatever the shell exports) and return its container id. Raises Refused when the image is missing or was built before the limit (`_check_copy_image`), or when the copy did not start or its container cannot be found."""
+    """Start the chat's copy of the MCP server of `db` with the query time limit `seconds` (given to Compose as `CHAT_QUERY_TIMEOUT_SECONDS`, so that the value checked here is the one the copy gets, whatever the shell exports) and return its container id. Raises Refused when the image is missing and could not be built, or was built before the limit (`_check_copy_image`), or when the copy did not start or its container cannot be found."""
     _check_copy_image(root, db)
     result = _docker(copy_arguments(root, db), env={**os.environ, QUERY_KEY: str(seconds), images.TAG_VARIABLE: images.image_tag(root)})
     if result.returncode != 0:

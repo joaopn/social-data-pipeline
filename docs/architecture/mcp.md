@@ -79,7 +79,7 @@ The shared servers above have no time limit of their own, and other MCP clients 
 
 PostgreSQL ignores the limit: the chat uses the shared `postgres-mcp`, which keeps its own limit (30 seconds in its restricted mode, the default).
 
-A copy needs the images built from a version of `Dockerfile.mcp-mongo` and `Dockerfile.mcp-starrocks` that has the query-limit patches; those images carry the label `sdp.query-limit=1`, and `chat start` refuses, naming the build command, when an image is missing or lacks the label. After updating, rebuild them with `docker compose --profile mongo --profile mongo_mcp build mongo-mcp` and `docker compose --profile starrocks --profile starrocks_mcp build starrocks-mcp`; at a release tag, `python sdp.py db start` pulls that release's images instead (see [Published images](docker.md#published-images)).
+A copy needs the images built from a version of `Dockerfile.mcp-mongo` and `Dockerfile.mcp-starrocks` that has the query-limit patches; those images carry the label `sdp.query-limit=1`. `chat start` builds an image that is missing (`docker compose --profile <db> --profile <db>_mcp build <db>-mcp` at the deployment's tag) and refuses, naming the build command, when that build fails or an image lacks the label. After updating, rebuild them with `docker compose --profile mongo --profile mongo_mcp build mongo-mcp` and `docker compose --profile starrocks --profile starrocks_mcp build starrocks-mcp`; at a release tag, `python sdp.py db start` pulls that release's images instead (see [Published images](docker.md#published-images)).
 
 ## Which credentials a server uses
 

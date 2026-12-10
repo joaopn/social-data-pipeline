@@ -89,6 +89,11 @@ class ChatDocker:
         failed = self.fail(arguments)
         if failed is not None:
             return self.answer(1, stderr=failed)
+        if arguments[1] == "compose" and "build" in arguments:
+            # A build of an MCP image gives it the query-limit label, at the tag of its environment.
+            assert arguments[2:4] == ["--project-directory", self.root]
+            self.labels[host.images.published(f"sdp-{arguments[-1]}", env[host.images.TAG_VARIABLE])] = "1"
+            return self.answer(0)
         if arguments[1] == "compose":
             assert arguments[2:4] == ["--project-directory", self.root] and "up" in arguments
             self.add(COPY_IDS[arguments[-1]], arguments[-1])
@@ -1147,6 +1152,20 @@ def test_start_attaches_the_copies_with_the_limit_and_postgres_on_its_shared_ser
     assert not set(COPY_IDS.values()) & set(docker.compose) and {MONGO_ID, POSTGRES_ID, STARROCKS_ID} <= set(docker.compose)
 
 
+def test_a_missing_mcp_image_is_built_with_the_tag_and_the_start_goes_on(root, docker, capsys, monkeypatch):
+    """Bug class: chat start refusing an MCP image that is only missing (after an update renamed the images) instead of building it as `db start` does, or building it without the deployment's tag, which builds another image than the one checked."""
+    monkeypatch.setattr(host.images, "image_tag", lambda root: "3.1.0")
+    docker.labels = {"ghcr.io/joaopn/sdp-mongo-mcp:3.1.0": "1"}
+    set_up(root)
+    docker.add(MONGO_ID, "mongo-mcp")
+    docker.add(STARROCKS_ID, "starrocks-mcp")
+    assert start(root) == 0
+    builds = [index for index, call in enumerate(docker.calls) if call[1] == "compose" and "build" in call]
+    assert [docker.calls[index] for index in builds] == [["docker", "compose", "--project-directory", str(root), "--profile", "starrocks", "--profile", "starrocks_mcp", "build", "starrocks-mcp"]]
+    assert docker.envs[builds[0]][host.images.TAG_VARIABLE] == "3.1.0"
+    assert set(COPY_IDS.values()) <= set(docker.compose)
+    assert "  Building the image ghcr.io/joaopn/sdp-starrocks-mcp:3.1.0 of the MCP server of starrocks (it is missing) ..." in capsys.readouterr().out
+
 def test_a_copy_that_does_not_start_is_removed_with_what_the_start_made(root, docker, capsys):
     """Bug class: a copy left behind (exited, or running outside the chat) after a failed start, or the start going on without it."""
     set_up(root)
@@ -1162,17 +1181,19 @@ def test_a_copy_that_does_not_start_is_removed_with_what_the_start_made(root, do
 
 @pytest.mark.parametrize("label, said", [("", "was built before the query time limit and would ignore it"), (None, "is missing")])
 def test_an_mcp_image_without_the_query_limit_label_is_refused_naming_the_build(root, docker, capsys, label, said):
-    """Bug class: the chat's copy run on an MCP image built before the limit (after a pull, until someone rebuilds it), which ignores the limit while start says it is enforced; or a refusal that leaves what the start made behind or does not say how to rebuild."""
+    """Bug class: the chat's copy run on an MCP image built before the limit (after a pull, until someone rebuilds it), which ignores the limit while start says it is enforced, or rebuilt behind the operator's back; a missing image whose build failed taken as built; or a refusal that leaves what the start made behind or does not say how to rebuild."""
     set_up(root)
     docker.add(MONGO_ID, "mongo-mcp")
     docker.add(STARROCKS_ID, "starrocks-mcp")
     if label is None:
         del docker.labels["ghcr.io/joaopn/sdp-starrocks-mcp:local"]
+        docker.fail = lambda arguments: "failed to solve: process did not complete successfully" if "build" in arguments else None
     else:
         docker.labels["ghcr.io/joaopn/sdp-starrocks-mcp:local"] = label
     assert start(root) == 1
     assert docker.containers == {} and docker.networks == {} and not set(COPY_IDS.values()) & set(docker.compose)
-    assert [call[-1] for call in docker.calls if call[1] == "compose"] == ["chat-mongo-mcp"]
+    # An image that exists without the label is never built; a missing one is built once.
+    assert [call[-1] for call in docker.calls if call[1] == "compose"] == ["chat-mongo-mcp"] + (["starrocks-mcp"] if label is None else [])
     assert not (root / CHAT / "gateway" / "config.json").exists()
     out = capsys.readouterr().out
     assert f"the image ghcr.io/joaopn/sdp-starrocks-mcp:local of the MCP server of starrocks {said}" in out

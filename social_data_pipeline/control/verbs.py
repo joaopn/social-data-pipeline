@@ -16,6 +16,7 @@ from social_data_pipeline.control.errors import InputError, UnknownVerb, VerbNot
 from social_data_pipeline.control.types import (
     Bool,
     ClaudeCodeVersion,
+    ConfigFile,
     ConfiguredSource,
     Enum,
     Field,
@@ -73,6 +74,8 @@ CHAT_QUERY_SECONDS_MAX = 3600
 AUTO_TITLE_CHOICES = ("on", "off")
 # The most bytes of each part of the chat's starting prompt (`chat.prompt.TEXT_MAX_BYTES`; a test compares them).
 CHAT_PROMPT_MAX_BYTES = 10000
+# The most bytes of a configuration file's text saved through `config.set`.
+CONFIG_TEXT_MAX_BYTES = 32000
 
 
 class FieldRefused(ValueError):
@@ -654,6 +657,29 @@ VERBS = _registry(
         check=_check_chat_prompt,
         note="Writes .sdp/chat/prompt/prompt.json (or removes it with reset); chats made afterwards start with it, each chat keeps the prompt it was made with, nothing is restarted.",
         action="do_chat_prompt",
+    ),
+    Verb(
+        name="config.list", cls="read", cli=("config", "list"),
+        socket_enabled=True,
+        note="Lists the .yaml and .conf files at most two folders below config/ (no symbolic link, no setup_state.yaml, no user.yaml), each marked editable (an override file) or read-only (a shipped default).",
+        action="get_config_list",
+    ),
+    Verb(
+        name="config.show", cls="read", cli=("config", "show"),
+        cli_inputs={"file"},
+        socket_inputs={"file": Field(ConfigFile(), required=True)},
+        socket_enabled=True,
+        note="Returns the text of one listed file; the action checks the name against the listing again and opens the file without following a link.",
+        action="get_config_file",
+    ),
+    Verb(
+        name="config.set", cls="write", cli=("config", "set"),
+        # The terminal reads the text from a file (`--text-file`, whose destination is `text`). A write, not a step-up, although free text is a wide input and reaches the host's config: the maintainer's decision of 2026-12-14 ("no password, we are already under the login guard"), the second exception beside chat.prompt (see the rule in the registry's tests).
+        cli_inputs={"file", "text"},
+        socket_inputs={"file": Field(ConfigFile(), required=True), "text": Field(Text(CONFIG_TEXT_MAX_BYTES, multiline=True), required=True)},
+        socket_enabled=True,
+        note="Replaces one editable file under config/ (an override file) in one step, keeping its mode; refused before anything is written for a file that is not listed or is read-only, and for a .yaml text that does not parse. Nothing is restarted.",
+        action="do_config_set",
     ),
     Verb(
         name="worker.add", cls="step_up", cli=("worker", "add"),

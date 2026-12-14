@@ -2,7 +2,7 @@
 
 Each type is a small immutable object whose `validate(value)` returns the accepted value or raises ValueError with a reason that never contains the value. A value is refused, never coerced (two exceptions, both normalizations of text: `Path` returns its value through `os.path.normpath`, and nothing else changes a value).
 
-The scalar types are `Bool`, `IntRange`, `Enum`, `Name`, `FileFilter`, `ConfiguredSource`, `RunId`, `Secret`, `HfDatasetId`, `ClaudeCodeVersion`, and the three wide ones the setup verbs need (decided by the maintainer: any path and any port with the management password): `Path` (a host path as text, never looked up here), `Port` (1024 to 65535; whether another service uses it is the action's check) and `Text` (free text, such as PGTune's output). A wide type is reachable only through the inputs listed in the registry test's allow-list of wide inputs.
+The scalar types are `Bool`, `IntRange`, `Enum`, `Name`, `FileFilter`, `ConfiguredSource`, `RunId`, `Secret`, `HfDatasetId`, `ClaudeCodeVersion`, `ConfigFile`, and the three wide ones the setup verbs need (decided by the maintainer: any path and any port with the management password): `Path` (a host path as text, never looked up here), `Port` (1024 to 65535; whether another service uses it is the action's check) and `Text` (free text, such as PGTune's output). A wide type is reachable only through the inputs listed in the registry test's allow-list of wide inputs.
 
 The containers are `ListOf`, `MapOf` and `Record`. They refuse unknown keys at every level, check their size before they look at any item, and wrap every nested secret in `SecretValue` themselves; `reveal` and `secrets_in` walk a validated value for the broker. Each type has a `capacity` (the most values it can hold, counted leaf by leaf) and a `depth`; a container whose capacity is over ITEMS_MAX or whose depth is over DEPTH_MAX is refused when it is built, so no declared shape can cost more than that, whatever a request holds (a request frame is at most 64 KiB, `control.REQUEST_MAX_BYTES`).
 """
@@ -257,6 +257,23 @@ class ClaudeCodeVersion:
         value = _checked_string(value)
         if not re.fullmatch(CLAUDE_CODE_VERSION_PATTERN, value):
             raise ValueError("must be stable, latest or an exact version such as 2.1.328")
+        return value
+
+
+@dataclass(frozen=True)
+class ConfigFile:
+    """The name of a configuration file relative to config/, such as `sources/reddit/ml.yaml`: one to three parts separated by '/', none empty, none '.' or '..', no leading '/'. Only the form is checked, nothing on disk: whether the file is listed (and editable) is the action's check, made again when it opens the file without following a link."""
+
+    is_string = True
+    is_secret = False
+    capacity = 1
+    depth = 0
+
+    def validate(self, value):
+        value = _checked_string(value)
+        parts = value.split("/")
+        if not 1 <= len(parts) <= 3 or any(part in ("", ".", "..") for part in parts):
+            raise ValueError("must be the name of a file under config/, one to three parts separated by '/'")
         return value
 
 
@@ -571,6 +588,6 @@ def secrets_in(value):
 
 
 # The whole set. A socket input whose type is not one of these classes is refused when the registry is built.
-INPUT_TYPES = (Bool, IntRange, Enum, Name, FileFilter, ConfiguredSource, RunId, Secret, HfDatasetId, ClaudeCodeVersion, Path, Port, Text, ListOf, MapOf, Record)
+INPUT_TYPES = (Bool, IntRange, Enum, Name, FileFilter, ConfiguredSource, RunId, Secret, HfDatasetId, ClaudeCodeVersion, ConfigFile, Path, Port, Text, ListOf, MapOf, Record)
 # The types that accept a host path, any port or free text: each input of one of them (also nested in a container) is a decision, listed in the registry test.
 WIDE_TYPES = (Path, Port, Text)

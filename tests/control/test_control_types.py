@@ -295,6 +295,7 @@ class TestStringLayers:
             "Secret": (True, True),
             "HfDatasetId": (True, False),
             "ClaudeCodeVersion": (True, False),
+            "ConfigFile": (True, False),
             "Path": (True, False),
             "Port": (False, False),
             "Text": (False, False),

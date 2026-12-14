@@ -72,6 +72,10 @@ Usage:
     sdp.py chat claude-code [--install V]    Show the installed and the tested Claude Code version, or install stable, latest or an exact version
     sdp.py chat unsetup                      Remove the chat's images, settings, credential and installed Claude Code (and, if asked, all chats)
 
+    sdp.py config list                       List the .yaml and .conf files under config/, each marked editable or read-only
+    sdp.py config show <file>                Print the text of one listed file
+    sdp.py config set <file> --text-file <path>  Replace an editable (override) file with the text of a file
+
     sdp.py setup                             Legacy: full interactive setup (core + classifiers + platform)
 """
 
@@ -8119,6 +8123,209 @@ def cmd_chat_unsetup(args):
 
 
 # ============================================================================
+# sdp config
+# ============================================================================
+
+# The files `config list` shows: these endings, at most this many folders below config/, never these base names (the setup's own state and the per-step user files).
+_CONFIG_SUFFIXES = (".yaml", ".conf")
+_CONFIG_FOLDERS_MAX = 2
+_CONFIG_LEFT_OUT = ("setup_state.yaml", "user.yaml")
+_CONFIG_NOT_LISTED = "the file is not one of the configuration files config list shows"
+_CONFIG_NOT_READABLE = "the file cannot be read"
+
+
+def _config_editable(name):
+    """Whether a listed file is an override file (the deployment's own, editable) rather than a shipped default (read-only): a source's or a database's file, a `*.local.conf`, or the scheduler's `jobs/config.local.yaml`."""
+    return name.startswith(("sources/", "db/")) or name.rsplit("/", 1)[-1].endswith(".local.conf") or name == "jobs/config.local.yaml"
+
+
+def _config_files():
+    """The listing rule shared by `config list`, `show` and `set`: every regular file under config/ whose name ends `.yaml` or `.conf`, at most two folders below it, as {name relative to config/: editable}. A symbolic link (to a file or a folder) is never followed or listed; `setup_state.yaml` and any `user.yaml` are left out. A folder that cannot be read is skipped."""
+    found = {}
+
+    def walk(folder, prefix, depth):
+        try:
+            with os.scandir(folder) as entries:
+                entries = list(entries)
+        except OSError:
+            return
+        for entry in entries:
+            try:
+                if entry.is_symlink():
+                    continue
+                if entry.is_dir(follow_symlinks=False):
+                    if depth < _CONFIG_FOLDERS_MAX:
+                        walk(entry.path, f"{prefix}{entry.name}/", depth + 1)
+                elif entry.is_file(follow_symlinks=False) and entry.name.endswith(_CONFIG_SUFFIXES) and entry.name not in _CONFIG_LEFT_OUT:
+                    name = prefix + entry.name
+                    found[name] = _config_editable(name)
+            except OSError:
+                continue
+
+    walk(CONFIG_DIR, "", 0)
+    return found
+
+
+def _listed_config_file(name):
+    """Whether the listed file `name` is editable. Raises ActionError for a name the listing rule does not list now."""
+    listed = _config_files()
+    if not isinstance(name, str) or name not in listed:
+        raise ActionError(_CONFIG_NOT_LISTED)
+    return listed[name]
+
+
+def _config_folder(parts):
+    """A descriptor of the folder config/<parts>, opened folder by folder without following a link. The caller closes it."""
+    fd = os.open(CONFIG_DIR, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for part in parts:
+            inner = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            os.close(fd)
+            fd = inner
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _open_config_file(folder, base):
+    """A descriptor of the regular file `base` in `folder`, opened for reading without following a link (and without blocking on a named pipe), and its status. Raises OSError for anything else."""
+    fd = os.open(base, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode):
+        os.close(fd)
+        raise OSError(errno.EINVAL, "not a regular file")
+    return fd, info
+
+
+def _replace_config_file(name, data):
+    """Replace config/<name> with `data` in one step: a temporary file in the same folder, given the original file's mode, then `os.replace`. Raises OSError, after removing the temporary file, when any step fails; the original file is then unchanged."""
+    *parts, base = name.split("/")
+    folder = _config_folder(parts)
+    temporary = None
+    try:
+        fd, info = _open_config_file(folder, base)
+        os.close(fd)
+        temporary = f".{base}.{secrets.token_hex(4)}.tmp"
+        out = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=folder)
+        with os.fdopen(out, "wb") as handle:
+            os.fchmod(handle.fileno(), stat.S_IMODE(info.st_mode))
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, base, src_dir_fd=folder, dst_dir_fd=folder)
+        temporary = None
+    finally:
+        if temporary is not None:
+            try:
+                os.unlink(temporary, dir_fd=folder)
+            except OSError:
+                pass
+        os.close(folder)
+
+
+def cmd_config_list(args):
+    """List the configuration files under config/, each marked editable or read-only."""
+    files = get_config_list()["files"]
+    print()
+    if not files:
+        print("  There is no configuration file under config/.\n")
+        return 0
+    print("  Configuration files under config/ (editable: an override file; read-only: a shipped default):")
+    print()
+    width = max(len(entry["name"]) for entry in files)
+    for entry in files:
+        print(_display_safe(f"    {entry['name']:{width}s}  {'editable' if entry['editable'] else 'read-only'}"))
+    print()
+    print("  Show one: python sdp.py config show <file>; replace an editable one: python sdp.py config set <file> --text-file <path>")
+    print()
+    return 0
+
+
+def get_config_list():
+    """The configuration files under config/ by the listing rule (`_config_files`): `files`, [{"name": the name relative to config/, "editable": whether it is an override file}], sorted by name. Prints nothing."""
+    return {"files": [{"name": name, "editable": editable} for name, editable in sorted(_config_files().items())]}
+
+
+def cmd_config_show(args):
+    """Print the text of one listed configuration file as it is."""
+    try:
+        data = get_config_file(file=args.file)
+    except ActionError as error:
+        print(f"  Error: {error.message}.")
+        return error.exit_code
+    sys.stdout.write(data["text"])
+    return 0
+
+
+def get_config_file(*, file):
+    """One listed configuration file: {"name", "editable", "text"}. The name is checked against the listing rule at use and the file is opened folder by folder without following a link. Raises ActionError for a name that is not listed, a file that cannot be read and a file that is not UTF-8 text. Prints nothing."""
+    editable = _listed_config_file(file)
+    *parts, base = file.split("/")
+    try:
+        folder = _config_folder(parts)
+        try:
+            fd, _ = _open_config_file(folder, base)
+        finally:
+            os.close(folder)
+        with os.fdopen(fd, "rb") as handle:
+            data = handle.read()
+    except OSError:
+        raise ActionError(_CONFIG_NOT_READABLE) from None
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ActionError("the file is not UTF-8 text") from None
+    return {"name": file, "editable": editable, "text": text}
+
+
+def cmd_config_set(args):
+    """Replace an editable configuration file with the text of a UTF-8 file (a line ending `\\r\\n` read as `\\n`), through `do_config_set`."""
+    try:
+        with open(args.text, "rb") as handle:
+            data = handle.read()
+    except OSError as error:
+        print(f"  Error: {args.text} could not be read ({error.strerror or type(error).__name__}). Nothing was changed.")
+        return 1
+    try:
+        text = data.decode("utf-8").replace("\r\n", "\n")
+    except UnicodeDecodeError:
+        print(f"  Error: {args.text} is not UTF-8 text. Nothing was changed.")
+        return 1
+    try:
+        return do_config_set(file=args.file, text=text)
+    except ActionError as error:
+        print(f"  Error: {error.message}. Nothing was changed.")
+        return error.exit_code
+
+
+def do_config_set(*, file, text):
+    """`config set`: replace the listed, editable file config/<file> with `text` in one step (a temporary file in the same folder with the original's mode, then `os.replace`), and print one `Saved:` line. Nothing is restarted. Raises ActionError before anything is written for a name the listing rule does not list now, a file that is read-only (a shipped default), and, for a `.yaml` file, a text that does not parse (with its line and column). Returns the exit code."""
+    editable = _listed_config_file(file)
+    if not editable:
+        raise ActionError("the file is read-only (a shipped default); only override files can be changed")
+    if file.endswith(".yaml"):
+        import yaml
+
+        try:
+            yaml.safe_load(text)
+        except Exception as error:
+            mark = getattr(error, "problem_mark", None)
+            if isinstance(error, yaml.MarkedYAMLError) and mark is not None:
+                problem = f": {error.problem}" if error.problem else ""
+                raise ActionError(f"the text is not valid YAML: line {mark.line + 1}, column {mark.column + 1}{problem}") from None
+            raise ActionError("the text is not valid YAML") from None
+    data = text.encode("utf-8")
+    try:
+        _replace_config_file(file, data)
+    except OSError as error:
+        print(f"  Error: config/{file} could not be written ({error.strerror or type(error).__name__}). Nothing was changed.")
+        return 1
+    print(f"  Saved:     config/{file} ({len(data):,} bytes)")
+    return 0
+
+
+# ============================================================================
 # Argument parser
 # ============================================================================
 
@@ -8484,6 +8691,22 @@ def build_parser():
     chat_unsetup_p = chat_sub.add_parser("unsetup", help="Remove the chat's images, settings, credential and installed Claude Code (and, if asked, all chats)")
     chat_unsetup_p.set_defaults(func=cmd_chat_unsetup)
 
+    # ---- sdp config ----
+    config_parser = subparsers.add_parser("config", help="Configuration files under config/: list them, show one, replace an override file")
+    config_sub = config_parser.add_subparsers(dest="config_command", help="Config command")
+
+    config_list_p = config_sub.add_parser("list", help="List the .yaml and .conf files under config/, each marked editable (an override file) or read-only (a shipped default)")
+    config_list_p.set_defaults(func=cmd_config_list)
+
+    config_show_p = config_sub.add_parser("show", help="Print the text of one listed file")
+    config_show_p.add_argument("file", help="The file's name relative to config/, as config list shows it (e.g. ml/gpu_classifiers.yaml)")
+    config_show_p.set_defaults(func=cmd_config_show)
+
+    config_set_p = config_sub.add_parser("set", help="Replace an editable file with the text of another file, in one step (a .yaml text that does not parse is refused with its line and column, nothing written); nothing is restarted")
+    config_set_p.add_argument("file", help="The file's name relative to config/, as config list shows it (e.g. sources/reddit/ml.yaml)")
+    config_set_p.add_argument("--text-file", dest="text", required=True, metavar="PATH", help="The new text, a UTF-8 text file (Windows line endings are read as Unix ones)")
+    config_set_p.set_defaults(func=cmd_config_set)
+
     return parser
 
 
@@ -8523,6 +8746,9 @@ def main():
         return 0
     if args.command == "chat" and not getattr(args, "chat_command", None):
         parser.parse_args(["chat", "-h"])
+        return 0
+    if args.command == "config" and not getattr(args, "config_command", None):
+        parser.parse_args(["config", "-h"])
         return 0
 
     if hasattr(args, "func"):

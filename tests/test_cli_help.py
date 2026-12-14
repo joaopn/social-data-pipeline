@@ -90,6 +90,11 @@ SUBCOMMANDS = [
     ["chat", "auto-title", "--help"],
     ["chat", "claude-code", "--help"],
     ["chat", "prompt", "--help"],
+    # config group
+    ["config", "--help"],
+    ["config", "list", "--help"],
+    ["config", "show", "--help"],
+    ["config", "set", "--help"],
 ]
 
 

@@ -157,8 +157,8 @@ FORBIDDEN_NAMES = {
 }
 
 ACTION_NAMES = [
-    "do_chat_auto_title", "do_chat_claude_code", "do_chat_prompt", "do_chat_query_limit", "do_db_create_indexes", "do_db_reset", "do_db_setup", "do_db_setup_jobs", "do_db_setup_mcp", "do_db_start", "do_db_stop", "do_db_unsetup", "do_db_unsetup_jobs", "do_db_unsetup_mcp", "do_run_cancel", "do_run_start", "do_source_add", "do_source_add_classifiers", "do_source_configure", "do_source_download", "do_source_remove", "do_worker_add", "do_worker_remove",
-    "get_chat_settings", "get_db_index_targets", "get_db_llm_settings", "get_db_restart_needed", "get_db_settings", "get_db_status", "get_db_verify", "get_run_list", "get_run_logs", "get_source_classifiers", "get_source_error_logs", "get_source_hf_inspect", "get_source_list", "get_source_progress", "get_source_settings", "get_source_size", "get_source_status", "get_worker_list",
+    "do_chat_auto_title", "do_chat_claude_code", "do_chat_prompt", "do_chat_query_limit", "do_config_set", "do_db_create_indexes", "do_db_reset", "do_db_setup", "do_db_setup_jobs", "do_db_setup_mcp", "do_db_start", "do_db_stop", "do_db_unsetup", "do_db_unsetup_jobs", "do_db_unsetup_mcp", "do_run_cancel", "do_run_start", "do_source_add", "do_source_add_classifiers", "do_source_configure", "do_source_download", "do_source_remove", "do_worker_add", "do_worker_remove",
+    "get_chat_settings", "get_config_file", "get_config_list", "get_db_index_targets", "get_db_llm_settings", "get_db_restart_needed", "get_db_settings", "get_db_status", "get_db_verify", "get_run_list", "get_run_logs", "get_source_classifiers", "get_source_error_logs", "get_source_hf_inspect", "get_source_list", "get_source_progress", "get_source_settings", "get_source_size", "get_source_status", "get_worker_list",
 ]
 
 # One helper each walk must have reached, so a walk that follows nothing cannot pass.
@@ -169,6 +169,10 @@ KNOWN_DEEP_HELPER = {
     "do_chat_claude_code": "_chat_host",
     "do_chat_prompt": "_chat_host",
     "get_chat_settings": "_chat_host",
+    # The listing rule all three share, which prompts nothing and never exits.
+    "get_config_list": "_config_files",
+    "get_config_file": "_config_files",
+    "do_config_set": "_replace_config_file",
     "do_db_create_indexes": "_sr_execute_index_plan",
     "do_db_reset": "_chown_db_data_for_host",
     "do_db_setup": "_get_configured_db_services",

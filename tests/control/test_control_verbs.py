@@ -24,7 +24,7 @@ from social_data_pipeline.control import errors, types, verbs
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # The type classes a socket input may use, written out here on purpose: adding a type to the package does not widen this set.
-ALLOWED_TYPE_NAMES = {"Bool", "IntRange", "Enum", "Name", "FileFilter", "ConfiguredSource", "RunId", "Secret", "HfDatasetId", "ClaudeCodeVersion", "Path", "Port", "Text", "ListOf", "MapOf", "Record"}
+ALLOWED_TYPE_NAMES = {"Bool", "IntRange", "Enum", "Name", "FileFilter", "ConfiguredSource", "RunId", "Secret", "HfDatasetId", "ClaudeCodeVersion", "ConfigFile", "Path", "Port", "Text", "ListOf", "MapOf", "Record"}
 # The wide types (a host path, any port, free text), and every (verb, field) that uses one, also nested in a container. Each entry is a decision of the maintainer (any path and any port with the management password); a setup unit adds its own here when it lists the input.
 WIDE_TYPE_NAMES = {"Path", "Port", "Text"}
 WIDE_INPUTS = {
@@ -43,6 +43,8 @@ WIDE_INPUTS = {
     ("source.configure", "remove_strings"), ("source.configure", "remove_patterns"), ("source.add_classifiers", "remove_strings"), ("source.add_classifiers", "remove_patterns"),
     # `chat prompt`: the two parts of the chat's starting prompt, free text with line breaks (the terminal reads them from files).
     ("chat.prompt", "instructions"), ("chat.prompt", "queue"),
+    # `config set`: the new text of an override file under config/, free text with line breaks (the terminal reads it from a file).
+    ("config.set", "text"),
     # `worker add`: the shared folder as mounted here (the action refuses one that is missing, not writable or holds a character a mount line cannot take).
     ("worker.add", "shared_folder"),
     # `worker add --gpu-shared-folder`: the GPU machine's path of the shared folder, only printed into the start line (the action refuses one that is not absolute or holds a character a mount line cannot take).
@@ -91,13 +93,16 @@ CLASSIFICATION = {
     "chat.auto_title": ("write", True),
     "chat.prompt": ("write", True),
     "chat.claude_code": ("write", True),
+    "config.list": ("read", True),
+    "config.show": ("read", True),
+    "config.set": ("write", True),
     "worker.list": ("read", True),
     "worker.add": ("step_up", True),
     "worker.remove": ("step_up", True),
 }
 
-# The wide inputs that may sit on a write verb (no management password again): decided with the maintainer, one by one.
-WIDE_WITHOUT_STEP_UP = {("chat.prompt", "instructions"), ("chat.prompt", "queue")}
+# The wide inputs that may sit on a write verb (no management password again): decided with the maintainer, one by one. The chat's starting prompt (2026-11-24), and the config editor's text (the maintainer's decision of 2026-12-14: "no password, we are already under the login guard").
+WIDE_WITHOUT_STEP_UP = {("chat.prompt", "instructions"), ("chat.prompt", "queue"), ("config.set", "text")}
 
 ALL_VERBS = sorted(verbs.VERBS)
 ENABLED_VERBS = [name for name in ALL_VERBS if verbs.VERBS[name].socket_enabled]
@@ -166,6 +171,7 @@ def _valid_value(kind):
         types.Secret: "correct horse",
         types.HfDatasetId: "org/dataset",
         types.ClaudeCodeVersion: "stable",
+        types.ConfigFile: "sources/x/ml.yaml",
         types.Path: "data/x",
         types.Port: 8080,
         types.Text: "x",
@@ -319,7 +325,7 @@ class TestSocketInputsAreNarrowerThanTheCli:
         assert {kind.__name__ for kind in types.WIDE_TYPES} == WIDE_TYPE_NAMES
         assert used <= set(types.INPUT_TYPES)
         assert wide == WIDE_INPUTS
-        # Decided with the maintainer: a path or a port from the browser needs the management password again. The one exception, also the maintainer's (2026-11-24): the chat's starting prompt, free text that reaches only the sandbox's prompt file, is saved with one click.
+        # Decided with the maintainer: a path or a port from the browser needs the management password again. The exceptions, also the maintainer's: the chat's starting prompt (2026-11-24), free text that reaches only the sandbox's prompt file, and the config editor's text (2026-12-14), which reaches an override file under config/, are saved with one click.
         assert all(verbs.VERBS[name].cls == "step_up" for name, _ in WIDE_INPUTS - WIDE_WITHOUT_STEP_UP)
         assert all(verbs.VERBS[name].cls == "write" for name, _ in WIDE_WITHOUT_STEP_UP) and WIDE_WITHOUT_STEP_UP <= WIDE_INPUTS
         for name in ALLOWED_TYPE_NAMES - WIDE_TYPE_NAMES:
@@ -452,6 +458,10 @@ class TestBoundary:
         verb = verbs.VERBS[name]
         if value == "a/b" and isinstance(verb.socket_inputs[field].type, types.HfDatasetId):
             # A Hub dataset id is an owner and a name: the one '/' it holds is joined into the Hub's addresses, never into a path.
+            assert verbs.validate_request(name, _request_with(verb, field, value))[field] == value
+            return
+        if value == "a/b" and isinstance(verb.socket_inputs[field].type, types.ConfigFile):
+            # A config file's name is a relative name under config/ by design; the action checks it against the listing and opens it without following a link.
             assert verbs.validate_request(name, _request_with(verb, field, value))[field] == value
             return
 

@@ -1,0 +1,24 @@
+{#- The Config tab: the configuration files under config/ in a rail on the left (`files.groups`: one group per source, the databases' files, the scheduler's file, the shipped defaults; `files.failure` when the list could not be read), each a link to `/config?file=<name>`, the open one (`chosen`) marked; the editor of the open file on the right (`_config_editor.html`, `editor`). -#}
+{% extends "frame.html" %}
+{% block shell %}
+<div class="srcwin cfgwin">
+<aside class="rail" aria-label="Configuration files">
+  <h4>Configuration files</h4>
+  {%- if files.failure %}
+  <p class="notice notice-bad">{{ files.failure }}</p>
+  {%- elif not files.groups %}
+  <p class="muted small">There is no configuration file.</p>
+  {%- endif %}
+  {%- for group in files.groups %}
+  <h5 class="cfg-group">{{ group.title }}</h5>
+  {%- for row in group.files %}
+  <a class="srow cfg-row{{ ' on' if row.name == chosen else '' }}" href="{{ row.href }}" title="{{ row.name }}"{% if row.name == chosen %} aria-current="page"{% endif %}><b>{{ row.label }}</b></a>
+  {%- endfor %}
+  {%- endfor %}
+</aside>
+<main class="main pane">
+<h1>Config</h1>
+{% include "_config_editor.html" %}
+</main>
+</div>
+{% endblock %}

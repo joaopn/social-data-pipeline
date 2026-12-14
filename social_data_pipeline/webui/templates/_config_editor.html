@@ -1,0 +1,29 @@
+{#- The editor of the Config tab (`GET /config?file=`, and the answer of `POST /config/save`, swapped in place of `#config-editor`): `editor.line` instead of a file (a name refused, a failed read); no `editor.name`: nothing chosen; else the file's text, in a form that saves it with one click (`config.set`, a write action, no confirm page) when `editor.editable`, in a read-only box with `editor.note` otherwise. `editor.message` is the line of the last save or refusal. -#}
+<section id="config-editor" class="cfg-editor mt" aria-label="File">
+{%- if editor.line %}
+  <p class="notice">{{ editor.line }}</p>
+{%- elif editor.name is none %}
+  <p class="muted">Choose a file to see it.</p>
+{%- else %}
+  <div class="row cfg-head">
+    <h2 class="mono">{{ editor.name }}</h2>
+    <span class="tag{{ ' write' if editor.editable else '' }}">{{ "editable" if editor.editable else "read-only" }}</span>
+  </div>
+  {%- if editor.message %}
+  <p class="notice{{ ' notice-bad' if editor.refused else '' }} mt" role="status">{{ editor.message }}</p>
+  {%- endif %}
+  {%- if editor.editable %}
+  <form class="col cfg-form mt" hx-post="/config/save" hx-target="#config-editor" hx-swap="outerHTML">
+    <input type="hidden" name="form_token" value="{{ form_token }}">
+    <input type="hidden" name="file" value="{{ editor.name }}">
+    <textarea class="cfg-text" name="text" spellcheck="false" wrap="off" aria-label="Text of the file">
+{{ editor.content }}</textarea>
+    <span class="row"><button type="submit" class="btn primary">Save</button></span>
+  </form>
+  {%- else %}
+  <p class="muted small mt">{{ editor.note }}</p>
+  <textarea class="cfg-text mt" readonly spellcheck="false" wrap="off" aria-label="Text of the file">
+{{ editor.content }}</textarea>
+  {%- endif %}
+{%- endif %}
+</section>

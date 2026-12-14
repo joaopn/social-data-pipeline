@@ -12,6 +12,7 @@ Routes, each behind the checks of `guard` (host, origin, body, form token):
 - `GET /overview`: the Overview, from five read verbs (`overview.READ_VERBS`); a block whose read failed says why, and the others stay. A session the broker no longer knows (`unauthorized`, `session_ended`) or a broker that cannot be reached ends the session here too, and the browser is sent to the login page with a line saying why (an htmx request gets 204 with `HX-Redirect`). The answers of a read that ended no session are kept in the login's session (`WebSession.overview`): from the second opening on, the page is drawn at once from them, without asking the broker, and its main area asks `GET /overview?fresh=1` once drawn, which reads the five verbs again, keeps their answers and takes the main area's place (a full bound answers that request 204, which leaves the page as it is).
 - `GET /overview/live`: the Overview's live figures (the queries that wait for approval, each source's execution graph with its steps' states), a part of the page that the Overview asks once it has loaded, so that a slow scheduler or a large source never slows it: see `overview.read_live`. Its own bound (`Limits.live_workers`); a full bound answers 204, which leaves the page as it is. The figures are kept in the login's session (`WebSession.live`) unless the broker did not confirm the session; `?kept=1` answers the kept ones at once, with no call, and asks the fresh ones right after (as the plain route when none are kept), `?kept=only` (the page drawn from its kept read) the kept ones alone (204 when none are kept).
 - The Management pages (`/sources`, `/sources/<name>`, `/databases`, `/databases/<database>`, `/workers` with its state part `/workers/state`, `/runs`, `/runs/<run id>`, `/system`), the actions (`POST /pending`, `/pending/<id>`, `POST /pending/<id>/confirm`, `/actions/<id>`) and the output view of a run (`/runs/<run id>/output`): see `management`.
+- The Config tab (`/config`, `POST /config/save`): the configuration files under config/, an editable one saved with one click: see `config_editor`.
 - The Queue window (`/queue`, `/queue/running-rows`, `/queue/auto-accept`, `/queue/<job id>`, `/queue/<job id>/preview`, `/queue/<job id>/download/<part>`), whose actions go through the same pending, confirm and outcome routes: see `queue`.
 - The Chat window (`/chat`, `/chat/new`, `/chat/reach`, `/chat/<id>`, its events part, send, stop, delete, its files and images): see `chat`. Its notice of Claude Code and the one-click install (`/chat/claude-code`, `/chat/claude-code/install`), which the settings box uses too: see `claude_install`.
 - `GET /settings/deployment`: the settings box's section "This deployment" (the read-only query limit for chats, `chat.settings`, and its form, which goes through `POST /pending` like every action; Claude Code's install form, which posts to `POST /chat/claude-code/install` with one click), a part the box asks the first time it is opened.
@@ -37,7 +38,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from social_data_pipeline.control import client as broker_client
-from social_data_pipeline.webui import actions, chat, claude_install, config, guard, indexes, llm_setup, management, overview, queue, setup_db, setup_source, setup_source_change, status, words
+from social_data_pipeline.webui import actions, chat, claude_install, config, config_editor, guard, indexes, llm_setup, management, overview, queue, setup_db, setup_source, setup_source_change, status, words
 from social_data_pipeline.webui import pages as pages_data
 from social_data_pipeline.webui.assistant import Assistant
 from social_data_pipeline.webui.calls import BUSY_GATE, Gate, call_broker, session_ends, why
@@ -74,6 +75,7 @@ MANAGEMENT_PAGES = (
     ("workers", "Workers", "/workers"),
     ("runs", "Runs", "/runs"),
     ("system", "System", "/system"),
+    ("config", "Config", "/config"),
 )
 
 log = logging.getLogger("social_data_pipeline.webui")
@@ -498,6 +500,7 @@ def create_app(settings, *, broker, scheduler=None, assistant=None, clock=time.m
     setup_source.install(api, context)
     setup_source_change.install(api, context)
     indexes.install(api, context)
+    config_editor.install(api, context)
     # Before the Chat window: `/chat/claude-code` would otherwise be read as a chat's id.
     claude_install.install(api, context)
     chat.install(api, context)

@@ -19,7 +19,7 @@ from social_data_pipeline.webui import actions
 
 SECRET = "made-up-db-admin-pw-77e1"
 KIND_OF_TYPE = {
-    types.Enum: "enum", types.Bool: "bool", types.Name: "name", types.ConfiguredSource: "source", types.FileFilter: "filter", types.Secret: "secret", types.RunId: "run_id", types.IntRange: "int", types.HfDatasetId: "hf_dataset", types.ClaudeCodeVersion: "claude_code_version",
+    types.Enum: "enum", types.Bool: "bool", types.Name: "name", types.ConfiguredSource: "source", types.FileFilter: "filter", types.Secret: "secret", types.RunId: "run_id", types.IntRange: "int", types.HfDatasetId: "hf_dataset", types.ClaudeCodeVersion: "claude_code_version", types.ConfigFile: "config_file",
     types.Path: "path", types.Port: "port", types.Text: "text", types.ListOf: "list", types.MapOf: "map", types.Record: "record",
 }
 
@@ -66,6 +66,7 @@ def test_every_entry_is_a_verb_of_the_registry_with_its_class_and_inputs():
         "source.configure", "source.add_classifiers", "source.settings", "source.classifiers",
         "chat.settings", "chat.query_limit", "chat.auto_title", "chat.prompt", "chat.claude_code",
         "worker.list", "worker.add", "worker.remove",
+        "config.list", "config.show", "config.set",
     }
     for action in verb_entries:
         verb = verbs.VERBS[action.name]
@@ -117,6 +118,14 @@ def test_the_patterns_and_choices_are_the_registrys():
     assert actions.RUN_LOGS_MIN_LIMIT == broker_server.redact.MIN_PIECE_BYTES
     assert actions.AUTO_TITLE_CHOICES == verbs.VERBS["chat.auto_title"].socket_inputs["value"].type.choices == verbs.AUTO_TITLE_CHOICES == ("on", "off")
     assert actions.CHAT_PROMPT_MAX_BYTES == verbs.CHAT_PROMPT_MAX_BYTES
+    assert actions.CONFIG_TEXT_MAX_BYTES == verbs.CONFIG_TEXT_MAX_BYTES
+    for name in ("ml.yaml", "sources/reddit/ml.yaml", "a/b/c.conf", "a/b/c/d.yaml", "/ml.yaml", "a//b", "./a", "a/../b", "a\nb", "", ".hidden/x"):
+        try:
+            types.ConfigFile().validate(name)
+            taken = True
+        except ValueError:
+            taken = False
+        assert actions.is_config_file(name) == taken, name
     assert (actions.PATH_MAX_BYTES, actions.TEXT_MAX_BYTES, actions.PORT_MIN, actions.PORT_MAX, actions.CONTAINER_ITEMS_MAX, actions.RECORD_KEY_PATTERN) == (types.PATH_MAX_BYTES, types.TEXT_MAX_BYTES, types.PORT_MIN, types.PORT_MAX, types.CONTAINER_ITEMS_MAX, types.RECORD_KEY_PATTERN)
 
 

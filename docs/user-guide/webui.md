@@ -15,7 +15,7 @@ The web UI has three windows:
 
 | Window | What it is for |
 |---|---|
-| **Management** | The **Overview** and the pages **Sources**, **Databases**, **Workers**, **Runs** and **System**: the pipeline of this deployment. |
+| **Management** | The **Overview** and the pages **Sources**, **Databases**, **Workers**, **Runs**, **System** and **Config**: the pipeline of this deployment. |
 | **Queue** | The [query scheduler](query-scheduler.md)'s queue: approve, reject, kill and EXPLAIN queries, preview results, set auto-accept. |
 | **Chat** | The [chat](chat.md)'s assistant: ask questions about the data and get its answers, tool calls, files and plots. |
 
@@ -109,7 +109,7 @@ The broker's files under `.sdp/` are listed in [The broker's files](../architect
 
 ## The pages
 
-After the login you get the Chat window, on its chat list (`/chat`). The web UI's address (`/`) opens the Chat window too, on the chat you last opened in this login, or on the chat list before you have opened one. The Management window holds the **Overview** (`/overview`) and the pages **Sources**, **Databases**, **Workers**, **Runs** and **System**.
+After the login you get the Chat window, on its chat list (`/chat`). The web UI's address (`/`) opens the Chat window too, on the chat you last opened in this login, or on the chat list before you have opened one. The Management window holds the **Overview** (`/overview`) and the pages **Sources**, **Databases**, **Workers**, **Runs**, **System** and **Config**.
 
 The top bar names the three windows (Chat, Management, Queue); Chat reopens the chat you last opened in this login (the chat list before you have opened one, or after you deleted that chat; a chat deleted elsewhere opens once as not found, and Chat then leads to the list). The number on Queue is the queries waiting for your approval. On its right, a dot per service says whether it answers: broker, scheduler and sandbox, green when it answered, red when it did not, grey when the web UI was not given it (no query queue or no chat set up). They are read after the page has loaded and every 30 seconds, so a slow service never slows a page; the title of each says what was found. A window with more than one page shows them as tabs under the top bar.
 
@@ -141,6 +141,7 @@ Under them, apart, **This deployment** holds settings of the server, each one va
 | **Runs** (`/runs`) | The runs, recorded ones (started from the web UI) and those started in a terminal that are alive now: state, profile, source, start, end, exit code, where it was started from (`runs list`) | Open a run, cancel one that is alive |
 | **A run** (`/runs/<run id>`) | Its facts (the non-secret fields it was started with, who started it, its state) and its output, which follows the run as it goes (see [The output of a run](#the-output-of-a-run)) | Cancel it while it is alive |
 | **System** (`/system`) | Two tabs. **Broker and verbs**: what the web UI may ask the broker, by class (read, write, step-up), the broker's greeting (its protocol, whether a management password is set), and the table of every entry with its class and terminal command. **Audit log**: the newest 200 lines of the broker's audit log (time, session, event, verb, outcome; a refused call with its code) | Nothing |
+| **Config** (`/config`) | The deployment's configuration files, grouped, and the text of the one you open (see [Config files](#config-files)) | Change an editable file and save it |
 
 Each block of a page is read on its own: a read that fails (a time-out, a state file that cannot be read, Docker out of reach) is shown as a sentence in its block, and the rest of the page stays. A name becomes a link only when it is a plain name (a letter or digit, then letters, digits, `_`, `.`, `-`, at most 64 characters); everything the broker hands over is shown as text.
 
@@ -234,6 +235,15 @@ The run page follows the run's output by itself.
 | Started in a terminal, or a recorded run whose supervisor is gone while its container still runs | What Docker holds, its last 500 lines, replacing what is shown | Every 10 seconds |
 
 One view shows at most 4 MiB; then a link continues from that point in a fresh view (`/runs/<run id>?offset=<byte>`). When the places for reading output are full, the view says it is busy and tries again in 10 seconds. Escape sequences, control characters and characters that change the direction of text are removed before the text is shown. The details are in [The output of a run](../architecture/control-plane.md#the-output-of-a-run).
+
+## Config files
+
+The **Config** page lists the `.yaml` and `.conf` files under `config/` (at most two folders down), as `python sdp.py config list` does, grouped: one group per source, **Databases**, **Query scheduler** and **Shipped defaults**. Click a file to open its text.
+
+- **Editable** are the deployment's own files: each source's files (`config/sources/<source>/`), the databases' files (`config/db/`) and the `*.local.conf` files, and the scheduler's `jobs/config.local.yaml`.
+- **Read-only** are the shipped defaults, every other file. To change one of their settings for a source, put the key in that source's file under the default file's name: for example a `gpu_classifiers:` block in the source's `ml.yaml` overrides `ml/gpu_classifiers.yaml`.
+
+**Save** writes the file with one click, with no confirm page and no management password, as `python sdp.py config set <file> --text-file <path>` does. A YAML text that does not parse is refused with its line and column, nothing is written, and the text stays in the box. Nothing is restarted: a source's file takes effect at its next run, a database's file when that database restarts (`db stop`, then `db start`), the scheduler's file when the scheduler restarts.
 
 ## The Queue window
 

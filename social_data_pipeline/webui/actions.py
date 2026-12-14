@@ -48,6 +48,10 @@ CHAT_QUERY_SECONDS_MAX = 3600
 AUTO_TITLE_CHOICES = ("on", "off")
 # The most bytes of each part of the chat's starting prompt (`control.verbs.CHAT_PROMPT_MAX_BYTES`; a test compares them).
 CHAT_PROMPT_MAX_BYTES = 10000
+# The most bytes of a configuration file's text saved through `config.set` (`control.verbs.CONFIG_TEXT_MAX_BYTES`; a test compares them).
+CONFIG_TEXT_MAX_BYTES = 32000
+# The most parts of a configuration file's name relative to config/ (`control.types.ConfigFile`).
+CONFIG_FILE_PARTS_MAX = 3
 
 # Literal copies of the scheduler's control socket's rules (`jobs/door.py`: `JOB_ID`, `DIGEST`, `BY_LABEL`, `PHASES`, `JOBS_LIMIT_MAX`, `JOBS_OFFSET_MAX`, `REASON_MAX`): a test compares them.
 JOB_ID_PATTERN = r"(pg|sr|mg|job)_[0-9a-f]{8}"
@@ -85,7 +89,7 @@ RECORD_KEY_PATTERN = r"[a-z][a-z0-9_]{0,63}"
 CONTAINER_KINDS = ("list", "map", "record")
 MAP_KEY_KINDS = ("name", "enum")
 # The kinds whose value a form posts as one text (the others are containers, or a box: `bool`).
-TEXT_KINDS = ("enum", "name", "source", "filter", "secret", "run_id", "hf_dataset", "claude_code_version", "path", "text")
+TEXT_KINDS = ("enum", "name", "source", "filter", "secret", "run_id", "hf_dataset", "claude_code_version", "config_file", "path", "text")
 # A form name: a top-level input and its bracketed segments (at most five: a container's depth is at most four, and a list's remove box adds one).
 FORM_NAME = re.compile(r"([a-z][a-z0-9_]{0,63})((?:\[[^\[\]]{1,64}\]){1,5})")
 FORM_SEGMENT = re.compile(r"\[([^\[\]]{1,64})\]")
@@ -129,7 +133,7 @@ class Hidden:
 
 @dataclass(frozen=True)
 class Input:
-    """One input of an action: its kind (`enum`, `bool`, `name`, `source`, `filter`, `secret`, `run_id`, `int`, `claude_code_version`; for the setup verbs `path`, `port`, `text`, `list`, `map` and `record`; for the scheduler's entries also `job_id`, `digest`, `by`, `reason`, `target`, `opt_bool` and `opt_int`), whether a request must carry it, the choices of an `enum`, the bounds of an `int`, the label a page shows, and what the input left out means when that is worth saying.
+    """One input of an action: its kind (`enum`, `bool`, `name`, `source`, `filter`, `secret`, `run_id`, `int`, `claude_code_version`, `config_file`; for the setup verbs `path`, `port`, `text`, `list`, `map` and `record`; for the scheduler's entries also `job_id`, `digest`, `by`, `reason`, `target`, `opt_bool` and `opt_int`), whether a request must carry it, the choices of an `enum`, the bounds of an `int`, the label a page shows, and what the input left out means when that is worth saying.
 
     The setup kinds take: `path` max_bytes (UTF-8 bytes, default 4096); `port` nothing (1024 to 65535); `text` max_bytes and multiline; `list` item (an Input), max_items and unique; `map` key (an Input of kind `name` or `enum`), item (the values' Input) and max_items; `record` fields (a dict of a lower-case identifier to an Input, each with its own `required`). A malformed one raises when the table is built.
     """
@@ -709,6 +713,8 @@ TABLE = _table(
     Action("source.classifiers", "read", "The GPU classifiers the base configuration defines", form="python sdp.py source classifiers"),
     Action("worker.list", "read", "List the GPU workers", {"ping": Input("bool", "Ping the workers", absent="yes")}, form="python sdp.py worker list [--no-ping]"),
     Action("chat.settings", "read", "The chat's settings for the whole deployment (the read-only query limit, generated chat titles, the starting prompt of new chats, the installed and the tested Claude Code version)", form="python sdp.py chat settings"),
+    Action("config.list", "read", "List the configuration files, each editable or read-only", form="python sdp.py config list"),
+    Action("config.show", "read", "The text of one configuration file", {"file": Input("config_file", "File", required=True)}, form="python sdp.py config show <file>"),
     # ── write ──
     Action(
         "run.start", "write", "Start a pipeline run",
@@ -744,6 +750,11 @@ TABLE = _table(
         {"version": Input("claude_code_version", "Claude Code version", required=True)},
         form="python sdp.py chat claude-code --install stable|latest|<x.y.z>", command=lambda fields: _command("chat", "claude-code", "--install=" + _q(fields["version"])),
         also=lambda fields: CLAUDE_CODE_SENTENCE,
+    ),
+    Action(
+        "config.set", "write", "Replace an editable configuration file",
+        {"file": Input("config_file", "File", required=True), "text": Input("text", "Text", required=True, max_bytes=CONFIG_TEXT_MAX_BYTES, multiline=True)},
+        form="python sdp.py config set <file> --text-file=<path>", command=lambda fields: _command("config", "set", _q(fields["file"]), "--text-file=<a file holding the text>"),
     ),
     # ── step-up ──
     Action(
@@ -913,6 +924,14 @@ def is_hf_dataset(value):
     return isinstance(value, str) and re.fullmatch(HF_DATASET_PATTERN, value) is not None and "--" not in value and ".." not in value
 
 
+def is_config_file(value):
+    """Whether `value` is the name of a configuration file the registry takes (`control.types.ConfigFile`): one to three parts separated by '/', none empty, '.' or '..', no control character. Only the form: whether the file is listed is the broker's check."""
+    if not isinstance(value, str) or has_control_character(value) or _utf8_length(value) is None:
+        return False
+    parts = value.split("/")
+    return 1 <= len(parts) <= CONFIG_FILE_PARTS_MAX and all(part not in ("", ".", "..") for part in parts)
+
+
 def is_run_id(value):
     return isinstance(value, str) and re.fullmatch(RUN_ID_PATTERN, value) is not None
 
@@ -999,6 +1018,8 @@ def _value_is_valid(spec, value):
         return is_hf_dataset(value)
     if kind == "claude_code_version":
         return re.fullmatch(CLAUDE_CODE_VERSION_PATTERN, value) is not None
+    if kind == "config_file":
+        return is_config_file(value)
     if kind == "job_id":
         return is_job_id(value)
     if kind == "digest":

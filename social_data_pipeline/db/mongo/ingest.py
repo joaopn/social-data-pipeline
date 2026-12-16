@@ -305,7 +305,7 @@ def mongoimport_file(
 
     Args:
         exclude_columns: For parquet files, column names to skip during conversion
-            (e.g., embedding arrays). List-type columns are auto-excluded.
+            (e.g., embedding arrays). Only the listed columns are excluded.
         allow_truncated: If True, tolerate "unexpected EOF" from mongoimport
             (partial data before truncation is kept). Used for user-approved
             truncated files.

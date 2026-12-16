@@ -431,8 +431,8 @@ class TransformerClassifier:
         self.stride = classifier_config.get('stride', 64)
         self.top_k = classifier_config.get('top_k', 2)
         
-        # Output field control: fields list specifies which input columns to keep
-        # If not specified or empty, keeps all input columns
+        # Output field control: fields list specifies which input columns to keep besides the mandatory fields
+        # If not specified or empty, keeps only the mandatory fields and the classifier output columns
         self.fields = classifier_config.get('fields', global_config.get('fields', None))
         
         # Store global config for text column lookup

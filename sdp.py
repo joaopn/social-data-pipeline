@@ -4161,29 +4161,40 @@ def _psql_exec(port, db_name, statement, password=None):
 
 def _mongosh_eval(port, script, password=None):
     """Run a mongosh script via docker compose exec and return stdout."""
-    cmd = ["docker", "compose", "exec", "-T", "mongo", "mongosh", "--quiet"]
-    env_vars = load_env()
+    cmd = ["docker", "compose", "exec", "-T"]
+    env = dict(os.environ)
     if password:
-        mongo_user = env_vars.get("MONGO_ADMIN_USER", "admin")
-        cmd += ["-u", mongo_user, "-p", password, "--authenticationDatabase", "admin"]
-    cmd += ["--eval", script]
-    result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+        # The password reaches mongosh only through the exec's environment (-e takes the value from ours); the script authenticates with it.
+        mongo_user = load_env().get("MONGO_ADMIN_USER", "admin")
+        env["SDP_MONGO_PASSWORD"] = password
+        cmd += ["-e", "SDP_MONGO_PASSWORD"]
+        script = f"db.getSiblingDB('admin').auth({json.dumps(mongo_user)}, process.env.SDP_MONGO_PASSWORD);\n" + script
+    cmd += ["mongo", "mongosh", "--quiet", "--eval", script]
+    result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, env=env)
     if result.returncode != 0:
         raise RuntimeError(result.stderr.strip())
     return result.stdout.strip()
 
 
+def _sr_exec_prefix(password):
+    """(`docker compose exec` argv up to the service, subprocess environment) for a mysql client in the StarRocks container: the password goes in MYSQL_PWD through the exec's environment (-e takes the value from ours), never on a command line."""
+    cmd = ["docker", "compose", "exec", "-T"]
+    env = dict(os.environ)
+    if password:
+        env["MYSQL_PWD"] = password
+        cmd += ["-e", "MYSQL_PWD"]
+    return cmd + ["starrocks"], env
+
+
 def _sr_query(port, database, query, password=None):
     """Run a MySQL query against StarRocks via docker compose exec and return rows."""
-    cmd = ["docker", "compose", "exec", "-T", "starrocks",
-           "mysql", "-h", "127.0.0.1", "-P", str(port), "-u", "root",
-           "--skip-column-names", "--batch"]
-    if password:
-        cmd += [f"-p{password}"]
+    cmd, env = _sr_exec_prefix(password)
+    cmd += ["mysql", "-h", "127.0.0.1", "-P", str(port), "-u", "root",
+            "--skip-column-names", "--batch"]
     if database:
         cmd += ["-D", database]
     cmd += ["-e", query]
-    result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+    result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, env=env)
     if result.returncode != 0:
         raise RuntimeError(result.stderr.strip())
     lines = [line for line in result.stdout.strip().splitlines() if line.strip()]
@@ -4192,15 +4203,13 @@ def _sr_query(port, database, query, password=None):
 
 def _sr_exec(port, database, statement, password=None):
     """Execute a MySQL statement against StarRocks. Returns (success, stderr)."""
-    cmd = ["docker", "compose", "exec", "-T", "starrocks",
-           "mysql", "-h", "127.0.0.1", "-P", str(port), "-u", "root",
-           "--batch"]
-    if password:
-        cmd += [f"-p{password}"]
+    cmd, env = _sr_exec_prefix(password)
+    cmd += ["mysql", "-h", "127.0.0.1", "-P", str(port), "-u", "root",
+            "--batch"]
     if database:
         cmd += ["-D", database]
     cmd += ["-e", statement]
-    result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+    result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, env=env)
     return result.returncode == 0, result.stderr.strip()
 
 

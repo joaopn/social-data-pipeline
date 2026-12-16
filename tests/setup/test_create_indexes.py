@@ -48,9 +48,11 @@ class FakeDatabases:
         return subprocess.CompletedProcess(argv, 0, stdout=stdout, stderr="")
 
     def run(self, argv, **kwargs):
+        self.seen.append(list(argv))
         argv = list(argv)
-        self.seen.append(argv)
         assert argv[:4] == ["docker", "compose", "exec", "-T"], f"unexpected subprocess: {argv}"
+        while argv[4] == "-e":
+            del argv[4:6]
         service = argv[4]
         if service == "postgres":
             return self._postgres(argv)
@@ -283,8 +285,9 @@ class TestRefusedBeforeAnythingRuns:
         assert exc.value.message == message
         assert fake.seen == []
 
-    def test_with_authentication_on_and_no_password_nothing_is_asked(self, tmp_path, monkeypatch, capsys):
-        """Bug class: an action that waits on a terminal it does not have, or asks the database without the password it needs. With the password given it reaches psql through PGPASSWORD, never the command line."""
+    @pytest.mark.parametrize("database", sorted(SCENARIOS))
+    def test_with_authentication_on_and_no_password_nothing_is_asked(self, tmp_path, monkeypatch, capsys, database):
+        """Bug class: an action that waits on a terminal it does not have, or asks the database without the password it needs. With the password given it stays off every command line the host's process list shows: it is only in the environment of the `docker compose exec` call (PGPASSWORD for PostgreSQL, whose psql logs in over the trusted local socket and does not pass it into the container; MYSQL_PWD and a variable mongosh reads, passed in with `-e NAME`, for StarRocks and MongoDB)."""
         root = tmp_path.resolve() / "project"
         write_deployment(root, auth=True)
         point_at(sdp, monkeypatch, root)
@@ -299,11 +302,11 @@ class TestRefusedBeforeAnythingRuns:
         monkeypatch.setattr(sdp.subprocess, "run", run)
 
         with pytest.raises(sdp.ActionError) as exc:
-            sdp.do_db_create_indexes(source="reddit", database="postgres", indexes=SCENARIOS["postgres"][2])
+            sdp.do_db_create_indexes(source="reddit", database=database, indexes=SCENARIOS[database][2])
         assert exc.value.message == sdp._ADMIN_PASSWORD_REQUIRED and fake.seen == []
 
-        sdp.do_db_create_indexes(source="reddit", database="postgres", indexes=SCENARIOS["postgres"][2], admin_password="made-up-admin-value")
-        assert fake.executed and all(env.get("PGPASSWORD") == "made-up-admin-value" for env in envs)
+        sdp.do_db_create_indexes(source="reddit", database=database, indexes=SCENARIOS[database][2], admin_password="made-up-admin-value")
+        assert fake.executed and all("made-up-admin-value" in env.values() for env in envs)
         assert not any("made-up-admin-value" in " ".join(argv) for argv in fake.seen)
 
 

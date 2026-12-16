@@ -5563,8 +5563,10 @@ def cmd_source_download(args):
 
     print(f"\n  Source:  {source_name}")
     print(f"  Dataset: {hf_dataset}")
-    print(f"  Dumps:   {dumps_dir}")
-    print(f"  Extract: {extracted_dir}")
+    # A relative path in platform.yaml is relative to the project, not to the current directory.
+    dumps_at, extracted_at = (os.path.normpath(os.path.join(str(ROOT), p)) for p in (dumps_dir, extracted_dir))
+    print(f"  Dumps:   {dumps_at}")
+    print(f"  Extract: {extracted_at}")
     print(f"  Data types: {', '.join(config_map.keys())}")
 
     try:
@@ -5586,11 +5588,11 @@ def cmd_source_download(args):
             print(f"  Re-run 'sdp source add {source_name} --hf {hf_dataset}' to regenerate the mapping.\n")
             return 1
 
-        download_hf_files(parquet_urls, dumps_dir, dataset_id=hf_dataset, token=token)
+        download_hf_files(parquet_urls, dumps_at, dataset_id=hf_dataset, token=token)
 
         # Phase 2: Organize into extracted/<data_type>/ using config_map
         print("\n  --- Organizing into data types ---\n")
-        organize_hf_downloads(dumps_dir, extracted_dir, config_map)
+        organize_hf_downloads(dumps_at, extracted_at, config_map)
 
     except HFAPIError as e:
         print(f"\n  Error: {e}\n")

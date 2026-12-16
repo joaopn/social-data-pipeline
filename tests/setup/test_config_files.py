@@ -31,7 +31,6 @@ def config(tmp_path, monkeypatch):
         "postgres/postgresql.local.conf": "x = 2\n",
         "jobs/config.local.yaml": "a: 1\n",
         "jobs/entrypoint.sh": "#!/bin/sh\n",
-        "setup_state.yaml": "a: 1\n",
     }.items():
         path = folder / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -44,7 +43,7 @@ def config(tmp_path, monkeypatch):
 
 
 def test_only_regular_config_files_near_the_top_are_listed_and_only_overrides_are_editable(config):
-    """Bug class: the editor reaching a file through a symbolic link (a shipped default, or a file outside config/), a script, an environment file, the setup state or a `user.yaml`, or a shipped default offered as editable."""
+    """Bug class: the editor reaching a file through a symbolic link (a shipped default, or a file outside config/), a script, an environment file or a `user.yaml`, or a shipped default offered as editable."""
     assert sdp.get_config_list() == {"files": [
         {"name": "db/postgres.yaml", "editable": True},
         {"name": "jobs/config.local.yaml", "editable": True},

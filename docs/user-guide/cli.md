@@ -161,6 +161,6 @@ You ask the chat in the web UI's Chat window (start the web UI after `chat start
 
 | Command | What it does |
 |---|---|
-| `python sdp.py config list` | List the `.yaml` and `.conf` files under `config/` (at most two folders down; no symbolic link, no `setup_state.yaml`, no `user.yaml`), each marked editable or read-only. The editable ones are the deployment's override files: everything under `config/sources/` and `config/db/`, every `*.local.conf` and `config/jobs/config.local.yaml`; the others are shipped defaults |
+| `python sdp.py config list` | List the `.yaml` and `.conf` files under `config/` (at most two folders down; no symbolic link, no `user.yaml`), each marked editable or read-only. The editable ones are the deployment's override files: everything under `config/sources/` and `config/db/`, every `*.local.conf` and `config/jobs/config.local.yaml`; the others are shipped defaults |
 | `python sdp.py config show <file>` | Print the text of one listed file, named as `config list` shows it (for example `ml/gpu_classifiers.yaml`) |
 | `python sdp.py config set <file> --text-file <path>` | Replace an editable file with the text of a UTF-8 file (Windows line endings are read as Unix ones), in one step and keeping the file's mode. Refused, with nothing written, for a read-only file and for a `.yaml` text that does not parse (the error gives its line and column). Nothing is restarted |

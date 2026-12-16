@@ -661,7 +661,7 @@ VERBS = _registry(
     Verb(
         name="config.list", cls="read", cli=("config", "list"),
         socket_enabled=True,
-        note="Lists the .yaml and .conf files at most two folders below config/ (no symbolic link, no setup_state.yaml, no user.yaml), each marked editable (an override file) or read-only (a shipped default).",
+        note="Lists the .yaml and .conf files at most two folders below config/ (no symbolic link, no user.yaml), each marked editable (an override file) or read-only (a shipped default).",
         action="get_config_list",
     ),
     Verb(

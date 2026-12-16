@@ -8137,10 +8137,10 @@ def cmd_chat_unsetup(args):
 # sdp config
 # ============================================================================
 
-# The files `config list` shows: these endings, at most this many folders below config/, never these base names (the setup's own state and the per-step user files).
+# The files `config list` shows: these endings, at most this many folders below config/, never these base names (the per-step user files).
 _CONFIG_SUFFIXES = (".yaml", ".conf")
 _CONFIG_FOLDERS_MAX = 2
-_CONFIG_LEFT_OUT = ("setup_state.yaml", "user.yaml")
+_CONFIG_LEFT_OUT = ("user.yaml",)
 _CONFIG_NOT_LISTED = "the file is not one of the configuration files config list shows"
 _CONFIG_NOT_READABLE = "the file cannot be read"
 
@@ -8151,7 +8151,7 @@ def _config_editable(name):
 
 
 def _config_files():
-    """The listing rule shared by `config list`, `show` and `set`: every regular file under config/ whose name ends `.yaml` or `.conf`, at most two folders below it, as {name relative to config/: editable}. A symbolic link (to a file or a folder) is never followed or listed; `setup_state.yaml` and any `user.yaml` are left out. A folder that cannot be read is skipped."""
+    """The listing rule shared by `config list`, `show` and `set`: every regular file under config/ whose name ends `.yaml` or `.conf`, at most two folders below it, as {name relative to config/: editable}. A symbolic link (to a file or a folder) is never followed or listed; any `user.yaml` is left out. A folder that cannot be read is skipped."""
     found = {}
 
     def walk(folder, prefix, depth):

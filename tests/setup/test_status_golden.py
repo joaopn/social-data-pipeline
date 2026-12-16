@@ -326,14 +326,14 @@ SEE_LOG = "mongoimport failed for /data/extracted/reddit/comments/{name} -> redd
 
 
 def build_errors(p):
-    """Failed entries under every ingestion profile, mongoimport logs, a source without state files of its own (it shows no failures, none of another source's either) and one that cannot be read."""
+    """Failed entries under every ingestion profile (one an empty object, one a bare file name), mongoimport logs, a source without state files of its own (it shows no failures, none of another source's either) and one that cannot be read."""
     p.env(*DATA_PATH_LINES)
     p.source("reddit", "data_types: [submissions, comments]\n", ("postgres_ingest", "postgres_ml", "mongo_ingest", "sr_ingest", "sr_ml"))
     p.source("fresh", "data_types: [posts]\n", ("postgres_ingest",))
     p.source("twitter", "data_types: [tweets]\n", ("parse",))
     p.source("broken", BROKEN_YAML, ("postgres_ingest",))
 
-    p.state(PG, "reddit_postgres_ingest_comments", _state(["RC_2024-01"], [_failure("RC_2024-02", "COPY failed: line 7\nDETAIL: unterminated quoted field"), {}]))
+    p.state(PG, "reddit_postgres_ingest_comments", _state(["RC_2024-01"], [_failure("RC_2024-02", "COPY failed: line 7\nDETAIL: unterminated quoted field"), {}, "RC_2024-04"]))
     p.state(PG, "reddit_postgres_ingest_submissions", _state(["RS_2024-01"]))
     p.state(PG, "reddit_postgres_ingest_broken", "{not json")
     p.state(PG, "reddit_postgres_ml_comments", _state([], [_failure("toxic_roberta/RC_2024-03", "missing column", timestamp="")]))

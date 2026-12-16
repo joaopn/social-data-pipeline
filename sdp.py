@@ -6791,6 +6791,8 @@ def _get_failed_entries(state_dir, source, profile):
 
         entries = []
         for entry in failed:
+            if not isinstance(entry, dict):
+                entry = {"filename": str(entry)}
             filename = entry.get("filename", "unknown")
             error = entry.get("error", "no error message")
             timestamp = entry.get("timestamp", "")

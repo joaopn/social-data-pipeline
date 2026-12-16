@@ -178,9 +178,11 @@ def set_up(d, c):
     code = (
         "import time\n"
         "from social_data_pipeline.jobs.store import Job, Store\n"
+        "store = Store('/data/jobs')\n"
         f"job = Job(job_id={DONE_ID!r}, target={TARGET!r}, backend='postgres', sql='SELECT 3', output_filename='out.csv', overwrite=False, submitted_at=time.time(), status='running', started_at=time.time(), submitted_by='assistant')\n"
+        "store.update_running(job)\n"
         "job.result_path = '/data/jobs'\n"
-        "Store('/data/jobs').complete(job)\n"
+        "store.complete(job)\n"
         "print('ok')\n"
     )
     check(d.in_container(code).strip() == "ok", f"a finished marked job {DONE_ID} written with the store's own code inside the scheduler's container")

@@ -5,7 +5,7 @@ Approving a query makes the scheduler run it with the database's admin login, so
 - Where: `<jobs_dir>/control/door.sock`. The folder belongs to the owner of `jobs_dir` (on the host: the operator who made `data/jobs`), mode 0700; the socket 0600. Both are set explicitly, so the process's umask (0 in the container, which the job folders rely on) is never changed and never matters. The door stays closed when `jobs_dir` belongs to root (nobody but root could use it) or others may write into it (anyone could then move the control folder away; group write is accepted), when the results folder (which the database servers can write) is `jobs_dir`, contains it (compared by resolved path, by device and inode of `jobs_dir` and each folder above it, and looked for by device and inode up to three levels below the results folder, since in the container the two are separate mounts) or lies inside the control folder, when the control folder is a link, a file, belongs to another user or is open to the group or others, and when something other than a socket is in the socket's place. The folder is never deleted or made anew: a bind mount of it would go on pointing at the old one.
 - Who: a connection from any uid but the folder's owner (read from the kernel with `SO_PEERCRED`) is closed without a reply and counted in the log.
 - How much: at most 16 connections at a time (the rest closed at once); one request and one reply per connection, each a `control.framing` frame; a request of at most 64 KiB, arriving within ten seconds; a reply of at most 4 MiB (else `too_large`). A reply is `{"ok": true, "result": ...}` or `{"ok": false, "error": {"code": ..., "message": <constant text>}}` (`not_pending` adds `phase`, `explain_failed` adds `detail`, the database's error text). An unexpected exception is logged by the name of its kind only and answered `internal`; no reply and no log line carries a traceback.
-- On which thread: every store and runner call of the door runs on the scheduler's own event loop (the thread on which the page's routes run), handed over with `loop.call_soon_threadsafe`, one call at a time for the whole door (a request that cannot have its turn within its own ten seconds is answered `busy`), and waited for with a time limit; the store's transitions take no lock, so this is what keeps the door's changes from meeting the page's. The one exception is EXPLAIN, which blocks on the database and only reads the store (`Runner.explain`: one `Store.find`, then the backend): it runs in a thread of its own, at most four at a time, for at most 60 seconds. A request the loop has not started within its limit is withdrawn and answered `timeout` (nothing was done); one it started and did not finish is answered `outcome_unknown`. Every approve, reject, kill, EXPLAIN and auto-accept change is logged twice: the attempt (op, job id or target, who) before the hand-over, and its outcome (`ok` or the code) after it.
+- On which thread: every store and runner call of the door runs on the scheduler's own event loop (the thread on which the page's routes run), handed over with `loop.call_soon_threadsafe`, one call at a time for the whole door (a request that cannot have its turn within its own ten seconds is answered `busy`), and waited for with a time limit; each store transition holds the store's lock, but a check of the door and the change it guards (the digest compared with the record, then the approval) are two calls, so this is what keeps the page's changes from falling between them. The one exception is EXPLAIN, which blocks on the database and only reads the store (`Runner.explain`: one `Store.find`, then the backend): it runs in a thread of its own, at most four at a time, for at most 60 seconds. A request the loop has not started within its limit is withdrawn and answered `timeout` (nothing was done); one it started and did not finish is answered `outcome_unknown`. Every approve, reject, kill, EXPLAIN and auto-accept change is logged twice: the attempt (op, job id or target, who) before the hand-over, and its outcome (`ok` or the code) after it.
 
 The requests (`op`; every listed field is required, nothing else is taken; a job id must be `(pg|sr|mg|job)_[0-9a-f]{8}` before it is used for anything; `by` is a label `web-` followed by 1 to 12 digits; a target must be a configured one):
 
@@ -50,6 +50,8 @@ from dataclasses import dataclass
 
 from social_data_pipeline.control import framing
 
+from .store import JOB_ID
+
 log = logging.getLogger(__name__)
 
 PROTOCOL = 1
@@ -86,7 +88,6 @@ STATS_DEPTH_MAX = 64
 # The largest uncompressed size of the first row group of a Parquet file that is previewed.
 PARQUET_ROW_GROUP_MAX = 64 * 1024 * 1024
 
-JOB_ID = re.compile(r"(pg|sr|mg|job)_[0-9a-f]{8}")
 BY_LABEL = re.compile(r"web-[0-9]{1,12}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 PHASES = ("pending", "approved", "running", "history")

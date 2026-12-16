@@ -764,7 +764,7 @@ class TestApprove:
         assert opened.code({"op": "reject", "job_id": JOB_ID, "reason": "", "by": "web-1"}) == "not_pending"
 
     def test_two_approvals_at_once_approve_once(self, opened):
-        """Bug class: two approvals that meet both moving the job (the store's transitions take no lock), so the second one fails half-way or the job is claimed twice."""
+        """Bug class: two approvals that meet both moving the job, so the second one fails half-way or the job is claimed twice."""
         opened.submit()
         digest = self._digest(opened)
         gate = threading.Event()

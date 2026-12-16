@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -115,7 +116,7 @@ def _runner_with_fake_backends(tmp_path):
 
 def _job(target="warehouse", backend="postgres", **overrides) -> Job:
     base = dict(
-        job_id=f"{backend[:2]}_{target}_test",
+        job_id=f"job_{zlib.crc32(f'{backend}:{target}'.encode()):08x}",
         target=target,
         backend=backend,
         sql="SELECT 1",
@@ -468,14 +469,14 @@ class TestAutoApproveEligible:
         runner.auto_accept.set_target("warehouse", enabled=True, limit=2)
 
         # Pre-populate one running job for warehouse.
-        running_job = _job(job_id="pg_running1")
+        running_job = _job(job_id="pg_0000a001")
         store.submit(running_job)
         store.approve(running_job.job_id)
         store.claim_approved()
         # Now there's exactly one running job.
 
         for i in range(3):
-            j = _job(job_id=f"pg_pend_{i}")
+            j = _job(job_id=f"pg_0000b00{i}")
             store.submit(j)
             time.sleep(0.01)
 
@@ -489,7 +490,7 @@ class TestAutoApproveEligible:
         runner, store, _ = _runner_with_fake_backends(tmp_path)
         runner.auto_accept.set_target("warehouse", enabled=False, limit=5)
 
-        store.submit(_job(job_id="pg_x"))
+        store.submit(_job(job_id="pg_0000c001"))
         n = runner._auto_approve_eligible()
 
         assert n == 0
@@ -501,17 +502,17 @@ class TestAutoApproveEligible:
         runner, store, _ = _runner_with_fake_backends(tmp_path)
         runner.auto_accept.set_target("warehouse", enabled=True, limit=5)
 
-        store.submit(_job(job_id="pg_a", target="warehouse", backend="postgres"))
+        store.submit(_job(job_id="pg_0000d001", target="warehouse", backend="postgres"))
         time.sleep(0.01)
-        store.submit(_job(job_id="sr_b", target="olap", backend="starrocks"))
+        store.submit(_job(job_id="sr_0000d002", target="olap", backend="starrocks"))
 
         n = runner._auto_approve_eligible()
 
         assert n == 1
         approved_ids = {p.stem for p in store.approved.glob("*.json")}
-        assert approved_ids == {"pg_a"}
+        assert approved_ids == {"pg_0000d001"}
         pending_ids = {p.stem for p in store.pending.glob("*.json")}
-        assert pending_ids == {"sr_b"}
+        assert pending_ids == {"sr_0000d002"}
 
     def test_race_with_manual_approve_swallows_keyerror(self, tmp_path, monkeypatch):
         # Simulate the race: auto-accept reads pending list; before it
@@ -521,9 +522,9 @@ class TestAutoApproveEligible:
         runner, store, _ = _runner_with_fake_backends(tmp_path)
         runner.auto_accept.set_target("warehouse", enabled=True, limit=2)
 
-        store.submit(_job(job_id="pg_doomed"))
+        store.submit(_job(job_id="pg_0000e001"))
         time.sleep(0.01)
-        store.submit(_job(job_id="pg_survivor"))
+        store.submit(_job(job_id="pg_0000e002"))
 
         original_approve = store.approve
         calls = {"n": 0}

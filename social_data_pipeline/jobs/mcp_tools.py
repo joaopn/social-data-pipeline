@@ -362,18 +362,22 @@ def _register_cancel_tool(mcp: MCPServer, store: Store) -> None:
         if not located:
             return {"job_id": job_id, "status": "unknown", "error": "job not found"}
         phase, _ = located
-        if phase != "pending":
-            return {
-                "job_id": job_id,
-                "status": phase,
-                "error": (
-                    f"cannot cancel via MCP — job is in phase {phase!r}. "
-                    "Only 'pending' jobs can be cancelled via MCP; running "
-                    "jobs must be killed from the web UI."
-                ),
-            }
-        job = store.cancel_pending(job_id)
-        return _job_to_status(job, phase="history")
+        if phase == "pending":
+            try:
+                return _job_to_status(store.cancel_pending(job_id), phase="history")
+            except KeyError:
+                # Approved or rejected meanwhile: answered with the phase it is in now.
+                located = store.find(job_id)
+                phase = located[0] if located else "unknown"
+        return {
+            "job_id": job_id,
+            "status": phase,
+            "error": (
+                f"cannot cancel via MCP — job is in phase {phase!r}. "
+                "Only 'pending' jobs can be cancelled via MCP; running "
+                "jobs must be killed from the web UI."
+            ),
+        }
 
 
 # ----------------------------------------------------------------------------

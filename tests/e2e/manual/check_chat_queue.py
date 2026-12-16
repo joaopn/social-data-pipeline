@@ -366,6 +366,7 @@ def check_results(d, address, secret):
         "store = Store('/data/jobs')\n"
         f"for job_id, mark in (({DONE_ID!r}, 'assistant'), ({PLAIN_ID!r}, ''), ({LINKED_ID!r}, 'assistant')):\n"
         f"    job = Job(job_id=job_id, target={TARGET!r}, backend='postgres', sql='SELECT 3', output_filename='out.csv', overwrite=False, submitted_at=time.time(), status='running', started_at=time.time(), submitted_by=mark)\n"
+        "    store.update_running(job)\n"
         "    job.result_path = '/data/jobs'\n"
         "    store.complete(job)\n"
         "print('ok')\n"

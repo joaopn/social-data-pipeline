@@ -8,13 +8,14 @@ Layout (under <jobs_dir>):
   results/               — output files (folder per job)
 
 Every transition is an atomic rename across sibling directories on the same
-filesystem. There is never more than one writer per file per phase.
+filesystem, made under one lock of the store, so two transitions of one job never both win.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import tempfile
 import threading
@@ -36,6 +37,9 @@ Status = Literal[
 
 
 TERMINAL_STATUSES: frozenset[str] = frozenset({"done", "failed", "rejected", "cancelled"})
+
+# The pattern of the ids `Store.new_job_id` makes; the store builds a path only from an id that matches it whole.
+JOB_ID = re.compile(r"(pg|sr|mg|job)_[0-9a-f]{8}")
 
 
 @dataclass
@@ -110,7 +114,7 @@ def _is_submitted_by(value: Any) -> bool:
 
 
 class Store:
-    """Filesystem-backed job store. Thread-safe via file-level atomicity."""
+    """Filesystem-backed job store. Thread-safe: every phase transition holds `_lock`, and each file write is atomic."""
 
     def __init__(self, jobs_dir: Path):
         self.root = Path(jobs_dir)
@@ -120,6 +124,7 @@ class Store:
         self.results = self.root / "results"
         self.history = self.root / "history.jsonl"
         self._history_lock = threading.Lock()
+        self._lock = threading.RLock()
         for d in (self.pending, self.approved, self.running, self.results):
             d.mkdir(parents=True, exist_ok=True)
         self.history.touch(exist_ok=True)
@@ -145,78 +150,92 @@ class Store:
     # transitions
 
     def approve(self, job_id: str, *, by: str | None = None) -> Job:
-        job = self._require(self.pending, job_id)
-        if by is not None:
-            job.acted_by = {**job.acted_by, "approved": by}
-        job.status = "approved"
-        job.approved_at = time.time()
-        self._move(self.pending, self.approved, job)
-        return job
+        with self._lock:
+            job = self._require(self.pending, job_id)
+            if by is not None:
+                job.acted_by = {**job.acted_by, "approved": by}
+            job.status = "approved"
+            job.approved_at = time.time()
+            self._move(self.pending, self.approved, job)
+            return job
 
     def reject(self, job_id: str, reason: str | None = None, *, by: str | None = None) -> Job:
-        job = self._require(self.pending, job_id)
-        if by is not None:
-            job.acted_by = {**job.acted_by, "rejected": by}
-        job.status = "rejected"
-        job.reject_reason = reason
-        job.finished_at = time.time()
-        self._retire(self.pending, job)
-        return job
+        with self._lock:
+            job = self._require(self.pending, job_id)
+            if by is not None:
+                job.acted_by = {**job.acted_by, "rejected": by}
+            job.status = "rejected"
+            job.reject_reason = reason
+            job.finished_at = time.time()
+            self._retire(self.pending, job)
+            return job
 
     def cancel_pending(self, job_id: str) -> Job:
         """Agent-initiated cancel of a pending job (pre-approval)."""
-        job = self._require(self.pending, job_id)
-        job.status = "cancelled"
-        job.finished_at = time.time()
-        self._retire(self.pending, job)
-        return job
+        with self._lock:
+            job = self._require(self.pending, job_id)
+            job.status = "cancelled"
+            job.finished_at = time.time()
+            self._retire(self.pending, job)
+            return job
 
     def claim_approved(self) -> Job | None:
-        """Pop the oldest approved job, move to running/. Returns None if empty."""
-        files = sorted(self.approved.glob("*.json"), key=lambda p: p.stat().st_mtime)
-        for p in files:
-            try:
-                job = Job.from_dict(json.loads(p.read_text()))
-            except (FileNotFoundError, json.JSONDecodeError):
-                continue
-            job.status = "running"
-            job.started_at = time.time()
-            dst = self.running / p.name
-            # Write updated body, then rename from approved → running atomically.
-            self._write_json(p, job.to_dict())
-            try:
-                os.rename(p, dst)
-            except FileNotFoundError:
-                continue
-            return job
-        return None
+        """Pop the oldest approved job, move to running/. Returns None if empty.
+
+        The job's id is taken from the file's body; a file whose body names no id of the scheduler's pattern, or another id than its file name, is passed over, so every later transition finds the job by its id."""
+        with self._lock:
+            files = sorted(self.approved.glob("*.json"), key=lambda p: p.stat().st_mtime)
+            for p in files:
+                try:
+                    job = Job.from_dict(json.loads(p.read_text()))
+                except (FileNotFoundError, json.JSONDecodeError):
+                    continue
+                if not isinstance(job.job_id, str) or JOB_ID.fullmatch(job.job_id) is None or p.name != f"{job.job_id}.json":
+                    continue
+                job.status = "running"
+                job.started_at = time.time()
+                dst = self.running / p.name
+                # Write updated body, then rename from approved → running atomically.
+                self._write_json(p, job.to_dict())
+                try:
+                    os.rename(p, dst)
+                except FileNotFoundError:
+                    continue
+                return job
+            return None
 
     def update_running(self, job: Job) -> None:
         """Persist an update for a running job (e.g., backend_pid after start)."""
-        self._write_json(self.running / f"{job.job_id}.json", job.to_dict())
+        with self._lock:
+            self._write_json(self._path(self.running, job.job_id), job.to_dict())
 
     def complete(self, job: Job) -> None:
-        job.status = "done"
-        job.finished_at = time.time()
-        self._retire(self.running, job)
+        with self._lock:
+            job.status = "done"
+            job.finished_at = time.time()
+            self._retire(self.running, job)
 
     def fail(self, job: Job, error: str) -> None:
-        job.status = "failed"
-        job.error = error
-        job.finished_at = time.time()
-        self._retire(self.running, job)
+        with self._lock:
+            job.status = "failed"
+            job.error = error
+            job.finished_at = time.time()
+            self._retire(self.running, job)
 
     def mark_cancelled(self, job: Job, reason: str = "cancelled by user") -> None:
-        job.status = "cancelled"
-        job.error = reason
-        job.finished_at = time.time()
-        self._retire(self.running, job)
+        with self._lock:
+            job.status = "cancelled"
+            job.error = reason
+            job.finished_at = time.time()
+            self._retire(self.running, job)
 
     # ------------------------------------------------------------------
     # lookup
 
     def find(self, job_id: str) -> tuple[str, Job] | None:
-        """Locate a job across pending/approved/running + history. Returns (phase, job)."""
+        """Locate a job across pending/approved/running + history. Returns (phase, job), or None also for an id that does not match `JOB_ID` whole."""
+        if not isinstance(job_id, str) or JOB_ID.fullmatch(job_id) is None:
+            return None
         for phase, d in (("pending", self.pending), ("approved", self.approved), ("running", self.running)):
             p = d / f"{job_id}.json"
             if p.exists():
@@ -266,31 +285,52 @@ class Store:
     # result folders
 
     def job_result_dir(self, job_id: str) -> Path:
+        """The result folder of the job `job_id`. Raises KeyError for an id that does not match `JOB_ID` whole."""
+        self._check_id(job_id)
         return self.results / job_id
 
     # ------------------------------------------------------------------
     # internals
 
+    @staticmethod
+    def _check_id(job_id: Any) -> None:
+        if not isinstance(job_id, str) or JOB_ID.fullmatch(job_id) is None:
+            raise KeyError(f"not a job id: {job_id!r}")
+
+    def _path(self, phase_dir: Path, job_id: str) -> Path:
+        self._check_id(job_id)
+        return phase_dir / f"{job_id}.json"
+
     def _require(self, phase_dir: Path, job_id: str) -> Job:
-        p = phase_dir / f"{job_id}.json"
-        if not p.exists():
-            raise KeyError(f"job {job_id} not in {phase_dir.name}")
-        return Job.from_dict(json.loads(p.read_text()))
+        p = self._path(phase_dir, job_id)
+        try:
+            job = Job.from_dict(json.loads(p.read_text()))
+        except FileNotFoundError:
+            raise KeyError(f"job {job_id} not in {phase_dir.name}") from None
+        # A record naming another id (a hand-edited one) would make the transition write or remove that other job's file.
+        if job.job_id != job_id:
+            raise KeyError(f"the record of {job_id} names another job")
+        return job
 
     def _move(self, src_dir: Path, dst_dir: Path, job: Job) -> None:
-        src = src_dir / f"{job.job_id}.json"
-        dst = dst_dir / f"{job.job_id}.json"
-        self._write_json(src, job.to_dict())
-        os.rename(src, dst)
+        src = self._path(src_dir, job.job_id)
+        dst = self._path(dst_dir, job.job_id)
+        try:
+            self._write_json(src, job.to_dict())
+            os.rename(src, dst)
+        except FileNotFoundError:
+            raise KeyError(f"job {job.job_id} not in {src_dir.name}") from None
 
     def _retire(self, src_dir: Path, job: Job) -> None:
-        src = src_dir / f"{job.job_id}.json"
+        src = self._path(src_dir, job.job_id)
+        # A job no longer in its phase was moved by another transition: that one won, nothing is written to history.
+        if not src.exists():
+            raise KeyError(f"job {job.job_id} not in {src_dir.name}")
         self._append_history(job)
-        if src.exists():
-            try:
-                os.unlink(src)
-            except FileNotFoundError:
-                pass
+        try:
+            os.unlink(src)
+        except FileNotFoundError:
+            pass
 
     def _append_history(self, job: Job) -> None:
         line = json.dumps(job.to_dict(), separators=(",", ":")) + "\n"

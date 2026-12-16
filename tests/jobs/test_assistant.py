@@ -36,8 +36,10 @@ def make_job(job_id=OWN, mark="assistant", **fields):
 
 
 def finished(store, job_id, mark="assistant", status="done", **fields):
-    """A job retired into the history with the store's own code."""
-    job = make_job(job_id, mark, status="running", started_at=time.time(), **fields)
+    """A job retired into the history through the store's own transitions."""
+    store.submit(make_job(job_id, mark, **fields))
+    store.approve(job_id)
+    job = store.claim_approved()
     if status == "done":
         store.complete(job)
     else:

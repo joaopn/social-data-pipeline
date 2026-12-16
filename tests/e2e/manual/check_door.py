@@ -251,11 +251,12 @@ def check_preview(deployment):
         "store = Store('/data/jobs')\n"
         f"for job_id in ({DONE_ID!r}, {LINKED_ID!r}):\n"
         f"    job = Job(job_id=job_id, target={TARGET!r}, backend='postgres', sql='SELECT 3', output_filename='out.csv', overwrite=False, submitted_at=time.time(), status='running', started_at=time.time())\n"
+        "    store.update_running(job)\n"
         "    job.result_path = '/data/jobs'\n"
         "    store.complete(job)\n"
         "print('ok')\n"
     )
-    check(deployment.in_container(code).strip() == "ok", "two finished job records written with the store's own code (Store.complete) inside the container")
+    check(deployment.in_container(code).strip() == "ok", "two finished job records written with the store's own code (Store.update_running, then Store.complete) inside the container")
     done_folder = deployment.jobs / "results" / DONE_ID
     done_folder.mkdir()
     (done_folder / "out.csv").write_text("name,count\nalpha,1\nbeta,2\n")

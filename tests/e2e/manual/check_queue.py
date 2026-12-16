@@ -294,6 +294,7 @@ def check_results(deployment, page, seen):
         "store = Store('/data/jobs')\n"
         f"for job_id in ({DONE_ID!r}, {LINKED_ID!r}):\n"
         f"    job = Job(job_id=job_id, target={TARGET!r}, backend='postgres', sql='SELECT 3', output_filename='out.csv', overwrite=False, submitted_at=time.time(), status='running', started_at=time.time())\n"
+        "    store.update_running(job)\n"
         "    store.complete(job)\n"
         "print('ok')\n"
     )

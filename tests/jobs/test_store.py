@@ -12,6 +12,7 @@ These tests cover transitions, lookup, listing, and history retrieval.
 from __future__ import annotations
 
 import json
+import threading
 import time
 
 import pytest
@@ -106,8 +107,8 @@ class TestHappyPath:
     def test_claim_approved_picks_oldest(self, store, monkeypatch):
         # Submit + approve in deterministic order. claim_approved sorts by
         # mtime, so we control mtime explicitly.
-        old = _job("pg_old00001")
-        new = _job("pg_new00002")
+        old = _job("pg_0d000001")
+        new = _job("pg_0e000002")
         store.submit(old)
         store.approve(old.job_id)
         store.submit(new)
@@ -209,15 +210,44 @@ class TestTerminalTransitions:
 class TestErrorPaths:
     def test_approve_missing_job(self, store):
         with pytest.raises(KeyError):
-            store.approve("does_not_exist")
+            store.approve("pg_00000000")
 
     def test_reject_missing_job(self, store):
         with pytest.raises(KeyError):
-            store.reject("does_not_exist")
+            store.reject("pg_00000000")
 
     def test_cancel_pending_missing_job(self, store):
         with pytest.raises(KeyError):
-            store.cancel_pending("does_not_exist")
+            store.cancel_pending("pg_00000000")
+
+
+class TestRaces:
+    def test_an_approve_and_a_reject_that_meet_leave_one_outcome(self, store):
+        """Bug class: two transitions of one pending job both winning, so the job runs while History says rejected."""
+        for n in range(20):
+            job_id = f"pg_{n:08x}"
+            store.submit(_job(job_id))
+            barrier = threading.Barrier(2)
+            unexpected = []
+
+            def act(change, job_id=job_id, barrier=barrier, unexpected=unexpected):
+                barrier.wait()
+                try:
+                    change(job_id)
+                except KeyError:
+                    pass
+                except Exception as error:
+                    unexpected.append(error)
+
+            threads = [threading.Thread(target=act, args=(change,)) for change in (store.approve, store.reject)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+            assert unexpected == []
+            lines = [line for line in store.history.read_text().splitlines() if json.loads(line)["job_id"] == job_id]
+            places = [(store.pending / f"{job_id}.json").exists(), (store.approved / f"{job_id}.json").exists(), bool(lines)]
+            assert places.count(True) == 1 and not places[0] and len(lines) <= 1
 
 
 # ── lookup ──────────────────────────────────────────────────────────────────
@@ -257,7 +287,14 @@ class TestFind:
         assert found.status == "done"
 
     def test_find_not_found(self, store):
-        assert store.find("missing") is None
+        assert store.find("pg_00000000") is None
+
+    def test_an_id_that_is_a_path_is_not_found(self, store):
+        """Bug class: a caller's id joined into a path, so `query_status("../approved/<id>")` reached a job of another phase."""
+        j = _job()
+        store.submit(j)
+        store.approve(j.job_id)
+        assert store.find(f"../approved/{j.job_id}") is None
 
 
 # ── listing ─────────────────────────────────────────────────────────────────

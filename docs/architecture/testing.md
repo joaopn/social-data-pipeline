@@ -186,7 +186,7 @@ The scheduler's database drivers and FastAPI are replaced by stand-ins (`tests/j
 | `test_db_reset.py` | `db reset --db`: every config file byte-identical afterwards, `.ro_credentials` never deleted, compose down limited to that database and its MCP profile |
 | `test_mcp_credential_precheck.py` | `db setup-mcp` refusing to write `mcp.yaml` when an enabled database under auth has no `.ro_credentials`, naming every missing file |
 | `test_mount_sync.py` | The mount-coherence helpers behind the `source add` warning and the `run` check of a live container's mounts |
-| `test_recover_password.py` | `db recover-password --regenerate-ro` and keeping the read-only password on a re-setup |
+| `test_recover_password.py` | `db recover-password`: no trust rule written for PostgreSQL and no password on a command line, StarRocks's auth-off server unpublished and its `fe.local.conf` restored and the server restarted after a failure, `--regenerate-ro`; and keeping the read-only password on a re-setup |
 | `test_status_display.py` | `db status` and `source status` display fixes: no source-blind fallback, lines per configured database |
 | `test_status_golden.py` | Golden files (`golden/`) for the whole text and exit code of `db status`, `db verify`, `source list`, `source status` and `source error-logs`; regenerate with `SDP_REGENERATE_GOLDEN=1` after an intended change of the text |
 | `test_status_data.py` | The getters behind those commands: they print nothing, return JSON-serialisable data that prints the golden text, carry no secret |

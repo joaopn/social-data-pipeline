@@ -101,7 +101,7 @@ def test_recover_password_with_regenerate_ro_writes_cred_files(monkeypatch, tmp_
     monkeypatch.setattr(sdp, "ROOT", tmp_path)
     monkeypatch.setattr(sdp, "CONFIG_DIR", tmp_path / "config")
     (tmp_path / "config" / "postgres").mkdir(parents=True)
-    # pg_hba.local.conf must exist for the recovery flow not to bail out.
+    # Recovery leaves pg_hba.local.conf alone; it is written here as setup writes it.
     (tmp_path / "config" / "postgres" / "pg_hba.local.conf").write_text(
         "host all all 0.0.0.0/0 scram-sha-256\n"
     )
@@ -178,6 +178,113 @@ def test_recover_password_without_regenerate_ro_does_not_touch_cred(monkeypatch,
 
     assert rc == 0
     assert (pg_path / ".ro_credentials").read_text() == "preserved-ro-pw\n"
+
+
+def test_postgres_recovery_writes_no_trust_rule_and_no_password_in_argv(monkeypatch, tmp_path):
+    """Bug class: recovery that opens the published port to anyone, or shows the new password in the host's process list. PostgreSQL recovery sets the password over the local socket: `pg_hba.local.conf` is never rewritten (not even during the run), and the password reaches psql only through the exec's environment."""
+    monkeypatch.setattr(sdp, "ROOT", tmp_path)
+    monkeypatch.setattr(sdp, "CONFIG_DIR", tmp_path / "config")
+    hba = tmp_path / "config" / "postgres" / "pg_hba.local.conf"
+    hba.parent.mkdir(parents=True)
+    original = b"local all all trust\nhost all all 0.0.0.0/0 scram-sha-256\n"
+    hba.write_bytes(original)
+    monkeypatch.setattr(sdp, "load_env", lambda: {"PGDATA_PATH": str(tmp_path), "POSTGRES_PORT": "55432", "DB_NAME": "datasets"})
+    monkeypatch.setattr(sdp, "_needs_admin_password", lambda: True)
+    monkeypatch.setattr(sdp, "_get_configured_db_services", lambda: ["postgres"])
+    monkeypatch.setattr(sdp, "_load_db_yaml", lambda name: {"auth": True})
+    monkeypatch.setattr("sdp.getpass", lambda prompt="": "made-up-new-pw")
+    calls, seen_hba = [], []
+
+    def record(argv, kwargs):
+        calls.append((list(argv), kwargs))
+        seen_hba.append(hba.read_bytes())
+        return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(sdp, "docker_compose", lambda *a: record(["docker", "compose", *a], {}))
+    monkeypatch.setattr(subprocess, "run", lambda argv, **kw: record(argv, kw))
+
+    assert sdp.cmd_db_recover_password(type("A", (), {"regenerate_ro": False})()) == 0
+
+    assert hba.read_bytes() == original and set(seen_hba) == {original}
+    assert not (hba.parent / "pg_hba.local.conf.recovery_bak").exists()
+    assert not any("made-up-new-pw" in " ".join(argv) for argv, _ in calls)
+    alter = [(argv, kw) for argv, kw in calls if "ALTER USER postgres" in (kw.get("input") or "")]
+    assert len(alter) == 1
+    argv, kw = alter[0]
+    assert argv[argv.index("-e") + 1] == "SDP_NEW_PASSWORD" and kw["env"]["SDP_NEW_PASSWORD"] == "made-up-new-pw"
+    # The entrypoint re-sets the password at start, so recovery ends with the container recreated.
+    assert [argv for argv, _ in calls if argv[:2] == ["docker", "compose"] and "--profile" in argv][-2:] == [
+        ["docker", "compose", "--profile", "postgres", "down", "--timeout", "30"],
+        ["docker", "compose", "--profile", "postgres", "up", "-d"],
+    ]
+
+
+def test_starrocks_recovery_failure_restores_conf_and_restarts_with_auth(monkeypatch, tmp_path):
+    """Bug class: a failed recovery that leaves StarRocks running with auth checks off, or serving them on a published port. The auth-off server is a one-off `run` (no published ports) reached on its own port 9030, the password is escaped as the entrypoint escapes it, and after a failed ALTER the original `fe.local.conf` is back, byte for byte, before the auth-off container is stopped and removed (so an interrupted stop cannot leave auth checks off), and StarRocks is started on it."""
+    monkeypatch.setattr(sdp, "ROOT", tmp_path)
+    monkeypatch.setattr(sdp, "CONFIG_DIR", tmp_path / "config")
+    fe_conf = tmp_path / "config" / "starrocks" / "fe.local.conf"
+    fe_conf.parent.mkdir(parents=True)
+    original = b"sys_log_level = INFO\n"
+    fe_conf.write_bytes(original)
+    monkeypatch.setattr(sdp, "load_env", lambda: {"STARROCKS_PORT": "59030", "STARROCKS_DATA_PATH": str(tmp_path)})
+    monkeypatch.setattr(sdp, "_needs_admin_password", lambda: True)
+    monkeypatch.setattr(sdp, "_get_configured_db_services", lambda: ["starrocks"])
+    monkeypatch.setattr(sdp, "_load_db_yaml", lambda name: {"auth": True})
+    monkeypatch.setattr("sdp.getpass", lambda prompt="": "made\\up'pw")
+    monkeypatch.setattr("time.sleep", lambda seconds: None)
+    compose, alters, events = [], [], []
+
+    def compose_call(*args):
+        compose.append((args, b"enable_auth_check = false" in fe_conf.read_bytes()))
+        events.append((args[2], compose[-1][1]))
+        return subprocess.CompletedProcess(args, 0)
+
+    def run(argv, **kw):
+        if argv[:2] in (["docker", "stop"], ["docker", "rm"]) and "sdp-starrocks-recovery" in argv:
+            events.append((argv[1], b"enable_auth_check = false" in fe_conf.read_bytes()))
+        if argv[:2] == ["docker", "inspect"]:
+            return subprocess.CompletedProcess(argv, 0, stdout="running healthy\n", stderr="")
+        if "ALTER USER root" in " ".join(argv) + (kw.get("input") or ""):
+            alters.append((list(argv), kw.get("input")))
+            return subprocess.CompletedProcess(argv, 1, stdout="", stderr="")
+        return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(sdp, "docker_compose", compose_call)
+    monkeypatch.setattr(subprocess, "run", run)
+
+    assert sdp.cmd_db_recover_password(type("A", (), {"regenerate_ro": False})()) == 1
+
+    assert fe_conf.read_bytes() == original
+    assert not (fe_conf.parent / "fe.local.conf.recovery_bak").exists()
+    assert [args for args, auth_off in compose if auth_off] == [("--profile", "starrocks", "run", "-d", "--no-deps", "--name", "sdp-starrocks-recovery", "starrocks")]
+    assert compose[-1] == (("--profile", "starrocks", "up", "-d"), False)
+    assert events[-3:] == [("stop", False), ("rm", False), ("up", False)]
+    (argv, sql), = alters
+    assert argv[argv.index("-P") + 1] == "9030" and "made\\\\up''pw" in sql
+
+
+def test_starrocks_recovery_repairs_a_conf_left_by_a_killed_run(monkeypatch, tmp_path):
+    """Bug class: a killed recovery that leaves auth checks off for every later start, or a repair that throws away what was edited since. Recovery removes only the auth-off block a killed run appended, keeps a later edit of `fe.local.conf`, and deletes the stale backup instead of restoring it."""
+    monkeypatch.setattr(sdp, "ROOT", tmp_path)
+    monkeypatch.setattr(sdp, "CONFIG_DIR", tmp_path / "config")
+    fe_conf = tmp_path / "config" / "starrocks" / "fe.local.conf"
+    fe_conf.parent.mkdir(parents=True)
+    (fe_conf.parent / "fe.local.conf.recovery_bak").write_text("sys_log_level = INFO\n")
+    fe_conf.write_text("sys_log_level = INFO\n\n# TEMPORARY — auth bypass for password recovery\nenable_auth_check = false\nqe_max_connection = 512\n")
+    monkeypatch.setattr(sdp, "load_env", lambda: {"STARROCKS_PORT": "59030", "STARROCKS_DATA_PATH": str(tmp_path)})
+    monkeypatch.setattr(sdp, "_needs_admin_password", lambda: True)
+    monkeypatch.setattr(sdp, "_get_configured_db_services", lambda: ["starrocks"])
+    monkeypatch.setattr(sdp, "_load_db_yaml", lambda name: {"auth": True})
+    monkeypatch.setattr("sdp.getpass", lambda prompt="": "made-up-pw")
+    monkeypatch.setattr("time.sleep", lambda seconds: None)
+    monkeypatch.setattr(sdp, "docker_compose", lambda *a: subprocess.CompletedProcess(a, 0))
+    monkeypatch.setattr(subprocess, "run", lambda argv, **kw: subprocess.CompletedProcess(argv, 0, stdout="running healthy\n" if argv[:2] == ["docker", "inspect"] else "", stderr=""))
+
+    assert sdp.cmd_db_recover_password(type("A", (), {"regenerate_ro": False})()) == 0
+
+    assert fe_conf.read_text() == "sys_log_level = INFO\nqe_max_connection = 512\n"
+    assert not (fe_conf.parent / "fe.local.conf.recovery_bak").exists()
 
 
 # ── mongo recovery container config alignment ──────────────────────────────

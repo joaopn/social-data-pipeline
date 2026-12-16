@@ -107,9 +107,9 @@ Every guard checks the read-only user name first: no name means you chose not to
 
 | Database | How |
 |----------|-----|
-| PostgreSQL | Backs up `config/postgres/pg_hba.local.conf`, restarts PostgreSQL with trust auth, sets the new password, and restores the original `pg_hba.local.conf` |
+| PostgreSQL | Starts PostgreSQL if it is not running, sets the new password over the container's local socket (the one connection `pg_hba.local.conf` trusts; no rule is changed and the password never appears on a command line), and recreates the container so it starts with the new password. If the socket login fails, because `pg_hba.local.conf` lost its `local all all trust` line, it stops and names the file |
 | MongoDB | Stops MongoDB, starts it without auth temporarily (in a throwaway `sdp-mongo-recovery` container), and sets the new admin password |
-| StarRocks | The analogue of PostgreSQL's trust-auth swap. It stops StarRocks, backs up `config/starrocks/fe.local.conf`, appends `enable_auth_check = false` to it, starts StarRocks with auth checks disabled, sets the new root password, and restores the normal `fe.local.conf` |
+| StarRocks | Stops StarRocks, backs up `config/starrocks/fe.local.conf` and appends `enable_auth_check = false` to it, starts StarRocks with auth checks disabled in a throwaway `sdp-starrocks-recovery` container that publishes no port, and sets the new root password (and syncs the read-only user) inside it. When it ends, failures and a Ctrl-C included, it restores the original `fe.local.conf` first, then removes that container and starts StarRocks with auth checks on. A second Ctrl-C can stop it before that restart, and a process killed outright (a closed terminal, SIGTERM) can leave the auth-off lines in `fe.local.conf` and a stale `fe.local.conf.recovery_bak`; the next `recover-password` removes the auth-off block it appended, so later edits of the conf stay, and deletes the stale backup before it starts |
 
 With `--regenerate-ro` it also writes a fresh `.ro_credentials` for each database, which the entrypoints apply on the same restart; MCP servers pick it up when they restart. `python sdp.py db unsetup --db <db>` removes that database's `.ro_credentials` along with its keys in `.env`, its config files and its data.
 

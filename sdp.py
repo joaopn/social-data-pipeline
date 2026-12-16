@@ -2929,6 +2929,7 @@ DB_GENERATED_FILES = [
     "config/postgres/pg_hba.local.conf",
     "config/starrocks/fe.local.conf",
     "config/starrocks/be.local.conf",
+    "config/starrocks/fe.local.conf.recovery_bak",
     "docker-compose.override.yml",
     ".env",
 ]
@@ -2962,6 +2963,7 @@ def _unsetup_single_db(db_name, env, confirm=None):
         "starrocks": [
             "config/db/starrocks.yaml",
             "config/starrocks/fe.local.conf",
+            "config/starrocks/fe.local.conf.recovery_bak",
             "config/starrocks/be.local.conf",
         ],
     }
@@ -3736,8 +3738,17 @@ def do_db_reset(*, db, _confirm=None):
 # sdp db recover-password
 # ============================================================================
 
+# The block StarRocks recovery appends to fe.local.conf while auth checks are off.
+_SR_AUTH_OFF_BLOCK = "# TEMPORARY — auth bypass for password recovery\nenable_auth_check = false\n"
+
+
+def _sr_sql_escape(value):
+    """Escape a value for a single-quoted StarRocks string literal: backslash first, then the quote (as the StarRocks entrypoint does)."""
+    return value.replace("\\", "\\\\").replace("'", "''")
+
+
 def cmd_db_recover_password(args):
-    """Reset database admin password by temporarily using trust auth.
+    """Reset the database admin password without the old one: over the local socket for PostgreSQL, through a container without auth for MongoDB and StarRocks.
 
     With `--regenerate-ro`, also writes a fresh `.ro_credentials` per DB
     before each branch's final restart. The DB entrypoint syncs the RO
@@ -3756,8 +3767,8 @@ def cmd_db_recover_password(args):
     print("  Social Data Pipeline - Password Recovery")
     print("  ========================================")
     print()
-    print("  This will temporarily restart PostgreSQL with trust auth,")
-    print("  set a new admin password, and restore scram-sha-256 auth.")
+    print("  This will set a new admin password for each database with auth")
+    print("  and restart it with the new password.")
     if regenerate_ro:
         print("  --regenerate-ro: also rewriting .ro_credentials with a fresh password.")
     print()
@@ -3788,42 +3799,17 @@ def cmd_db_recover_password(args):
         pg_config = _load_db_yaml("postgres")
         if pg_config.get("auth"):
             print("\n  Recovering PostgreSQL password...")
-
-            pg_hba_local = CONFIG_DIR / "postgres" / "pg_hba.local.conf"
-            pg_hba_backup = CONFIG_DIR / "postgres" / "pg_hba.local.conf.recovery_bak"
-
-            if not pg_hba_local.exists():
-                print("  Error: pg_hba.local.conf not found. Is auth configured?")
-                return 1
-
-            # Backup current pg_hba and replace with trust-only version
-            shutil.copy2(pg_hba_local, pg_hba_backup)
-            trust_hba = (
-                "# TEMPORARY — trust auth for password recovery\n"
-                "local   all   all   trust\n"
-                "host    all   all   0.0.0.0/0   trust\n"
-            )
-            pg_hba_local.write_text(trust_hba)
-
-            # Restart postgres with trust auth
-            print("  Restarting PostgreSQL with trust auth...")
-            restart_result = docker_compose("--profile", "postgres", "restart")
-            if restart_result.returncode != 0:
-                shutil.copy2(pg_hba_backup, pg_hba_local)
-                pg_hba_backup.unlink(missing_ok=True)
-                print("  Error: trust-auth restart failed; pg_hba restored.")
-                return 1
-
-            # `docker compose restart` returns when the container is in
-            # state 'running' (entrypoint executing), not when PG is
-            # accepting connections. Poll pg_isready until it succeeds —
-            # without this, the next psql ALTER hits "no response" mid-
-            # restart, swallows the failure path, and recover-password
-            # exits in a half-applied state.
             import time
-            print("  Waiting for PostgreSQL to accept connections...")
             port = env.get("POSTGRES_PORT", "5432")
             db_name = env.get("DB_NAME", "datasets")
+
+            # The new password is set over the container's local socket, which both pg_hba files trust; no other rule is ever changed.
+            if "postgres" not in _running_services():
+                print("  Starting PostgreSQL...")
+                docker_compose("--profile", "postgres", "up", "-d")
+
+            # `docker compose up -d` returns when the container is running, not when PG accepts connections; poll pg_isready until it does.
+            print("  Waiting for PostgreSQL to accept connections...")
             deadline = time.time() + 60
             ready = False
             while time.time() < deadline:
@@ -3837,47 +3823,41 @@ def cmd_db_recover_password(args):
                     break
                 time.sleep(2)
             if not ready:
-                shutil.copy2(pg_hba_backup, pg_hba_local)
-                pg_hba_backup.unlink(missing_ok=True)
                 print("  Error: PostgreSQL did not accept connections within 60s.")
                 return 1
 
-            # Set new password (PGPASSWORD env avoids shell interpolation of password).
-            escaped_pw = new_password.replace("'", "''")
-            alter_cmd = f"ALTER USER postgres WITH PASSWORD '{escaped_pw}'"
-            result = subprocess.run(
-                ["docker", "compose", "exec", "-T", "postgres",
-                 "psql", "-U", "postgres", "-p", port, "-c", alter_cmd],
-                cwd=ROOT, capture_output=True, text=True,
-            )
-            if result.returncode != 0:
-                # Fail loud — the previous "restart on error" branch hung
-                # indefinitely under compose because the trust restart had
-                # already left the container in a state that didn't tolerate
-                # a second restart cleanly. Restore pg_hba and return.
-                shutil.copy2(pg_hba_backup, pg_hba_local)
-                pg_hba_backup.unlink(missing_ok=True)
+            # The password reaches psql only through the exec's environment (-e takes the value from ours) and is quoted by psql (:'new_password').
+            psql = ["docker", "compose", "exec", "-T", "-e", "SDP_NEW_PASSWORD", "postgres",
+                    "psql", "-X", "-w", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-p", port]
+            login = subprocess.run(psql + ["-c", "SELECT 1"], cwd=ROOT, capture_output=True, text=True)
+            if login.returncode != 0:
                 print(
-                    "  Error: Failed to set new password.\n"
-                    f"  psql stderr: {result.stderr.strip()}\n"
-                    "  pg_hba restored. Run 'sdp db stop postgres' and 'sdp db start postgres' to return to scram-sha-256."
+                    "  Error: cannot log in to PostgreSQL over its local socket.\n"
+                    f"  psql stderr: {login.stderr.strip()}\n"
+                    "  Recovery needs the line 'local all all trust' in config/postgres/pg_hba.local.conf.\n"
+                    "  Restore it, run 'sdp db stop postgres' and 'sdp db start postgres', then run recovery again."
                 )
                 return 1
-
-            # Restore original pg_hba
-            shutil.copy2(pg_hba_backup, pg_hba_local)
-            pg_hba_backup.unlink(missing_ok=True)
+            result = subprocess.run(
+                psql,
+                input="\\getenv new_password SDP_NEW_PASSWORD\nALTER USER postgres WITH PASSWORD :'new_password';\n",
+                cwd=ROOT, capture_output=True, text=True,
+                env={**os.environ, "SDP_NEW_PASSWORD": new_password},
+            )
+            if result.returncode != 0:
+                print(
+                    "  Error: Failed to set new password.\n"
+                    f"  psql stderr: {result.stderr.strip()}"
+                )
+                return 1
 
             # Rewrite .ro_credentials so the entrypoint's RO sync block
             # picks up the new password on the final restart.
             if new_ro_password and pg_config.get("ro_username"):
                 _regenerate_ro_credentials_for(["postgres"], password=new_ro_password)
 
-            # Down + up -d (was 'restart'; mongo/sr already use this pattern)
-            # so the new POSTGRES_PASSWORD env var is applied via container
-            # recreation rather than an in-place restart that may not pick
-            # up env changes consistently.
-            print("  Restoring scram-sha-256 auth and restarting...")
+            # The entrypoint re-sets the admin password from POSTGRES_PASSWORD at every start, so the container is recreated with the new value.
+            print("  Restarting PostgreSQL...")
             docker_compose("--profile", "postgres", "down", "--timeout", "30")
             docker_compose("--profile", "postgres", "up", "-d")
             print("  PostgreSQL password updated successfully.")
@@ -3976,8 +3956,8 @@ def cmd_db_recover_password(args):
                                capture_output=True)
                 return 1
 
-            # Update password (escape single quotes for JS string literal)
-            escaped_user = mongo_admin_user.replace("'", "\\'")
+            # Update password (escape backslashes and single quotes for JS string literals)
+            escaped_user = mongo_admin_user.replace("\\", "\\\\").replace("'", "\\'")
             escaped_pw = new_password.replace("\\", "\\\\").replace("'", "\\'")
             update_script = (
                 "db = db.getSiblingDB('admin');"
@@ -4015,15 +3995,11 @@ def cmd_db_recover_password(args):
         sr_config = _load_db_yaml("starrocks")
         if sr_config.get("auth"):
             print("\n  Recovering StarRocks password...")
-            print("  This will temporarily restart StarRocks with auth checks disabled,")
-            print("  set a new root password, and restore normal auth.")
+            print("  This will temporarily run StarRocks with auth checks disabled")
+            print("  and no published ports, set a new root password, and restart")
+            print("  StarRocks with normal auth.")
             print()
 
-            # Stop StarRocks
-            print("  Stopping StarRocks...")
-            docker_compose("--profile", "starrocks", "down", "--timeout", "120")
-
-            # Backup fe.local.conf and add enable_auth_check = false
             fe_conf_path = CONFIG_DIR / "starrocks" / "fe.local.conf"
             fe_conf_backup = CONFIG_DIR / "starrocks" / "fe.local.conf.recovery_bak"
 
@@ -4031,72 +4007,107 @@ def cmd_db_recover_password(args):
                 print("  Error: fe.local.conf not found. Is StarRocks configured?")
                 return 1
 
-            shutil.copy2(fe_conf_path, fe_conf_backup)
-            fe_content = fe_conf_path.read_text()
-            fe_content = fe_content.rstrip("\n") + "\n\n# TEMPORARY — auth bypass for password recovery\nenable_auth_check = false\n"
-            fe_conf_path.write_text(fe_content)
-
-            # Start StarRocks with auth disabled
-            print("  Starting StarRocks with auth checks disabled...")
-            docker_compose("--profile", "starrocks", "up", "-d", "--wait")
-
-            # Set new password
-            sr_port = env.get("STARROCKS_PORT", "9030")
-            escaped_pw = new_password.replace("'", "''")
-            alter_cmd = f"ALTER USER root IDENTIFIED BY '{escaped_pw}'"
-            result = subprocess.run(
-                ["docker", "compose", "exec", "starrocks",
-                 "mysql", "-h", "127.0.0.1", "-P", sr_port,
-                 "-u", "root", "--skip-password", "-e", alter_cmd],
-                cwd=ROOT,
-            )
-            if result.returncode != 0:
-                print("  Error: Failed to set new StarRocks password.")
-                # Restore backup
-                shutil.copy2(fe_conf_backup, fe_conf_path)
-                fe_conf_backup.unlink(missing_ok=True)
-                docker_compose("--profile", "starrocks", "down", "--timeout", "120")
+            # Stop StarRocks
+            print("  Stopping StarRocks...")
+            if docker_compose("--profile", "starrocks", "down", "--timeout", "120").returncode != 0:
+                print("  Error: Failed to stop StarRocks; fe.local.conf was not changed.")
+                print("  Run 'python sdp.py db stop starrocks', then run recovery again.")
                 return 1
 
-            # Rewrite .ro_credentials so the inline RO sync below (and the
-            # entrypoint's own sync block on the final restart) both pick up
-            # the new password.
-            if new_ro_password and sr_config.get("ro_username"):
-                _regenerate_ro_credentials_for(["starrocks"], password=new_ro_password)
+            # A killed recovery can leave its auth-off block in fe.local.conf and its backup beside it. Remove only the block, so later edits of the conf survive; the old backup is stale either way.
+            fe_content = fe_conf_path.read_text()
+            if _SR_AUTH_OFF_BLOCK in fe_content:
+                fe_conf_path.write_text(fe_content.replace("\n\n" + _SR_AUTH_OFF_BLOCK, "\n").replace(_SR_AUTH_OFF_BLOCK, ""))
+                print("  Removed the auth-off lines an interrupted recovery left in fe.local.conf.")
+            if fe_conf_backup.exists():
+                fe_conf_backup.unlink()
+                print("  Deleted the stale fe.local.conf.recovery_bak an interrupted recovery left.")
 
-            # Sync RO user if credentials exist. Username is authoritative
-            # in config/db/starrocks.yaml; .ro_credentials holds only the password.
-            sr_data_path = env.get("STARROCKS_DATA_PATH", "./data/database/starrocks")
-            ro_creds = Path(sr_data_path) / ".ro_credentials"
-            if not ro_creds.is_absolute():
-                ro_creds = ROOT / ro_creds
-            ro_user = sr_config.get("ro_username")
-            if ro_creds.exists() and ro_user:
-                ro_pass = ro_creds.read_text().strip()
-                ro_sql = (
-                    f"CREATE USER IF NOT EXISTS '{ro_user}' IDENTIFIED BY '{ro_pass}';"
-                    f"ALTER USER '{ro_user}' IDENTIFIED BY '{ro_pass}';"
-                    "CREATE ROLE IF NOT EXISTS 'sdp_readonly';"
-                    "GRANT SELECT ON ALL TABLES IN ALL DATABASES TO ROLE 'sdp_readonly';"
-                    f"GRANT 'sdp_readonly' TO '{ro_user}';"
-                    f"SET DEFAULT ROLE 'sdp_readonly' TO '{ro_user}';"
+            # Backup fe.local.conf and add enable_auth_check = false
+            shutil.copy2(fe_conf_path, fe_conf_backup)
+            recovery_name = "sdp-starrocks-recovery"
+            # Inside the container the FE always listens on 9030, whatever STARROCKS_PORT publishes on the host. Statements go on stdin.
+            sr_mysql = ["docker", "exec", "-i", recovery_name,
+                        "mysql", "-h", "127.0.0.1", "-P", "9030", "-u", "root", "--skip-password"]
+            try:
+                fe_content = fe_conf_path.read_text()
+                fe_content = fe_content.rstrip("\n") + "\n\n" + _SR_AUTH_OFF_BLOCK
+                fe_conf_path.write_text(fe_content)
+
+                # A one-off `run` publishes none of the service's ports, so nothing outside the container reaches the server while auth checks are off.
+                print("  Starting StarRocks with auth checks disabled...")
+                subprocess.run(["docker", "rm", "-f", recovery_name], capture_output=True)
+                started = docker_compose("--profile", "starrocks", "run", "-d", "--no-deps",
+                                         "--name", recovery_name, "starrocks")
+                if started.returncode != 0:
+                    print("  Error: Failed to start the recovery container.")
+                    return 1
+
+                import time
+                deadline = time.time() + 600
+                ready = False
+                while time.time() < deadline:
+                    state = subprocess.run(
+                        ["docker", "inspect", "-f",
+                         "{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}",
+                         recovery_name],
+                        capture_output=True, text=True,
+                    )
+                    status = state.stdout.split()
+                    if status == ["running", "healthy"]:
+                        ready = True
+                        break
+                    if state.returncode != 0 or not status or status[0] != "running" or status[1:] == ["unhealthy"]:
+                        break
+                    time.sleep(5)
+                if not ready:
+                    print("  Error: StarRocks with auth checks disabled did not become healthy.")
+                    return 1
+
+                # Set new password
+                result = subprocess.run(
+                    sr_mysql,
+                    input=f"ALTER USER root IDENTIFIED BY '{_sr_sql_escape(new_password)}';\n",
+                    cwd=ROOT, text=True,
                 )
-                subprocess.run(
-                    ["docker", "compose", "exec", "starrocks",
-                     "mysql", "-h", "127.0.0.1", "-P", sr_port,
-                     "-u", "root", "--skip-password", "-e", ro_sql],
-                    cwd=ROOT,
-                )
+                if result.returncode != 0:
+                    print("  Error: Failed to set new StarRocks password.")
+                    return 1
 
-            # Restore original fe.local.conf
-            shutil.copy2(fe_conf_backup, fe_conf_path)
-            fe_conf_backup.unlink(missing_ok=True)
+                # Rewrite .ro_credentials so the inline RO sync below (and the
+                # entrypoint's own sync block on the final restart) both pick up
+                # the new password.
+                if new_ro_password and sr_config.get("ro_username"):
+                    _regenerate_ro_credentials_for(["starrocks"], password=new_ro_password)
 
-            # Restart with normal auth
-            print("  Restoring auth checks and restarting...")
-            docker_compose("--profile", "starrocks", "down", "--timeout", "120")
-            os.environ["STARROCKS_ROOT_PASSWORD"] = new_password
-            docker_compose("--profile", "starrocks", "up", "-d")
+                # Sync RO user if credentials exist. Username is authoritative
+                # in config/db/starrocks.yaml; .ro_credentials holds only the password.
+                sr_data_path = env.get("STARROCKS_DATA_PATH", "./data/database/starrocks")
+                ro_creds = Path(sr_data_path) / ".ro_credentials"
+                if not ro_creds.is_absolute():
+                    ro_creds = ROOT / ro_creds
+                ro_user = sr_config.get("ro_username")
+                if ro_creds.exists() and ro_user:
+                    ro_user = _sr_sql_escape(ro_user)
+                    ro_pass = _sr_sql_escape(ro_creds.read_text().strip())
+                    ro_sql = (
+                        f"CREATE USER IF NOT EXISTS '{ro_user}' IDENTIFIED BY '{ro_pass}';"
+                        f"ALTER USER '{ro_user}' IDENTIFIED BY '{ro_pass}';"
+                        "CREATE ROLE IF NOT EXISTS 'sdp_readonly';"
+                        "GRANT SELECT ON ALL TABLES IN ALL DATABASES TO ROLE 'sdp_readonly';"
+                        f"GRANT 'sdp_readonly' TO '{ro_user}';"
+                        f"SET DEFAULT ROLE 'sdp_readonly' TO '{ro_user}';\n"
+                    )
+                    subprocess.run(sr_mysql, input=ro_sql, cwd=ROOT, text=True)
+            finally:
+                # On every exit path: restore the original fe.local.conf first (the running FE copied its conf at start, so this changes nothing for it), then remove the auth-off server and start StarRocks on the restored conf.
+                shutil.copy2(fe_conf_backup, fe_conf_path)
+                fe_conf_backup.unlink(missing_ok=True)
+                print("  Restoring auth checks and restarting...")
+                subprocess.run(["docker", "stop", "--timeout", "120", recovery_name], capture_output=True)
+                subprocess.run(["docker", "rm", "-f", recovery_name], capture_output=True)
+                os.environ["STARROCKS_ROOT_PASSWORD"] = new_password
+                docker_compose("--profile", "starrocks", "up", "-d")
             print("  StarRocks password updated successfully.")
 
     print("\n  Password recovery complete.")

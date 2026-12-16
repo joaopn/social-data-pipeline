@@ -850,8 +850,6 @@ def apply_env_overrides(config: Dict, profile: str) -> Dict:
             result['database']['port'] = int(os.environ['POSTGRES_PORT'])
         if 'DB_NAME' in os.environ:
             result['database']['name'] = os.environ['DB_NAME']
-        if 'DB_SCHEMA' in os.environ:
-            result['database']['schema'] = os.environ['DB_SCHEMA']
         if os.environ.get('POSTGRES_PASSWORD'):
             result['database']['password'] = os.environ['POSTGRES_PASSWORD']
 

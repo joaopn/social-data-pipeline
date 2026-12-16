@@ -86,7 +86,6 @@ After the merge, a few environment variables override database keys. Most come f
 | Profile | Variable | Overrides |
 |---------|----------|-----------|
 | `postgres_ingest`, `postgres_ml` | `POSTGRES_PORT`, `DB_NAME` | `database.port`, `database.name` |
-| `postgres_ingest`, `postgres_ml` | `DB_SCHEMA`, when set (nothing in `sdp` or the compose file sets it) | `database.schema` |
 | `postgres_ingest`, `postgres_ml` | `POSTGRES_PASSWORD` (prompted at start) | The connection password |
 | `mongo_ingest` | `MONGO_PORT` (27017, set by the compose file) | `database.port` |
 | `mongo_ingest` | `MONGO_ADMIN_USER`, `MONGO_ADMIN_PASSWORD` (prompted at start) | `database.user`, the connection password |

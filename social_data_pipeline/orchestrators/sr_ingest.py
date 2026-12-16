@@ -8,6 +8,7 @@ Platform selection via PLATFORM env var (default: reddit).
 
 import os
 import time
+from fnmatch import fnmatch
 from pathlib import Path
 from typing import Dict
 
@@ -174,6 +175,12 @@ def run_pipeline(config_dir: str = "/app/config"):
         parsed_files = detect_parsed_files(parsed_dir, data_types, file_patterns, file_format=file_format)
 
     files_to_ingest = [(p, fid, dt) for p, fid, dt in parsed_files if not states[dt].is_processed(fid)]
+
+    # Apply file filter if FILE_FILTER env var is set (fnmatch on file ID)
+    file_filter = os.environ.get('FILE_FILTER', '')
+    if file_filter:
+        print(f"[sdp] Applying filter: {file_filter}")
+        files_to_ingest = [(p, fid, dt) for p, fid, dt in files_to_ingest if fnmatch(fid, file_filter)]
 
     print(f"[sdp] Found {len(parsed_files)} parsed files")
     print(f"[sdp] Pending ingestion: {len(files_to_ingest)} files")

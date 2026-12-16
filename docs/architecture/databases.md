@@ -42,7 +42,7 @@ PostgreSQL and StarRocks read the files themselves, so the ingest container only
 | `sr_ml` | The same as `postgres_ml` | `<source>.<data_type><suffix>` | `ml` / `lingua` and `sr_ingest` |
 | `mongo_ingest` | `dumps/` (decompressed into `extracted/`), `extracted/<data_type>/` JSON, NDJSON or CSV, and Parquet for `input_format: parquet` sources | One collection per file or per data type | `source add` (no parse needed) |
 
-All profiles run with `python sdp.py run <profile> --source <name>`. `--filter` narrows the files by file id for `postgres_ingest`, `postgres_ml` and `mongo_ingest`; the two StarRocks profiles ignore it. `--classifier` picks one classifier for `sr_ml`.
+All profiles run with `python sdp.py run <profile> --source <name>`. `--filter` narrows the files by file id for every profile here; for `postgres_ml` and `sr_ml` the id is `<classifier>/<file stem>` (for example `toxic_roberta/RS_2024-01_toxicity_en`), so use a glob such as `"*2024*"`. `--classifier` picks one classifier for `sr_ml`.
 
 ## The three databases side by side
 

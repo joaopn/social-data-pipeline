@@ -11,6 +11,7 @@ import re
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from fnmatch import fnmatch
 from pathlib import Path
 from typing import Dict, List, Tuple
 
@@ -212,6 +213,11 @@ def run_pipeline(config_dir: str = "/app/config"):
         state_file = f"{state_dir}/{SOURCE}_sr_ml_{dt}.json"
         states[dt] = PipelineState(state_file)
 
+    # Apply file filter if FILE_FILTER env var is set (fnmatch on file ID)
+    file_filter = os.environ.get('FILE_FILTER', '')
+    if file_filter:
+        print(f"[sdp] Applying filter: {file_filter}")
+
     total_success = 0
     total_fail = 0
     total_skipped = 0
@@ -246,6 +252,10 @@ def run_pipeline(config_dir: str = "/app/config"):
             continue
 
         print(f"[sdp] {classifier_name}: Found {len(files)} files")
+
+        # Apply file filter (fnmatch on file ID)
+        if file_filter:
+            files = [(fp, dt, fid) for fp, dt, fid in files if fnmatch(fid, file_filter)]
 
         # Filter out already processed files
         pending_files = [(fp, dt, fid) for fp, dt, fid in files if not states[dt].is_processed(fid)]

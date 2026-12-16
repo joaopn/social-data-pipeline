@@ -3735,7 +3735,8 @@ def do_db_reset(*, db, _confirm=None):
     print()
     print(f"  {db_label} data reset complete.")
     print(f"  Next: sdp db start {db_name}")
-    print(f"        sdp run {db_name}_ingest --source <name>")
+    ingest_profile = {"postgres": "postgres_ingest", "mongo": "mongo_ingest", "starrocks": "sr_ingest"}[db_name]
+    print(f"        sdp run {ingest_profile} --source <name>")
     print()
     return 0
 

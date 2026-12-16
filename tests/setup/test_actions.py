@@ -715,3 +715,14 @@ class TestCommandEffects:
 
         profiles = ("--profile", "postgres", "--profile", "postgres_mcp")
         assert _compose_calls(project.rec) == [profiles + ("stop", "postgres-mcp"), profiles + ("rm", "-f", "postgres-mcp")]
+
+    def test_a_starrocks_reset_names_its_ingest_profile(self, project, capsys):
+        """Bug class: the next-step line after a reset naming a profile that does not exist (`starrocks_ingest`; StarRocks loads through `sr_ingest`)."""
+        (project.root / "config" / "db" / "starrocks.yaml").write_text("port: 9030\n")
+        (project.root / "data" / "database" / "starrocks" / "fe").mkdir(parents=True)
+        with (project.root / ".env").open("a") as env:
+            env.write("STARROCKS_DATA_PATH=./data/database/starrocks\n")
+
+        assert sdp.do_db_reset(db="starrocks", _confirm=lambda question: True) == 0
+
+        assert "        sdp run sr_ingest --source <name>\n" in capsys.readouterr().out

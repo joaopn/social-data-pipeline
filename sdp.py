@@ -2158,20 +2158,7 @@ def get_db_status(*, verbose=False):
                 data["auth"]["mcp_users"].append({"db": db_name, "user": user})
 
     # Check which services are running
-    running_services = set()
-    result = subprocess.run(
-        ["docker", "compose", "ps", "--format", "json", "--filter", "status=running"],
-        capture_output=True, text=True, cwd=ROOT,
-    )
-    if result.returncode == 0 and result.stdout.strip():
-        for line in result.stdout.strip().splitlines():
-            try:
-                container = json.loads(line)
-                svc = container.get("Service")
-                if svc:
-                    running_services.add(svc)
-            except json.JSONDecodeError:
-                pass
+    running_services = _running_services()
 
     data["databases"] = []
 

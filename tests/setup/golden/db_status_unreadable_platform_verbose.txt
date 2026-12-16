@@ -29,7 +29,7 @@
 
     Ingestion status:
       platform: broken
-        - broken_posts: 1 datasets
+        - custom_broken_posts: 1 datasets
             latest: P_1
   Warning: Could not read <root>/config/sources/broken/platform.yaml: <yaml error>
 

@@ -146,7 +146,8 @@ def build_full(p):
 
     p.source("reddit", "platform: reddit\ndata_types: [submissions, comments]\ndb_schema: reddit_data\npaths:\n  dumps: /mnt/dumps/reddit\n  parsed: ./data/parsed/reddit\n", ALL_PROFILES)
     p.source("twitter", "data_types: [tweets]\nmongo_db_name: tw_archive\n", ("parse", "postgres_ingest", "mongo_ingest"))
-    p.source("forum", "platform: custom/forum\ndata_types: [posts]\nmongo_db_name_template: '{platform}__{data_type}'\n", ("parse", "mongo_ingest"))
+    # No platform key: the run fills the name template with `custom/<source>`.
+    p.source("forum", "data_types: [posts]\nmongo_db_name_template: '{platform}__{data_type}'\n", ("parse", "mongo_ingest"))
 
     p.state(PG, "reddit_postgres_ingest_submissions", _state(["RS_2024-01", "RS_2024-02"], last_updated="2024-03-05T10:11:12.123456"))
     p.state(PG, "reddit_postgres_ingest_comments", _state([], [_failure("RC_2024-01", "COPY failed")], in_progress="RC_2024-02"))

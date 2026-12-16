@@ -2907,9 +2907,7 @@ def _get_ingestion_state(state_dir, label_split, db_type):
                 if "mongo_db_name" in pconfig:
                     table = _json_fact(pconfig["mongo_db_name"])
                 else:
-                    template = pconfig.get("mongo_db_name_template", "{platform}_{data_type}")
-                    platform = pconfig.get("platform", source).replace("/", "_")
-                    table = template.format(platform=platform, data_type=data_type)
+                    table = _mongo_index_db_name(source, pconfig, data_type)
 
             count = len(processed)
             latest = processed[-1] if processed else None

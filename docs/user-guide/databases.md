@@ -293,7 +293,7 @@ To tune by hand instead:
 
 PostgreSQL tablespaces spread tables across several physical disks. You need them when the database exceeds the capacity of one drive (full Reddit data approaches 8 TB and more).
 
-**1. Run the setup.** Run `python sdp.py db setup` and answer yes to the tablespace question in the PostgreSQL section. The script asks you to define tablespaces (a name and a host path for each disk) and to assign each data type to a tablespace. It writes the tablespace config to `config/db/postgres.yaml` and generates `docker-compose.override.yml` with the volume mounts. `pgdata` is always available as a tablespace and means the default PostgreSQL data directory (no extra mount needed).
+**1. Run the setup.** Run `python sdp.py db setup` and answer yes to the tablespace question in the PostgreSQL section. The script asks you to define tablespaces (a name and a host path for each disk) and to assign each data type to a tablespace. A name is lower-case letters, digits and `_`, at most 63 characters, does not start with a digit, is not `pgdata` and is not given twice; the script asks again for any other. It writes the tablespace config to `config/db/postgres.yaml` and generates `docker-compose.override.yml` with the volume mounts. `pgdata` is always available as a tablespace and means the default PostgreSQL data directory (no extra mount needed).
 
 **2. Check the result.** The tablespace settings live in `config/postgres/pipeline.yaml` or the source overrides:
 

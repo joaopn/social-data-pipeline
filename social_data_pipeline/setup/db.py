@@ -9,6 +9,7 @@ This is a global, one-time configuration independent of any source.
 """
 
 import os
+import re
 import secrets
 import subprocess
 import sys
@@ -21,6 +22,7 @@ except ImportError:
     print("Error: PyYAML is required. Install with: pip install pyyaml")
     sys.exit(1)
 
+from social_data_pipeline.control.dbsetup import RESERVED_TABLESPACE, SQL_NAME
 from social_data_pipeline.core.config import ConfigurationError
 from social_data_pipeline.setup.utils import (
     ROOT, CONFIG_DIR,
@@ -57,6 +59,29 @@ def ask_password(label: str, tag=None) -> str:
             print("    Passwords do not match. Try again.")
             continue
         return pw1
+
+
+def _ask_tablespace_name(taken):
+    """Ask a tablespace name until it is one PostgreSQL takes unquoted (the browser's rule), not `pgdata` and not one of `taken`."""
+    while True:
+        ts_name = ask("Tablespace name (e.g. nvme1)", tag="db_ts_name")
+        if re.fullmatch(SQL_NAME, ts_name) is None:
+            print("    A tablespace name needs lower-case letters, digits and '_', at most 63 characters, and does not start with a digit.")
+        elif ts_name == RESERVED_TABLESPACE:
+            print("    'pgdata' is reserved for the default PostgreSQL data directory.")
+        elif ts_name in taken:
+            print(f"    '{ts_name}' is already a tablespace of this setup.")
+        else:
+            return ts_name
+
+
+def _ask_ro_username(default):
+    """Ask the read-only user's name until it is one PostgreSQL takes unquoted (the browser's rule)."""
+    while True:
+        ro_username = ask("Read-only username", default, tag="db_ro_username")
+        if re.fullmatch(SQL_NAME, ro_username) is not None:
+            return ro_username
+        print("    The read-only username must be lower-case letters, digits and '_', at most 63 characters, not starting with a digit.")
 
 
 def generate_password() -> str:
@@ -279,10 +304,7 @@ def run_questionnaire(hw):
 
             if not ts_tablespaces:
                 while True:
-                    ts_name = ask("Tablespace name (e.g. nvme1)", tag="db_ts_name")
-                    if not ts_name or ts_name == "pgdata":
-                        print("    'pgdata' is reserved for the default PostgreSQL data directory.")
-                        continue
+                    ts_name = _ask_tablespace_name(ts_tablespaces)
                     ts_path = ask(f"Host path for '{ts_name}' (directory on disk)", tag="db_ts_path")
                     if ts_path:
                         ts_tablespaces[ts_name] = ts_path
@@ -510,7 +532,7 @@ def run_questionnaire(hw):
 
             print()
             if ask_bool("Create a read-only user? (required for MCP servers)", True, tag="db_ro_user"):
-                ro_username = ask("Read-only username", existing.get("ro_username", "readonly"), tag="db_ro_username")
+                ro_username = _ask_ro_username(existing.get("ro_username", "readonly"))
                 settings["ro_username"] = ro_username
                 print()
                 settings["ro_password"] = _resolve_ro_password(ro_username, existing)
@@ -1221,10 +1243,7 @@ def add_database(db_name):
 
             if not ts_tablespaces:
                 while True:
-                    ts_name = ask("Tablespace name (e.g. nvme1)", tag="db_ts_name")
-                    if not ts_name or ts_name == "pgdata":
-                        print("    'pgdata' is reserved for the default PostgreSQL data directory.")
-                        continue
+                    ts_name = _ask_tablespace_name(ts_tablespaces)
                     ts_path = ask(f"Host path for '{ts_name}' (directory on disk)", tag="db_ts_path")
                     if ts_path:
                         ts_tablespaces[ts_name] = ts_path
@@ -1463,7 +1482,7 @@ def add_database(db_name):
 
             print()
             if ask_bool("Create a read-only user? (required for MCP servers)", True, tag="db_ro_user"):
-                ro_username = ask("Read-only username", "readonly", tag="db_ro_username")
+                ro_username = _ask_ro_username("readonly")
                 settings["ro_username"] = ro_username
                 print()
                 if ask_bool("Auto-generate read-only password?", True, tag="db_ro_auto_password"):

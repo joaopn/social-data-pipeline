@@ -3,11 +3,13 @@ CSV to PostgreSQL ingestion for social_data_pipeline.
 """
 
 import os
+import re
 import psycopg
 import logging
 from pathlib import Path
 from typing import List, Optional, Dict
 
+from ...control.dbsetup import SQL_NAME
 from ...core.config import ConfigurationError
 
 
@@ -74,6 +76,9 @@ def ensure_tablespaces(
     """
     if not tablespaces:
         return
+    for ts_name in tablespaces:
+        if not isinstance(ts_name, str) or re.fullmatch(SQL_NAME, ts_name) is None:
+            raise ConfigurationError(f"Tablespace name {ts_name!r} is refused: a tablespace name is lower-case letters, digits and '_', starts with a letter or '_', and has at most 63 characters. Change it in the source's PostgreSQL settings (the web UI's Config page) and in the database setup's tablespace list (python sdp.py db setup), then restart the database (python sdp.py db stop postgres, then db start postgres)")
 
     with _connect(dbname, user, host, port, password, autocommit=True) as conn:
         with conn.cursor() as curr:

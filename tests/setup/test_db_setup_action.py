@@ -156,6 +156,22 @@ def test_a_setup_run_again_keeps_the_other_mounts_of_the_compose_override(tmp_pa
     }
 
 
+def test_the_terminal_asks_again_for_a_tablespace_or_read_only_name_sql_would_not_take(tmp_path, monkeypatch, capsys):
+    """Bug class: a name written unquoted into `CREATE TABLESPACE`, `CREATE ROLE` and a mount line taken as typed by the terminal (SQL in the name), `pgdata`, or a tablespace name given twice silently keeping only the last."""
+    _project(tmp_path, ENV)
+
+    _terminal(monkeypatch, tmp_path, {
+        "db_databases": "postgres", "db_tablespaces": "y", "db_ts_name": ["x; drop", "pgdata", "fast1", "fast1", "slow2"], "db_ts_path": ["/mnt/a", "/mnt/b"], "db_ts_more": ["y", "n"],
+        "db_auth": "y", "db_password": ADMIN, "db_ro_user": "y", "db_ro_username": ["Reader", "reader"],
+    })
+
+    written = yaml.safe_load((tmp_path / "config" / "db" / "postgres.yaml").read_text())
+    assert written["tablespaces"] == {"fast1": "/mnt/a", "slow2": "/mnt/b"}
+    assert written["ro_username"] == "reader"
+    out = capsys.readouterr().out
+    assert "'pgdata' is reserved" in out and "'fast1' is already a tablespace" in out and out.count("lower-case letters, digits and '_'") == 2
+
+
 def test_first_time_with_every_default_writes_what_the_terminal_writes(tmp_path, monkeypatch):
     """Bug class: an input left out taking another value than the terminal's Enter (the machine-dependent memory sizes, the alter workers, the paths derived from the data base path)."""
     terminal, browser = tmp_path / "terminal", tmp_path / "browser"

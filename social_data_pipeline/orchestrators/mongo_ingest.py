@@ -480,7 +480,11 @@ def run_pipeline(config_dir: str = "/app/config", watch_mode: bool = False):
                     f"Fix the source data and restart."
                 )
 
-            confirm = input("[sdp] Ingest truncated files anyway? [y/N]: ").strip().lower()
+            try:
+                confirm = input("[sdp] Ingest truncated files anyway? [y/N]: ").strip().lower()
+            except EOFError:
+                print("\n[sdp] No answer (stdin closed): took the default, no")
+                confirm = ""
             if confirm not in ("y", "yes"):
                 truncated_ids = {fid for _, fid, _ in truncated_files}
                 files_to_ingest = [

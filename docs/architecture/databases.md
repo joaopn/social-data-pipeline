@@ -238,7 +238,7 @@ PostgreSQL indexes are B-tree, built after ingestion with `parallel_index_worker
 ### How it works
 
 1. **Extract**: detects compressed dump files and decompresses them with the format's tool (`.zst`, `.gz`, `.xz`, `.tar.gz`). For `input_format: parquet` sources (for example HF datasets), it also detects the parquet files in `data/extracted/`.
-2. **Validate**: checks every pending file before any import, as set by `validate_before_import` (`full`, `tail` or `none`; `config/db/mongo.yaml` wins over the profile config, default `full`). A malformed line in the middle aborts the run. A truncated last line makes the profile ask whether to load the partial file; in watch mode it aborts instead.
+2. **Validate**: checks every pending file before any import, as set by `validate_before_import` (`full`, `tail` or `none`; `config/db/mongo.yaml` wins over the profile config, default `full`). A malformed line in the middle aborts the run. A truncated last line makes the profile ask whether to load the partial file; with no terminal to answer (stdin closed) it takes the default, no, and skips those files; in watch mode it aborts instead. A Parquet file is only checked to open as Parquet; one that does not aborts the run like a malformed file.
 3. **Ingest**, for each extracted file:
    - Creates a collection with zstd WiredTiger compression.
    - Runs `mongoimport` for bulk insertion (blind insert, no upsert).

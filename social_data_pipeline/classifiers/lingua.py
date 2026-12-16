@@ -351,28 +351,28 @@ def process_csv(input_csv: str, output_csv: str, data_type: str, config: Dict) -
             ingest_writer.cleanup()
         raise RuntimeError(f"Error during batch processing: {e}")
 
-    # Close writers and rename temp files
+    # Close writers
     main_writer.close()
-    if temp_path.exists():
-        temp_path.rename(output_path)
-
     if ingest_writer:
         ingest_writer.close()
-        if ingest_temp_path and ingest_temp_path.exists():
-            ingest_temp_path.rename(ingest_path)
 
-    # Validate output row count matches input
+    # Validate output row count matches input before the final names exist
     if total_rows != expected_rows:
-        if output_path.exists():
-            output_path.unlink()
-        if output_ingest and ingest_path and ingest_path.exists():
-            ingest_path.unlink()
+        main_writer.cleanup()
+        if ingest_writer:
+            ingest_writer.cleanup()
         raise RuntimeError(
             f"Row count mismatch! Input: {expected_rows:,} rows, Output: {total_rows:,} rows. "
             f"Processed only {total_rows/expected_rows*100:.1f}% of input. "
             f"This indicates the batched reader stopped early - possibly due to memory pressure, "
             f"file corruption, or resource contention from parallel processing."
         )
+
+    # Rename temp files to their final names
+    if temp_path.exists():
+        temp_path.rename(output_path)
+    if ingest_writer and ingest_temp_path and ingest_temp_path.exists():
+        ingest_temp_path.rename(ingest_path)
 
     elapsed = time.time() - start_time
     rate = total_detected / elapsed if elapsed > 0 else 0

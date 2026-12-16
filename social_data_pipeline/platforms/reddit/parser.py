@@ -27,6 +27,12 @@ from ...core.parser import (
 )
 
 
+# Parse errors go to a FileHandler that parse_to_csv adds for one file and removes afterwards, so each data type's errors land in its own log even when one process parses several files (logging.basicConfig only works once).
+logger = logging.getLogger(__name__)
+logger.setLevel(logging.ERROR)
+logger.propagate = False
+
+
 # Reddit-specific mandatory fields that are always included (not in YAML config).
 # `retrieved_utc` is intentionally NOT here even though the parser populates it
 # via fallback logic in transform_json — listing it would force NOT NULL on the
@@ -318,7 +324,7 @@ def process_single_file(
                             line_count += 1
                         except json.JSONDecodeError as e:
                             error_count += 1
-                            logging.error(f"Failed to decode line in {input_file}: {cleaned_line[:100]}... Error: {e}")
+                            logger.error(f"Failed to decode line in {input_file}: {cleaned_line[:100]}... Error: {e}")
                             continue
                 writer.close()
             except Exception:
@@ -345,7 +351,7 @@ def process_single_file(
                         line_count += 1
                     except json.JSONDecodeError as e:
                         error_count += 1
-                        logging.error(f"Failed to decode line in {input_file}: {cleaned_line[:100]}... Error: {e}")
+                        logger.error(f"Failed to decode line in {input_file}: {cleaned_line[:100]}... Error: {e}")
                         continue
 
             temp_path.rename(output_path)
@@ -407,11 +413,6 @@ def parse_to_csv(
 
     # Configure logging
     log_filename = output_dir / f"parsing_errors_{data_type}.log"
-    logging.basicConfig(
-        filename=str(log_filename),
-        level=logging.ERROR,
-        format='%(asctime)s:%(levelname)s:%(message)s'
-    )
 
     # Determine output filename
     input_path = Path(input_file)
@@ -420,16 +421,23 @@ def parse_to_csv(
 
     parquet_row_group_size = platform_config.get('parquet_row_group_size', 0)
 
-    # Process the file
-    _, output_path = process_single_file(
-        input_file=str(input_path),
-        output_file=str(output_file),
-        data_type=data_type,
-        data_type_config=field_types,
-        fields_to_extract=fields_to_extract,
-        file_format=file_format,
-        parquet_row_group_size=parquet_row_group_size,
-    )
+    log_handler = logging.FileHandler(str(log_filename))
+    log_handler.setFormatter(logging.Formatter('%(asctime)s:%(levelname)s:%(message)s'))
+    logger.addHandler(log_handler)
+    try:
+        # Process the file
+        _, output_path = process_single_file(
+            input_file=str(input_path),
+            output_file=str(output_file),
+            data_type=data_type,
+            data_type_config=field_types,
+            fields_to_extract=fields_to_extract,
+            file_format=file_format,
+            parquet_row_group_size=parquet_row_group_size,
+        )
+    finally:
+        logger.removeHandler(log_handler)
+        log_handler.close()
 
     # Clean up empty log file
     try:

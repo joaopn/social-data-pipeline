@@ -24,6 +24,12 @@ from ...core.parser import (
 )
 
 
+# Parse errors go to a FileHandler that parse_to_csv adds for one file and removes afterwards, so each data type's errors land in its own log even when one process parses several files (logging.basicConfig only works once).
+logger = logging.getLogger(__name__)
+logger.setLevel(logging.ERROR)
+logger.propagate = False
+
+
 def transform_json(data: Dict, dataset: str, data_type_config: Dict, fields_to_extract: List[str], file_format: str = 'csv') -> List:
     """
     Transform JSON data into a list of extracted values.
@@ -306,7 +312,7 @@ def process_single_file(
                             line_count += 1
                         except json.JSONDecodeError as e:
                             error_count += 1
-                            logging.error(f"Failed to decode line in {input_file}: {cleaned_line[:100]}... Error: {e}")
+                            logger.error(f"Failed to decode line in {input_file}: {cleaned_line[:100]}... Error: {e}")
                             continue
                 writer.close()
             except Exception:
@@ -333,7 +339,7 @@ def process_single_file(
                         line_count += 1
                     except json.JSONDecodeError as e:
                         error_count += 1
-                        logging.error(f"Failed to decode line in {input_file}: {cleaned_line[:100]}... Error: {e}")
+                        logger.error(f"Failed to decode line in {input_file}: {cleaned_line[:100]}... Error: {e}")
                         continue
 
             temp_path.rename(output_path)
@@ -385,11 +391,6 @@ def parse_to_csv(
 
     # Configure logging
     log_filename = output_dir / f"parsing_errors_{data_type}.log"
-    logging.basicConfig(
-        filename=str(log_filename),
-        level=logging.ERROR,
-        format='%(asctime)s:%(levelname)s:%(message)s'
-    )
 
     # Determine output filename — strip known extensions from input name to avoid
     # double extensions (e.g., data_2024.csv.parquet, data_2024.parquet.parquet)
@@ -402,18 +403,25 @@ def parse_to_csv(
 
     parquet_row_group_size = platform_config.get('parquet_row_group_size', 0)
 
-    # Process the file
-    _, output_path = process_single_file(
-        input_file=str(input_path),
-        output_file=str(output_file),
-        data_type=data_type,
-        data_type_config=field_types,
-        fields_to_extract=fields_to_extract,
-        file_format=file_format,
-        parquet_row_group_size=parquet_row_group_size,
-        input_format=input_format,
-        input_csv_delimiter=input_csv_delimiter,
-    )
+    log_handler = logging.FileHandler(str(log_filename))
+    log_handler.setFormatter(logging.Formatter('%(asctime)s:%(levelname)s:%(message)s'))
+    logger.addHandler(log_handler)
+    try:
+        # Process the file
+        _, output_path = process_single_file(
+            input_file=str(input_path),
+            output_file=str(output_file),
+            data_type=data_type,
+            data_type_config=field_types,
+            fields_to_extract=fields_to_extract,
+            file_format=file_format,
+            parquet_row_group_size=parquet_row_group_size,
+            input_format=input_format,
+            input_csv_delimiter=input_csv_delimiter,
+        )
+    finally:
+        logger.removeHandler(log_handler)
+        log_handler.close()
 
     # Clean up empty log file
     try:

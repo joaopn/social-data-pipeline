@@ -26,6 +26,8 @@ from .base import (
     ExecutionResult,
     HandleCallback,
     dir_size_bytes,
+    refuse_long_sql,
+    refuse_multiple_statements,
     strip_trailing_semicolon,
     validate_filename,
 )
@@ -54,6 +56,7 @@ class PostgresBackend:
     ) -> ExecutionResult:
         ext = validate_filename(job.output_filename)
         inner = strip_trailing_semicolon(job.sql)
+        refuse_multiple_statements(inner)
 
         job_dir = self.result_root / job.job_id
         if job.overwrite and job_dir.exists():
@@ -127,14 +130,17 @@ class PostgresBackend:
                 pass
 
     def explain(self, sql: str) -> str:
+        refuse_long_sql(sql)
         inner = strip_trailing_semicolon(sql)
+        refuse_multiple_statements(inner)
         conn = self._connect()
         try:
             conn.autocommit = True
             with conn.cursor() as cur:
                 cur.execute("SET statement_timeout = 10000")
                 try:
-                    cur.execute(f"EXPLAIN {inner}")
+                    # The option list makes a leading ANALYZE or (ANALYZE) a syntax error; prepare=True sends the extended protocol, which refuses more than one statement.
+                    cur.execute(f"EXPLAIN (FORMAT TEXT) {inner}", prepare=True)
                 except psycopg.Error as e:
                     raise BackendError(str(e)) from e
                 rows = cur.fetchall()

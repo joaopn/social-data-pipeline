@@ -1,11 +1,8 @@
-"""Tests for PostgresBackend.validate() — submission shape checks.
-
-execute() / cancel() / explain() require a real DB connection and are covered
-by E2E.
-"""
+"""Tests for PostgresBackend.validate() (submission shape checks) and explain() with a stand-in connection; execute() and cancel() are not unit-tested."""
 
 from __future__ import annotations
 
+from unittest.mock import MagicMock, call
 
 import pytest
 
@@ -50,6 +47,17 @@ class TestValidate:
     def test_rejects_empty_sql(self, tmp_path):
         with pytest.raises(BackendError, match="empty"):
             _backend(tmp_path).validate(_job(sql=";;;"))
+
+
+class TestExplain:
+    def test_sends_option_list_as_prepared_statement(self, monkeypatch, tmp_path):
+        # Bug class: a plain EXPLAIN over the simple protocol ran a leading ANALYZE and every further statement as the admin.
+        backend = _backend(tmp_path)
+        conn = MagicMock()
+        monkeypatch.setattr(backend, "_connect", lambda: conn)
+        backend.explain("SELECT 1;")
+        cur = conn.cursor.return_value.__enter__.return_value
+        assert cur.execute.call_args_list[-1] == call("EXPLAIN (FORMAT TEXT) SELECT 1", prepare=True)
 
 
 class TestInit:

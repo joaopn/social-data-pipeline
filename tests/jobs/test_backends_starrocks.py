@@ -4,6 +4,8 @@ parses INTO OUTFILE summary tuples.
 
 from __future__ import annotations
 
+from unittest.mock import MagicMock
+
 import pytest
 
 from social_data_pipeline.jobs.backends.base import BackendError
@@ -46,6 +48,18 @@ class TestValidate:
     def test_rejects_empty_sql(self, tmp_path):
         with pytest.raises(BackendError):
             _backend(tmp_path).validate(_job(sql="   "))
+
+
+class TestExplain:
+    @pytest.mark.parametrize("sql", ["-- x\rANALYZE SELECT 1", "--x\nANALYZE SELECT 1"])
+    def test_refuses_analyze_after_comment_without_connecting(self, monkeypatch, tmp_path, sql):
+        # Bug class: EXPLAIN ANALYZE executes the statement as root; a `--` comment ends at a bare CR as StarRocks reads it.
+        backend = _backend(tmp_path)
+        connect = MagicMock()
+        monkeypatch.setattr(backend, "_connect", connect)
+        with pytest.raises(BackendError, match="ANALYZE"):
+            backend.explain(sql)
+        connect.assert_not_called()
 
 
 class TestInit:

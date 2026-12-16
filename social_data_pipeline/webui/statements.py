@@ -27,7 +27,7 @@ _WORDS = {
     ),
 }
 SEMICOLON_HINT = "a ; that is not the last character"
-LEADING_HINT = "a leading ANALYZE or ( option list (EXPLAIN then runs the statement)"
+LEADING_HINT = "a leading ANALYZE or ( option list (EXPLAIN then fails with a syntax error)"
 _WORD_CHARACTERS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789_$")
 # PostgreSQL: `$` ends a dollar quote (`$q$COPY ...$q$`), so it does not join a word.
 _WORD_CHARACTERS_BY_BACKEND = {"postgres": _WORD_CHARACTERS - {"$"}}

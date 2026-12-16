@@ -11,6 +11,7 @@ this when SR is a configured target).
 from __future__ import annotations
 
 import os
+import re
 import shutil
 from pathlib import Path
 
@@ -26,6 +27,8 @@ from .base import (
     ExecutionResult,
     HandleCallback,
     dir_size_bytes,
+    refuse_long_sql,
+    refuse_multiple_statements,
     strip_trailing_semicolon,
     validate_filename,
 )
@@ -66,6 +69,7 @@ class StarrocksBackend:
     ) -> ExecutionResult:
         ext = validate_filename(job.output_filename)
         inner = strip_trailing_semicolon(job.sql)
+        refuse_multiple_statements(inner)
 
         job_dir = self.result_root / job.job_id
         if job.overwrite and job_dir.exists():
@@ -156,7 +160,11 @@ class StarrocksBackend:
         )
 
     def explain(self, sql: str) -> str:
+        refuse_long_sql(sql)
         inner = strip_trailing_semicolon(sql)
+        refuse_multiple_statements(inner)
+        if _first_word(inner).upper() == "ANALYZE":
+            raise BackendError("a query that starts with ANALYZE is refused: EXPLAIN ANALYZE would run it")
         conn = self._connect()
         try:
             cur = conn.cursor()
@@ -217,6 +225,28 @@ class StarrocksBackend:
         if self.database:
             params["database"] = self.database
         return mysql.connector.connect(**params)
+
+
+_LINE_END = re.compile(r"[\r\n]")
+_WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def _first_word(sql: str) -> str:
+    """The first word of the text after leading whitespace and comments: `#` and `--` to the end of the line (`\\n` or `\\r`), and `/* ... */`. StarRocks needs whitespace after `--`; this reads every `--` as a comment, more than StarRocks does, never less. Empty when the text does not start with a word."""
+    i, n = 0, len(sql)
+    while i < n:
+        if sql[i].isspace():
+            i += 1
+        elif sql[i] == "#" or sql.startswith("--", i):
+            m = _LINE_END.search(sql, i)
+            i = m.end() if m else n
+        elif sql.startswith("/*", i):
+            j = sql.find("*/", i + 2)
+            i = j + 2 if j >= 0 else n
+        else:
+            break
+    m = _WORD.match(sql, i)
+    return m.group(0) if m else ""
 
 
 def _rows_from_sr_outfile_summary(row: tuple) -> int | None:

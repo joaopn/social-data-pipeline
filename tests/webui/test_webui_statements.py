@@ -85,7 +85,7 @@ def test_words_inside_other_words_and_other_backends_are_no_hints(backend, text)
     ("mongodb", '[{"$match": {"a": ";"}}, 1]', False),
 ])
 def test_a_semicolon_that_is_not_the_last_character(backend, text, hinted):
-    """Bug class: the hint for a second statement missing (the scheduler strips only trailing semicolons and sends the rest), or given for the one trailing semicolon every query may have."""
+    """Bug class: the hint for a second statement missing (the scheduler refuses a query with a ; that is not at the end), or given for the one trailing semicolon every query may have."""
     assert (statements.SEMICOLON_HINT in statements.hints(text, backend)) is hinted
 
 

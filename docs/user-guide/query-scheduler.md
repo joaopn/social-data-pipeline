@@ -96,6 +96,8 @@ The MCP endpoint is served at `http://<host>:<JOBS_PORT>/mcp` (Streamable HTTP t
 
 Submission tools take a short `description` (optional, empty by default) that the human approver reads before clicking Approve. The agent submits the SELECT or aggregation only and the runner builds the export wrapper around it, but nothing checks that the query only reads: it runs with the database's admin account, so the person who approves it is the only guard (see [Design decisions](../architecture/query-scheduler.md#design-decisions)). On a target with auto-accept on, queries run without anyone reading them first.
 
+A PostgreSQL or StarRocks job holds one statement: its query may hold no `;` except trailing ones, also not inside a string or a comment ("one statement per job"; write such a value another way, for example with `CHR(59)` in PostgreSQL or `CHAR(59)` in StarRocks), and may be at most 1,000,000 characters long. The `;` rule is checked at submission, at EXPLAIN and again before the job runs; the length at submission and at EXPLAIN.
+
 A job goes from pending to approved to running to history (done, failed, rejected or cancelled); the [lifecycle](../architecture/query-scheduler.md#lifecycle-of-a-job) is in the architecture part.
 
 ### Output formats
@@ -122,7 +124,7 @@ The page is at `http://localhost:<JOBS_PORT>/` (by default `http://localhost:805
 
 Other features of the page:
 
-- **EXPLAIN** button on pending PostgreSQL and StarRocks jobs: runs `EXPLAIN` on the submitted SQL without executing the full query, so the approver can sanity-check cost before approving.
+- **EXPLAIN** button on pending PostgreSQL and StarRocks jobs: runs `EXPLAIN` on the submitted SQL without executing the full query, so the approver can sanity-check cost before approving. It refuses a query that breaks the rules above before anything is sent, and it never runs `EXPLAIN ANALYZE`: PostgreSQL gets `EXPLAIN (FORMAT TEXT) <query>` as a prepared statement, where a query starting with `ANALYZE` is a syntax error, and on StarRocks a query whose first word after its leading comments is `ANALYZE` is refused.
 - **Results preview and download**: for done jobs, the first 20 rows of the result's first part are rendered inline (at most 200 columns; a Parquet file is read from its first row group only, and is not previewed when it lacks the Parquet end marker, declares a footer over 16 MiB, or declares chunk sizes in that row group that are negative, larger than the file, or over 64 MiB compressed for the shown columns; a CSV or NDJSON file, from its first 1 MiB), and Download gives a zip of the job's result parts: the output file and its numbered parts (`<stem>_<n><ext>`), regular files only. Other files in the job's folder are left out, and a link there is never followed.
 - **Disk usage panel**: shows bytes consumed by `<JOBS_RESULT_ROOT>` and free bytes on its filesystem.
 - **SQL formatting**: submitted SQL is pretty-printed in the pending view.

@@ -95,6 +95,12 @@ class TestValidateSubmissionPostgres:
         with pytest.raises(BackendError):
             validate_submission(_pg_job(sql="   "))
 
+    @pytest.mark.parametrize("sql", ["SELECT '\\'; DROP TABLE t; -- '", "SELECT 1 # ; DROP TABLE t"])
+    def test_rejects_two_statements(self, sql):
+        # Bug class: a second statement hidden from a SQL lexer that reads quotes and comments unlike the database reached Pending, and EXPLAIN or the run executed it as the admin.
+        with pytest.raises(BackendError, match="one statement per job"):
+            validate_submission(_pg_job(sql=sql))
+
 
 class TestValidateSubmissionStarrocks:
     def test_accepts_valid(self):

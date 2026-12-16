@@ -72,6 +72,16 @@ class Backend(Protocol):
 # Helpers shared by backends.
 
 
+# The longest query text taken, in characters: the same value as the assistant endpoint's cap (`ASSISTANT_SQL_MAX` in mcp_tools.py), checked before any parsing.
+SQL_MAX_CHARS = 1_000_000
+
+
+def refuse_long_sql(sql: str) -> None:
+    """Raise `BackendError` when the text is longer than `SQL_MAX_CHARS`."""
+    if len(sql) > SQL_MAX_CHARS:
+        raise BackendError(f"sql is longer than {SQL_MAX_CHARS:,} characters")
+
+
 _FILENAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _ALLOWED_EXTS: frozenset[str] = frozenset({".parquet", ".csv"})
 
@@ -93,12 +103,22 @@ def validate_filename(name: str, allowed_exts: frozenset[str] = _ALLOWED_EXTS) -
 
 
 def strip_trailing_semicolon(sql: str) -> str:
-    s = sql.strip()
-    while s.endswith(";"):
-        s = s[:-1].rstrip()
-    if not s:
+    """Strip outer whitespace and every trailing semicolon, in one scan from each end and one slice."""
+    end = len(sql)
+    while end and (sql[end - 1] == ";" or sql[end - 1].isspace()):
+        end -= 1
+    start = 0
+    while start < end and sql[start].isspace():
+        start += 1
+    if start == end:
         raise BackendError("sql is empty")
-    return s
+    return sql[start:end]
+
+
+def refuse_multiple_statements(sql: str) -> None:
+    """Raise `BackendError` when the text, its trailing semicolons already stripped, holds a `;` anywhere. Both databases separate statements only with `;`, and no lexer here reads strings and comments exactly as they do, so a `;` inside a string or a comment counts too."""
+    if ";" in sql:
+        raise BackendError("one statement per job: no ';' except at the end (a ';' inside a string or a comment counts too; write it another way)")
 
 
 def dir_size_bytes(path: Path) -> int:

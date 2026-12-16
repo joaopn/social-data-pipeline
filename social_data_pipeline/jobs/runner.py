@@ -335,11 +335,7 @@ class Runner:
     def explain(self, job_id: str) -> str:
         """Run EXPLAIN for a stored job's SQL against its target.
 
-        Resolves the job through the store (any phase) and dispatches to the
-        backend's own explain() — PG/SR accept a plain ``EXPLAIN <sql>``
-        which plans but does not execute the query. Mongo uses
-        ``db.command({explain: ..., verbosity: queryPlanner})`` and needs
-        the job for database resolution.
+        Resolves the job through the store (any phase) and dispatches to the backend's own explain(), which plans the query without running it: both refuse a text longer than the cap or holding a `;` that is not at the end first; PG then sends ``EXPLAIN (FORMAT TEXT) <sql>`` as a prepared statement, SR refuses a leading ANALYZE and sends ``EXPLAIN <sql>``. Mongo uses ``db.command({explain: ..., verbosity: queryPlanner})`` and needs the job for database resolution.
         """
         located = self.store.find(job_id)
         if not located:

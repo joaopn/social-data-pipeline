@@ -270,6 +270,12 @@ def run_pipeline(config_dir: str = "/app/config"):
     for dt in data_types:
         state_file = f"{state_dir}/{SOURCE}_postgres_ml_{dt}.json"
         states[dt] = PipelineState(state_file)
+
+        # Handle interrupted processing
+        interrupted_file = states[dt].get_in_progress()
+        if interrupted_file:
+            print(f"[sdp] Found interrupted file: {interrupted_file} (will be retried)")
+            states[dt].clear_in_progress()
     
     total_success = 0
     total_fail = 0

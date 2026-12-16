@@ -213,6 +213,12 @@ def run_pipeline(config_dir: str = "/app/config"):
         state_file = f"{state_dir}/{SOURCE}_sr_ml_{dt}.json"
         states[dt] = PipelineState(state_file)
 
+        # Handle interrupted processing
+        interrupted_file = states[dt].get_in_progress()
+        if interrupted_file:
+            print(f"[sdp] Found interrupted file: {interrupted_file} (will be retried)")
+            states[dt].clear_in_progress()
+
     # Apply file filter if FILE_FILTER env var is set (fnmatch on file ID)
     file_filter = os.environ.get('FILE_FILTER', '')
     if file_filter:

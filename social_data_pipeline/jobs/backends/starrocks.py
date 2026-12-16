@@ -113,7 +113,7 @@ class StarrocksBackend:
 
                 # StarRocks requires 1 <= query_timeout <= 259200 (72h).
                 # setup-jobs enforces that range on the happy path; this
-                # check guards against direct edits to config/jobs/config.yaml
+                # check guards against direct edits to config/jobs/config.local.yaml
                 # that drift outside the valid range.
                 sr_timeout = int(timeout_seconds)
                 if sr_timeout < 1 or sr_timeout > _SR_QUERY_TIMEOUT_MAX:
@@ -121,7 +121,7 @@ class StarrocksBackend:
                         f"timeout_seconds={sr_timeout} is out of StarRocks' valid range "
                         f"(1..{_SR_QUERY_TIMEOUT_MAX}, i.e. 1s to 72h). "
                         f"Run `sdp db setup-jobs` to set a valid timeout, or edit "
-                        f"default_timeout_seconds in config/jobs/config.yaml."
+                        f"default_timeouts.starrocks in config/jobs/config.local.yaml."
                     )
                 cur.execute(f"SET query_timeout = {sr_timeout}")
 

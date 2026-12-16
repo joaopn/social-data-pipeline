@@ -9,6 +9,7 @@ doesn't clobber the others. Silent regressions here look like "I ran
 - `_update_override_volumes`: replaces a service's setup mounts (tablespaces,
   extra StarRocks disks) in docker-compose.override.yml while preserving every
   other mount and service already present in the file.
+- `compute_override_update`: the scheduler's /jobs_export mounts.
 
 The unsetup symmetric trim logic (`db unsetup <db>`) is inlined inside
 `_unsetup_single_db` and is covered indirectly by the auth full-cycle
@@ -19,6 +20,7 @@ from __future__ import annotations
 
 import yaml
 
+from social_data_pipeline.setup import jobs as jobs_setup
 from social_data_pipeline.setup.utils import update_env_file
 from social_data_pipeline.setup.db import _update_override_volumes, generate_db_starrocks_yaml
 
@@ -203,6 +205,31 @@ class TestUpdateOverrideVolumes:
         _update_override_volumes("postgres", ["/mnt/fast:/data/tablespace/fast"])
         text = (tmp_path / "docker-compose.override.yml").read_text()
         assert text.startswith("# Auto-generated")
+
+
+class TestComputeOverrideUpdate:
+    def test_a_server_without_a_target_loses_its_stale_jobs_mount(self, tmp_path, monkeypatch):
+        # Bug class: a database whose scheduler target was given up keeps
+        # writing into an old results folder through its /jobs_export mount;
+        # its other mounts stay, and a block left empty goes.
+        monkeypatch.setattr(jobs_setup, "ROOT", tmp_path)
+        existing = {
+            "services": {
+                "postgres": {"volumes": ["./old:/jobs_export:rw"]},
+                "starrocks": {"volumes": [
+                    "/mnt/a:/data/deploy/starrocks/be/storage_0",
+                    "./old:/jobs_export:rw",
+                ]},
+            },
+        }
+        (tmp_path / "docker-compose.override.yml").write_text(yaml.dump(existing))
+
+        content, touched = jobs_setup.compute_override_update({"result_root": "./new", "_backends": ["mongodb"]})
+
+        assert touched == []
+        assert yaml.safe_load(content)["services"] == {
+            "starrocks": {"volumes": ["/mnt/a:/data/deploy/starrocks/be/storage_0"]},
+        }
 
 
 class TestGenerateDbStarrocksYaml:

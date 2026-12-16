@@ -48,7 +48,7 @@ The same questions can be answered in the web UI (Databases → Queue setup → 
 |---|---|
 | `config/jobs/config.local.yaml` | Targets, port, timeouts, history retention, auth toggle |
 | `.env` (`JOBS_PORT`, `JOBS_RESULT_ROOT`) | Compose interpolation |
-| `docker-compose.override.yml` | Bind-mounts the result root into the PostgreSQL and StarRocks containers as `/jobs_export`, so the database server can write results directly |
+| `docker-compose.override.yml` | Bind-mounts the result root as `/jobs_export` into the PostgreSQL and StarRocks containers that have a target, so the database server can write results directly; the entry of a database without a target is removed. StarRocks always has `/jobs_export` from `docker-compose.yml` as well; only its override entry depends on a target |
 | `config/starrocks/fe.local.conf` | Sets `enable_outfile_to_local = true` (only when a StarRocks target exists) |
 | `data/jobs/`, `<JOBS_RESULT_ROOT>/` | Created on disk, as you |
 

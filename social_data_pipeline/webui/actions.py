@@ -388,9 +388,10 @@ def _setup_jobs_sentence(fields):
     targets = [title for key, _, title in _TARGETS if key in fields]
     mounted = [title for key, name, title in _TARGETS if key in fields and name in ("postgres", "starrocks")]
     kept = [title for key, name, title in _TARGETS if key not in fields and name in ("postgres", "starrocks")]
-    override = f"the /jobs_export mount of {' and '.join(mounted)} there becomes {root}:/jobs_export:rw" if mounted else "no /jobs_export mount there is changed"
+    parts = [f"the /jobs_export mount of {' and '.join(mounted)} there becomes {root}:/jobs_export:rw"] if mounted else []
     if kept:
-        override += f"; {' and '.join(kept)}, without a target here, keeps the /jobs_export mount it has there, if any"
+        parts.append(f"{' and '.join(kept)}, without a target here, {'lose their' if len(kept) > 1 else 'loses its'} /jobs_export mount there, if any")
+    override = "; ".join(parts)
     sentence = (
         f"Writes config/jobs/config.local.yaml with the targets on {', '.join(targets) or 'no database'} and the numbers above, after copying the file it replaces to config/jobs/config.local.yaml.bak; sets JOBS_PORT and JOBS_RESULT_ROOT ({root}) in .env; makes the results folder and data/jobs when they are missing. "
         f"It rewrites docker-compose.override.yml as YAML (its comments are not kept, its other mounts are): {override}. "

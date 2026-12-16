@@ -169,7 +169,7 @@ MCP_SENTENCE = (
 WRITE_WARNING = "Write access for the PostgreSQL MCP server: it takes statements that change data. Any agent that reaches port 8100 can change data in PostgreSQL, unless PostgreSQL has authentication on with a read-only user: the server then logs in as that user, who cannot write."
 JOBS_SENTENCE = (
     "Writes config/jobs/config.local.yaml with the targets on PostgreSQL, MongoDB and the numbers above, after copying the file it replaces to config/jobs/config.local.yaml.bak; sets JOBS_PORT and JOBS_RESULT_ROOT (./results) in .env; makes the results folder and data/jobs when they are missing. "
-    "It rewrites docker-compose.override.yml as YAML (its comments are not kept, its other mounts are): the /jobs_export mount of PostgreSQL there becomes ./results:/jobs_export:rw; StarRocks, without a target here, keeps the /jobs_export mount it has there, if any. "
+    "It rewrites docker-compose.override.yml as YAML (its comments are not kept, its other mounts are): the /jobs_export mount of PostgreSQL there becomes ./results:/jobs_export:rw; StarRocks, without a target here, loses its /jobs_export mount there, if any. "
     "The mounts that change at each service's next start: the scheduler's /data/jobs/results and StarRocks's /jobs_export (docker-compose.yml mounts JOBS_RESULT_ROOT at both), the /jobs_export mounts of the override, and the web UI's results folder at its next python sdp.py webui start. "
     "The scheduler's own page asks for the database admin password; switching that off again is done in a terminal with python sdp.py db setup-jobs. "
     "Refused when a port is one another service of this deployment uses, and when the results folder is data/jobs or holds it (the scheduler would keep its control socket closed). "
@@ -178,7 +178,7 @@ JOBS_SENTENCE = (
 
 
 def test_the_confirm_pages_say_what_the_commands_write(client, broker):
-    """Bug class: a confirm page that says less than the action does (a .env key, the .bak copy, the compose override's rewrite and the mounts that change, a stale /jobs_export mount that stays, the login that only a terminal switches off, that nothing restarts), or that warns of write access when there is none."""
+    """Bug class: a confirm page that says less than the action does (a .env key, the .bak copy, the compose override's rewrite and the mounts that change, a stale /jobs_export mount that is removed, the login that only a terminal switches off, that nothing restarts), or that warns of write access when there is none."""
     broker.answers["db.llm_settings"] = llm_settings()
     data = {"form_token": form_token(client), "on_postgres": "yes", "postgres[port]": "8100", "on_starrocks": "yes", "starrocks[port]": "9000"}
     page = html.unescape(client.get(pending_path(post(client, "/setup/mcp", data))).text)
@@ -190,6 +190,9 @@ def test_the_confirm_pages_say_what_the_commands_write(client, broker):
     queue = {"form_token": data["form_token"], "port": "8050", "result_root": "results", "max_concurrent": "2", "history_retention": "10", "add_postgres": "yes", "postgres_target[name]": "pg", "postgres_target[database]": "d", "postgres_target[timeout_hours]": "1", "add_mongo": "yes", "mongo_target[name]": "mg", "mongo_target[timeout_hours]": "0", "auth_enabled": "yes"}
     page = html.unescape(client.get(pending_path(post(client, "/setup/queue", queue))).text)
     assert JOBS_SENTENCE in page and "<code>python sdp.py db setup-jobs</code>" in page
+    mongo_only = {key: value for key, value in queue.items() if not key.startswith(("add_postgres", "postgres_target"))}
+    page = html.unescape(client.get(pending_path(post(client, "/setup/queue", mongo_only))).text)
+    assert "It rewrites docker-compose.override.yml as YAML (its comments are not kept, its other mounts are): PostgreSQL and StarRocks, without a target here, lose their /jobs_export mount there, if any. " in page
 
 
 def test_the_mcp_confirm_page_says_whether_each_server_is_read_only(client, broker):

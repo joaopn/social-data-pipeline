@@ -318,6 +318,9 @@ def _custom_files(answers, settings, data_types, existing):
         if not chosen:
             raise Refused("at least one field is required for every data type")
         settings["custom_fields"][dt] = _list_items("fields", chosen)
+    # Field types are not asked: on a reconfigure the source's current ones are kept, as the terminal keeps them.
+    if existing.get("custom_field_types"):
+        settings["custom_field_types"] = existing["custom_field_types"]
 
 
 def _custom_databases(answers, settings, name, data_types, has_postgres, has_mongo, has_starrocks, existing):

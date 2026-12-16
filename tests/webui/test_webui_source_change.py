@@ -205,11 +205,11 @@ def test_the_source_page_offers_reconfigure_and_add_classifiers_only_where_they_
 
 
 def test_the_confirm_sentences_say_what_the_actions_write():
-    """Bug class: a confirm page that says less than the action does (the .bak copies, the generic field types written again, the Reddit order, the token in .env, the folders not moved, the refusals while a run is alive, the restart and rerun notes)."""
+    """Bug class: a confirm page that says less than the action does (the .bak copies, the field types kept, the Reddit order, the token in .env, the folders not moved, the refusals while a run is alive, the restart and rerun notes)."""
     fields = {"name": "forum", "profiles": ["parse", "sr_ingest"], "dumps_path": "/srv/d", "hf_token": TOKEN}
     assert actions.source_configure_sentence(fields) == (
         "It writes platform.yaml, parse.yaml, starrocks.yaml in config/sources/forum/ again, from the answers, each file that exists first copied to its .bak beside it (as the terminal does). The files of profiles left out stay as they are: nothing is removed. "
-        "For a source of your own files, platform.yaml's field types are written again as the generic ones (text, and integer for a few common names), as the terminal does: types refined there by hand are lost, the .bak copy keeps them. A Hugging Face source keeps its dataset, its grouping of configs into data types, its fields and their types. "
+        "A source of your own files keeps its field types. A Hugging Face source keeps its dataset, its grouping of configs into data types, its fields and their types. "
         "It writes the Hugging Face token into .env as HF_TOKEN, in place of the line of HF_TOKEN there (a commented one too), or as a new line. "
         "The source's folders: dumps /srv/d. It creates, moves or empties none of them: files in a folder no longer named stay there, and the first run of a profile creates each one that is missing. "
         "An answer left empty is the terminal's Enter: the source's current value where the terminal offers it; the GPUs default to every GPU found, and the compression of a dump pattern whose extension names none to zst, as in the terminal. "

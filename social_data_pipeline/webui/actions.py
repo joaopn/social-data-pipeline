@@ -532,7 +532,7 @@ def source_configure_sentence(fields):
     if name == "reddit":
         parts.append("platform.yaml is written again from the Reddit template (config/templates/reddit.yaml) with the folders, the file format, the row-group size and the buckets, as python sdp.py source add reddit answered yes at Reconfigure? writes it; then the Reddit schema, field and index answers are applied to it, as python sdp.py source configure reddit applies them. A Reddit answer left empty is the template's, so a change made before is kept only as an answer here gives it. (In a terminal, source configure reddit asks the Reddit questions first and, when it adds profiles, writes platform.yaml from the template afterwards, which drops them; here they are applied last.)")
     else:
-        parts.append("For a source of your own files, platform.yaml's field types are written again as the generic ones (text, and integer for a few common names), as the terminal does: types refined there by hand are lost, the .bak copy keeps them. A Hugging Face source keeps its dataset, its grouping of configs into data types, its fields and their types.")
+        parts.append("A source of your own files keeps its field types. A Hugging Face source keeps its dataset, its grouping of configs into data types, its fields and their types.")
     if "hf_token" in fields:
         parts.append(_TOKEN_CLAUSE)
     folders = [f"{stage} {as_written_path(fields[stage + '_path'])}" for stage in SOURCE_STAGES if stage + "_path" in fields]

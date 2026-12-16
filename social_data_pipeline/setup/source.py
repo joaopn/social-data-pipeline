@@ -548,6 +548,9 @@ def run_questionnaire(hw, source_name, db_setup, hf_defaults=None):
                         break
                     print(f"    Error: at least one field is required for '{dt}'.")
                 settings["custom_fields"][dt] = fields
+            # Field types are not asked: on a reconfigure, the ones in platform.yaml (refined there by hand) are kept.
+            if existing.get("custom_field_types"):
+                settings["custom_field_types"] = existing["custom_field_types"]
 
         if has_mongo:
             print()

@@ -383,14 +383,19 @@ def load_db_setup():
     return result
 
 
+def is_source_folder_name(name):
+    """Return True when name is one path component, so that a folder joined from it stays inside config/sources/."""
+    return bool(name) and "/" not in name and "\\" not in name and name not in (".", "..")
+
+
 def resolve_source_name(source_name=None):
     """Resolve a source name, auto-selecting if only one exists, without printing or exiting.
 
-    Returns the source name. Raises ValueError when the named source is not configured, when no source is configured, or when several are and none was named; the message is the text the terminal shows for that case, ready for one print().
+    Returns the source name. Raises ValueError when the named source is not configured (a name that is not one path component never is), when no source is configured, or when several are and none was named; the message is the text the terminal shows for that case, ready for one print().
     """
     if source_name:
         source_dir = SOURCES_DIR / source_name
-        if not source_dir.exists() or not (source_dir / "platform.yaml").exists():
+        if not is_source_folder_name(source_name) or not source_dir.exists() or not (source_dir / "platform.yaml").exists():
             raise ValueError(f"\n  Error: Source '{source_name}' not found in config/sources/\n")
         return source_name
 

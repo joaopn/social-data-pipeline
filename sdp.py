@@ -5810,7 +5810,7 @@ def cmd_source_remove(args):
 def do_source_remove(*, name, _confirm=None):
     """Remove source configuration. Asks nothing itself: `_confirm` is called with the confirmation question and returns True to proceed; without it the removal stops with ActionError before anything is changed. Returns the exit code."""
     source_dir = CONFIG_DIR / "sources" / name
-    if not source_dir.exists():
+    if not _is_one_path_component(name) or not source_dir.exists():
         print(f"\n  Error: Source '{name}' not found in config/sources/\n")
         return 1
 

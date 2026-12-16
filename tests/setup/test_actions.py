@@ -623,12 +623,13 @@ class TestResolveSource:
         assert utils.resolve_source(name) == "ok"
         assert capsys.readouterr().out == ""
 
-    def test_a_name_is_joined_to_the_sources_folder_unchecked(self, sources, capsys):
-        """Bug class: the lookup gaining a rule for names when it moved into a function that raises, so a name the terminal accepts today is refused. The name is joined to config/sources/ as given: one with `..` whose target holds a platform.yaml resolves, in both forms. A caller that must not accept such a name checks it before calling."""
+    def test_a_name_that_leaves_the_sources_folder_is_not_found(self, sources, capsys):
+        """Bug class: a name with `..` joined to config/sources/ as given, so a folder outside it that holds a platform.yaml resolves as a source."""
         sources([], False)
 
-        assert utils.resolve_source_name("../x") == "../x"
-        assert utils.resolve_source("../x") == "../x"
+        with pytest.raises(ValueError) as exc:
+            utils.resolve_source_name("../x")
+        assert str(exc.value) == NOT_FOUND.format(name="../x")
         assert capsys.readouterr().out == ""
 
     @pytest.mark.parametrize("extra, without_ok, name, text", UNRESOLVED)
@@ -715,6 +716,18 @@ class TestCommandEffects:
 
         profiles = ("--profile", "postgres", "--profile", "postgres_mcp")
         assert _compose_calls(project.rec) == [profiles + ("stop", "postgres-mcp"), profiles + ("rm", "-f", "postgres-mcp")]
+
+    def test_removing_a_source_named_outside_the_sources_folder_deletes_nothing(self, project, capsys):
+        """Bug class: `source remove ../x` joining the name to config/sources/ as given and deleting config/x/, a folder outside it."""
+        outside = project.root / "config" / "x"
+        outside.mkdir()
+        (outside / "platform.yaml").write_text("data_types: [posts]\n")
+        before = _snapshot(project.root)
+
+        assert sdp.do_source_remove(name="../x", _confirm=lambda question: True) == 1
+
+        assert capsys.readouterr().out == NOT_FOUND.format(name="../x") + "\n"
+        assert _snapshot(project.root) == before
 
     def test_a_starrocks_reset_names_its_ingest_profile(self, project, capsys):
         """Bug class: the next-step line after a reset naming a profile that does not exist (`starrocks_ingest`; StarRocks loads through `sr_ingest`)."""

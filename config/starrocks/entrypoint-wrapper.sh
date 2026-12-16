@@ -93,9 +93,15 @@ for i in $(seq 1 $MAX_RETRIES); do
     sleep $RETRY_INTERVAL
 done
 
+# Escape a value for a single-quoted SQL string literal: backslash first, then the quote.
+sql_escape() {
+    local s=${1//\\/\\\\}
+    printf '%s' "${s//\'/\'\'}"
+}
+
 # --- Set root password if provided ---
 if [ -n "$STARROCKS_ROOT_PASSWORD" ]; then
-    ESCAPED_PW="${STARROCKS_ROOT_PASSWORD//\'/\'\'}"
+    ESCAPED_PW=$(sql_escape "$STARROCKS_ROOT_PASSWORD")
 
     if mysql -h 127.0.0.1 -P 9030 -u root --skip-password -e "SELECT 1" >/dev/null 2>&1; then
         # Passwordless access works — fresh install or password not yet set
@@ -104,9 +110,11 @@ if [ -n "$STARROCKS_ROOT_PASSWORD" ]; then
             "ALTER USER root IDENTIFIED BY '${ESCAPED_PW}'" 2>/dev/null
         echo "[sdp] Root password set"
     fi
-    MYSQL_AUTH="-u root -p${STARROCKS_ROOT_PASSWORD}"
+    # The fresh-install branch above unset MYSQL_PWD; the client reads the password from it again here, never from its command line.
+    export MYSQL_PWD="$STARROCKS_ROOT_PASSWORD"
+    MYSQL_AUTH=(-u root)
 else
-    MYSQL_AUTH="-u root --skip-password"
+    MYSQL_AUTH=(-u root --skip-password)
 fi
 
 # --- Create/sync read-only user from .ro_credentials ---
@@ -124,12 +132,11 @@ if [ -n "${STARROCKS_RO_USER:-}" ]; then
         echo "[ERROR] STARROCKS_RO_USER='${STARROCKS_RO_USER}' but no password found at $RO_CREDS_FILE. Re-run 'sdp db setup --add starrocks' or 'sdp db recover-password' to regenerate." >&2
         exit 1
     fi
-    RO_USER="$STARROCKS_RO_USER"
-    RO_PASS=$(cat "$RO_CREDS_FILE")
+    RO_USER=$(sql_escape "$STARROCKS_RO_USER")
+    RO_PASS=$(sql_escape "$(cat "$RO_CREDS_FILE")")
 
-    echo "[sdp] Syncing read-only user: $RO_USER"
-    # shellcheck disable=SC2086
-    if ! mysql -h 127.0.0.1 -P 9030 $MYSQL_AUTH -e "
+    echo "[sdp] Syncing read-only user: $STARROCKS_RO_USER"
+    if ! mysql -h 127.0.0.1 -P 9030 "${MYSQL_AUTH[@]}" -e "
         CREATE USER IF NOT EXISTS '${RO_USER}' IDENTIFIED BY '${RO_PASS}';
         ALTER USER '${RO_USER}' IDENTIFIED BY '${RO_PASS}';
         CREATE ROLE IF NOT EXISTS 'sdp_readonly';
@@ -137,10 +144,10 @@ if [ -n "${STARROCKS_RO_USER:-}" ]; then
         GRANT 'sdp_readonly' TO '${RO_USER}';
         SET DEFAULT ROLE 'sdp_readonly' TO '${RO_USER}';
     "; then
-        echo "[ERROR] Failed to sync read-only user '${RO_USER}'. Check 'sdp db status' and StarRocks logs." >&2
+        echo "[ERROR] Failed to sync read-only user '${STARROCKS_RO_USER}'. Check 'sdp db status' and StarRocks logs." >&2
         exit 1
     fi
-    echo "[sdp] Read-only user synced: $RO_USER"
+    echo "[sdp] Read-only user synced: $STARROCKS_RO_USER"
 fi
 
 echo "[sdp] Auth setup complete"

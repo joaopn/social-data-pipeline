@@ -92,7 +92,7 @@ REFUSED_WHILE_STOPPING = frozenset({"login", "call", "session.set_db_password", 
 # The verbs to which the session's database password is added when the request has none.
 DB_PASSWORD_VERBS = frozenset({"run.start", "db.start", "db.index_targets", "db.create_indexes"})
 DB_PASSWORD_FIELD = "admin_password"
-# The services a `db.start` pastes the password into a shell line for (with no service, every configured one), and the characters such a line cannot take.
+# The services whose `db.start` refuses these characters in the password (with no service, every configured one). The PostgreSQL entrypoint once pasted the password into a shell line; it now reads it as data, and the refusal stays so the browser accepts the same inputs as before.
 SHELL_LINE_SERVICES = (None, "postgres", "postgres-mcp")
 SHELL_LINE_CHARACTERS = frozenset("'\"$`\\")
 # What a recorded run is in while it counts as alive.

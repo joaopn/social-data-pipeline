@@ -47,8 +47,11 @@ if [ "${POSTGRES_AUTH_ENABLED:-}" = "true" ]; then
         su postgres -c "pg_ctl start -D $PGDATA \
             -o \"-c hba_file=$CFG/pg_hba.conf -c port=$AUTH_INIT_PORT -c listen_addresses=127.0.0.1\" \
             -w -l /tmp/pg_auth_init.log"
-        su postgres -c "psql -p $AUTH_INIT_PORT -c \
-            \"ALTER USER postgres WITH PASSWORD '${POSTGRES_PASSWORD}'\""
+        # The password reaches psql only through the environment (\getenv) and is quoted by psql (:'pw'); no shell ever parses it.
+        gosu postgres psql -v ON_ERROR_STOP=1 -p "$AUTH_INIT_PORT" <<'EOSQL'
+\getenv pw POSTGRES_PASSWORD
+ALTER USER postgres WITH PASSWORD :'pw';
+EOSQL
         su postgres -c "pg_ctl stop -D $PGDATA -w"
         echo '[CONFIG] Password set successfully'
     fi
@@ -67,24 +70,21 @@ if [ "${POSTGRES_AUTH_ENABLED:-}" = "true" ] && [ -f "$PGDATA/PG_VERSION" ] \
         echo "[ERROR] POSTGRES_RO_USER='${POSTGRES_RO_USER}' but no password found in $RO_CRED_FILE. Re-run 'sdp db setup --add postgres' or 'sdp db recover-password' to regenerate." >&2
         exit 1
     fi
-    RO_USER="$POSTGRES_RO_USER"
-    RO_PWD="$SDP_RO_PASSWORD"
-    echo "[CONFIG] Syncing read-only user: $RO_USER"
+    echo "[CONFIG] Syncing read-only user: $POSTGRES_RO_USER"
     RO_INIT_PORT=54321
     su postgres -c "pg_ctl start -D $PGDATA \
         -o \"-c hba_file=$CFG/pg_hba.conf -c port=$RO_INIT_PORT -c listen_addresses=127.0.0.1\" \
         -w -l /tmp/pg_ro_init.log"
-    su postgres -c "psql -p $RO_INIT_PORT -c \
-        \"DO \\\$\\\$ BEGIN
-          IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '$RO_USER') THEN
-            CREATE ROLE $RO_USER LOGIN PASSWORD '$RO_PWD';
-            GRANT pg_read_all_data TO $RO_USER;
-            RAISE NOTICE 'Created RO user: %', '$RO_USER';
-          ELSE
-            ALTER ROLE $RO_USER PASSWORD '$RO_PWD';
-            RAISE NOTICE 'RO user password synced: %', '$RO_USER';
-          END IF;
-        END \\\$\\\$;\""
+    # Name and password reach psql only through the environment (\getenv) and are quoted by format() (%I, %L); no shell ever parses them. ALTER runs first so that exactly one of the two statements applies.
+    gosu postgres psql -v ON_ERROR_STOP=1 -p "$RO_INIT_PORT" <<'EOSQL'
+\getenv ro_user POSTGRES_RO_USER
+\getenv ro_pwd SDP_RO_PASSWORD
+SELECT format('ALTER ROLE %I PASSWORD %L', :'ro_user', :'ro_pwd')
+ WHERE EXISTS (SELECT FROM pg_roles WHERE rolname = :'ro_user') \gexec
+SELECT format('CREATE ROLE %I LOGIN PASSWORD %L', :'ro_user', :'ro_pwd'),
+       format('GRANT pg_read_all_data TO %I', :'ro_user')
+ WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = :'ro_user') \gexec
+EOSQL
     su postgres -c "pg_ctl stop -D $PGDATA -w"
     echo '[CONFIG] Read-only user ready'
 fi

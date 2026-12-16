@@ -103,14 +103,14 @@ try {
         pwd: $(_js_escape "$RO_PWD"),
         roles: [{role: 'readAnyDatabase', db: 'admin'}, {role: 'clusterMonitor', db: 'admin'}]
     });
-    print('[CONFIG] Created read-only user: $RO_USER');
+    print('[CONFIG] Created read-only user: ' + $(_js_escape "$RO_USER"));
 } catch (e) {
     if (e.codeName === 'DuplicateKey' || e.code === 51003) {
         db.updateUser($(_js_escape "$RO_USER"), {
             pwd: $(_js_escape "$RO_PWD"),
             roles: [{role: 'readAnyDatabase', db: 'admin'}, {role: 'clusterMonitor', db: 'admin'}]
         });
-        print('[CONFIG] Read-only user password synced: $RO_USER');
+        print('[CONFIG] Read-only user password synced: ' + $(_js_escape "$RO_USER"));
     } else {
         throw e;
     }

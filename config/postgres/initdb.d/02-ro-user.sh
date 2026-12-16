@@ -23,12 +23,12 @@ if [ -z "${SDP_RO_PASSWORD:-}" ]; then
     exit 0
 fi
 
-RO_USER="$POSTGRES_RO_USER"
-RO_PWD="$SDP_RO_PASSWORD"
-
-echo "[INITDB] Creating read-only user: $RO_USER"
-psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<-EOSQL
-    CREATE ROLE $RO_USER LOGIN PASSWORD '$RO_PWD';
-    GRANT pg_read_all_data TO $RO_USER;
+echo "[INITDB] Creating read-only user: $POSTGRES_RO_USER"
+# Name and password reach psql only through the environment (\getenv) and are quoted by psql (:"ro_user", :'ro_pwd'); no shell ever parses them.
+psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<'EOSQL'
+\getenv ro_user POSTGRES_RO_USER
+\getenv ro_pwd SDP_RO_PASSWORD
+CREATE ROLE :"ro_user" LOGIN PASSWORD :'ro_pwd';
+GRANT pg_read_all_data TO :"ro_user";
 EOSQL
 echo '[INITDB] Read-only user created'

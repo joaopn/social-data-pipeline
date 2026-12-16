@@ -104,7 +104,7 @@ def test_the_totals_part_adds_up_the_whole_chat_from_its_start(client, scripted)
     scripted.events = [end(index, cost_usd=0.01, duration_ms=1000) if index % 10 == 9 else an_event("text", n=index, text="x") for index in range(450)]
     part = totals(client)
     assert part.status_code == 200 and inline_code(part.text) == []
-    assert [(request["offset"], request["limit"]) for request in scripted.requests if request.get("op") == "chat.events"] == [(0, 200), (200, 200), (400, 200)]
+    assert [(request["offset"], request["limit"]) for request in scripted.requests if request.get("op") == "chat.events"] == [(0, 200), (200, 200), (400, 200), (450, 200)]
     text = text_of(part.text)
     assert "Turns 45 Time 45.0 s Cost 0.4500 USD" in text and chat.TOTALS_SEARCHED not in text
     assert f'hx-trigger="{chat.TOTALS_AGAIN}"' in part.text and 'hx-trigger="load' not in part.text
@@ -116,6 +116,15 @@ def test_the_totals_part_adds_up_the_whole_chat_from_its_start(client, scripted)
     scripted.events = [an_event("user", n=0, text="q"), end(1, is_error="<b>x</b>")]
     text = text_of(totals(client).text)
     assert chat.TOTALS_NONE in text and "1 end of a turn could not be read and is not counted." in text and "<b>" not in text
+
+
+def test_the_totals_part_reads_on_past_a_page_the_runner_cut_by_size(client, scripted):
+    """Bug class: a page shorter than asked taken as the end of the chat, when the runner also cuts a page by its size, so the turns after it are left out."""
+    scripted.events = [end(index, cost_usd=0.01, duration_ms=1000) for index in range(7)]
+    scripted.answers["chat.events"] = lambda request: {"events": scripted.events[request["offset"]:request["offset"] + 3], "next": min(request["offset"] + 3, len(scripted.events)), "running": False}
+    text = text_of(totals(client).text)
+    assert "Turns 7 Time 7.0 s Cost 0.0700 USD" in text
+    assert [request["offset"] for request in scripted.requests if request.get("op") == "chat.events"] == [0, 3, 6, 7]
 
 
 def test_the_totals_part_asks_the_broker_first_and_confines_a_failure(client, scripted, broker, clock):

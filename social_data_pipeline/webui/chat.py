@@ -469,7 +469,7 @@ def queries_model(runner, scheduler, chat_id, clock):
             return model
         events, offset, _running = value
         job_ids_in(events, kept)
-        if len(events) < asked:
+        if not events:
             break
         if offset >= QUERY_EVENTS_MAX:
             model["notes"].append(QUERIES_SEARCHED)
@@ -569,7 +569,7 @@ def totals_model(runner, chat_id, clock):
             return model
         events, offset, _running = value
         totals = turn_totals(events, totals)
-        if len(events) < asked:
+        if not events:
             break
         if offset >= TOTALS_EVENTS_MAX:
             model["notes"].append(TOTALS_SEARCHED)

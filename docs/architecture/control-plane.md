@@ -140,7 +140,7 @@ Below it are the **hints, not a check**: the words of a short list per backend t
 | StarRocks | `INTO OUTFILE`, `FILES(`, `INSERT`, `LOAD`, `SET`, a `;` that is not the last character |
 | MongoDB | `$out`, `$merge`, `$function`, `$accumulator`, `$where`, also with the `$` written `\u0024` |
 
-Words count from a word's start (`OFFSET` does not hint `SET`); a PostgreSQL dollar quote does not hide a word (`$q$COPY ...$q$` hints `COPY`); comments before PostgreSQL's leading `ANALYZE` are skipped, nested block comments as PostgreSQL nests them. An empty list proves nothing. Beside Approve, the window and the page say that the query will run with the database's admin login; beside EXPLAIN, that the page does not check the statement.
+Words count from a word's start (`OFFSET` does not hint `SET`); a PostgreSQL dollar quote does not hide a word (`$q$COPY ...$q$` hints `COPY`); comments before PostgreSQL's leading `ANALYZE` are skipped, nested block comments as PostgreSQL nests them. An empty list proves nothing. Beside Approve, the window and the page say that the query will run with the database's admin login; beside EXPLAIN, that it plans the statement without running it, refuses a query with a second statement and never runs a leading ANALYZE.
 
 The approval carries that digest. The scheduler compares it with the job as it is at that moment: a job that was changed since is refused ("changed"), one that is no longer pending is refused with what it is now, and nothing is approved. A job approved through the web UI names `web-<n>` in the scheduler's record.
 

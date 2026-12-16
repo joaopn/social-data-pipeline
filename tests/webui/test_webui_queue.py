@@ -479,7 +479,7 @@ def test_explain_says_it_runs_with_the_admin_login_and_shows_the_plan_as_text(cl
     door.plan = HOSTILE + "\nSeq Scan on t"
     path = pending_path(choose(client, "queue.explain", token, job_id=JOB_ID))
     shown = main_text(client.get(path).text)
-    assert queue.EXPLAIN_SENTENCE in shown and "admin login" in shown and "can execute" in shown
+    assert queue.EXPLAIN_SENTENCE in shown and "admin login" in shown and "without running it" in shown
     page = follow(client, confirm(client, path, token)).text
     assert "Seq Scan on t" in page and "&lt;script&gt;" in page and not [mark for mark in RAW_MARKS if mark in page]
     assert changes(door) == [{"op": "explain", "job_id": JOB_ID, "by": "web-37"}]

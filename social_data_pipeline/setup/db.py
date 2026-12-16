@@ -551,18 +551,25 @@ def _resolve_ro_password(ro_username, existing):
 def generate_env(settings):
     """Generate .env file content with database and global settings.
 
-    Preserves existing env vars not managed by db setup (e.g. MCP ports,
-    HF_TOKEN) by reading the current .env and appending unmanaged keys.
+    Preserves existing env vars not managed by db setup (e.g. MCP ports) by reading the current .env and appending unmanaged keys. A set HF_HOME or HF_TOKEN is written in place of its placeholder line.
     """
+    env_path = ROOT / ".env"
+    current_lines = env_path.read_text().removesuffix("\n").split("\n") if env_path.exists() else []
+
+    def _hf_line(key):
+        # The last uncommented line of the key in the current .env, else the placeholder.
+        kept = [line.strip() for line in current_lines if line.strip().startswith(f"{key}=")]
+        return kept[-1] if kept else f"# {key}="
+
     lines = [
         "# ===== DATA PATH =====",
         f"DATA_PATH={settings.get('data_path', './data')}",
         "",
         "# ===== HUGGINGFACE CONFIGURATION (ml profile) =====",
         "# Set HF_HOME to specify a custom cache directory for Hugging Face models and datasets.",
-        "# HF_HOME=",
+        _hf_line("HF_HOME"),
         "# Set HF_TOKEN to avoid rate limits and download private models.",
-        "# HF_TOKEN=",
+        _hf_line("HF_TOKEN"),
     ]
 
     if "pgdata_path" in settings:
@@ -636,10 +643,9 @@ def generate_env(settings):
         if "=" in stripped and not stripped.startswith("="):
             managed_keys.add(stripped.split("=", 1)[0])
 
-    env_path = ROOT / ".env"
-    if env_path.exists():
+    if current_lines:
         preserved = []
-        for line in env_path.read_text().splitlines():
+        for line in current_lines:
             stripped = line.lstrip("# ").strip()
             if "=" in stripped and not stripped.startswith("="):
                 key = stripped.split("=", 1)[0]

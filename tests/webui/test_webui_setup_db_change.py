@@ -181,7 +181,7 @@ def test_authentication_switched_off_is_refused_on_its_step_and_never_sent(clien
 
 
 CHANGED_LINES = [
-    "Rewrites .env: its database, export and authentication keys are written anew (DATA_PATH, the keys of each database set up here, DB_EXPORT_PATH, the *_AUTH_ENABLED keys, MONGO_ADMIN_USER and the *_RO_USER keys); every other key in it is kept as it is, except HF_HOME and HF_TOKEN, which are written as empty comment lines, so a value either had is dropped (as the terminal does). The existing .env is kept as .env.bak.",
+    "Rewrites .env: its database, export and authentication keys are written anew (DATA_PATH, the keys of each database set up here, DB_EXPORT_PATH, the *_AUTH_ENABLED keys, MONGO_ADMIN_USER and the *_RO_USER keys); every other key in it is kept as it is, HF_HOME and HF_TOKEN included. The existing .env is kept as .env.bak.",
     "Writes config/db/postgres.yaml, config/postgres/postgresql.local.conf, config/postgres/pg_hba.local.conf; config/db/mongo.yaml; a file that exists already is kept as a .bak copy first.",
     "Makes the export folder ./data/export when it is missing.",
     "Makes the data folder of PostgreSQL (/mnt/pg) when it is missing and writes the read-only user's password into .ro_credentials there (mode 0600).",

@@ -314,7 +314,7 @@ def writes(fields, read=None):
         if "auth" not in fields:
             lines.append("When authentication is on for the databases set up already, the new one gets it too: its authentication keys are set" + (", config/postgres/pg_hba.local.conf is written" if name == "postgres" else "") + ", and the read-only user's password is read from an existing .ro_credentials and written into .ro_credentials in its data folder (made when missing). When it is off, the new database has none.")
     else:
-        lines.append("Rewrites .env: its database, export and authentication keys are written anew (DATA_PATH, the keys of each database set up here, DB_EXPORT_PATH" + (", the *_AUTH_ENABLED keys, MONGO_ADMIN_USER and the *_RO_USER keys" if auth else "") + "); every other key in it is kept as it is, except HF_HOME and HF_TOKEN, which are written as empty comment lines, so a value either had is dropped (as the terminal does). The existing .env is kept as .env.bak.")
+        lines.append("Rewrites .env: its database, export and authentication keys are written anew (DATA_PATH, the keys of each database set up here, DB_EXPORT_PATH" + (", the *_AUTH_ENABLED keys, MONGO_ADMIN_USER and the *_RO_USER keys" if auth else "") + "); every other key in it is kept as it is, HF_HOME and HF_TOKEN included. The existing .env is kept as .env.bak.")
         files = []
         if "postgres" in databases:
             files.append("config/db/postgres.yaml, config/postgres/postgresql.local.conf" + (", config/postgres/pg_hba.local.conf" if auth else ""))

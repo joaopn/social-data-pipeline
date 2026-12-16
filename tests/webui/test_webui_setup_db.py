@@ -168,7 +168,7 @@ def test_every_steps_form_stays_under_the_guards_field_limit(client, broker):
 
 FIRST_TIME = {"databases": ["postgres", "starrocks"], "export_path": "/srv/export", "tablespaces": [{"name": "fast", "path": "/mnt/fast"}], "auth": True, "new_password": ADMIN, "new_password_confirm": ADMIN, "ro_user": True, "ro_password_mode": "generate"}
 FIRST_TIME_LINES = [
-    "Rewrites .env: its database, export and authentication keys are written anew (DATA_PATH, the keys of each database set up here, DB_EXPORT_PATH, the *_AUTH_ENABLED keys, MONGO_ADMIN_USER and the *_RO_USER keys); every other key in it is kept as it is, except HF_HOME and HF_TOKEN, which are written as empty comment lines, so a value either had is dropped (as the terminal does). The existing .env is kept as .env.bak.",
+    "Rewrites .env: its database, export and authentication keys are written anew (DATA_PATH, the keys of each database set up here, DB_EXPORT_PATH, the *_AUTH_ENABLED keys, MONGO_ADMIN_USER and the *_RO_USER keys); every other key in it is kept as it is, HF_HOME and HF_TOKEN included. The existing .env is kept as .env.bak.",
     "Writes config/db/postgres.yaml, config/postgres/postgresql.local.conf, config/postgres/pg_hba.local.conf; config/db/starrocks.yaml, config/starrocks/fe.local.conf, config/starrocks/be.local.conf; a file that exists already is kept as a .bak copy first.",
     "In docker-compose.override.yml (its comments are not kept), the tablespace mounts are replaced by the ones chosen here; those given up are removed; every other mount stays.",
     "Makes the export folder /srv/export when it is missing.",

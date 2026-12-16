@@ -22,7 +22,7 @@ import yaml
 
 from social_data_pipeline.setup import jobs as jobs_setup
 from social_data_pipeline.setup.utils import update_env_file
-from social_data_pipeline.setup.db import _update_override_volumes, generate_db_starrocks_yaml
+from social_data_pipeline.setup.db import _update_override_volumes, generate_db_starrocks_yaml, generate_env
 
 
 # ── update_env_file ─────────────────────────────────────────────────────────
@@ -120,6 +120,21 @@ class TestUpdateEnvFile:
         (tmp_path / ".env").write_text("#  FOO=old example\n#FOO=x\n# FOO=\nBAR=1\n")
         update_env_file({"FOO": "new"})
         assert (tmp_path / ".env").read_text() == "#  FOO=old example\n#FOO=x\nFOO=new\nBAR=1\n"
+
+
+# ── generate_env ────────────────────────────────────────────────────────────
+
+
+def test_db_setup_keeps_a_set_hf_home_and_hf_token_over_two_runs(tmp_path, monkeypatch):
+    """Bug class: re-running `db setup` dropping the Hugging Face cache folder or token from .env, or writing their placeholder twice."""
+    monkeypatch.setattr("social_data_pipeline.setup.db.ROOT", tmp_path)
+    (tmp_path / ".env").write_text("# HF_HOME=\nHF_TOKEN=test-not-a-token\nOTHER=1\n")
+    for _ in range(2):
+        (tmp_path / ".env").write_text(generate_env({"data_path": "./data"}))
+    env = (tmp_path / ".env").read_text().split("\n")
+    assert [line for line in env if "HF_TOKEN=" in line] == ["HF_TOKEN=test-not-a-token"]
+    assert [line for line in env if "HF_HOME=" in line] == ["# HF_HOME="]
+    assert "OTHER=1" in env
 
 
 # ── _update_override_volumes ────────────────────────────────────────────────

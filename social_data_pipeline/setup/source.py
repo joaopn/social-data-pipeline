@@ -1028,7 +1028,11 @@ def main(source_name=None, hf_dataset_id=None):
             n_groups = len(hf_defaults["schema_groups"])
             print(f"  Found {n_configs} configs in {n_groups} schema group(s).\n")
         except HFAPIError as e:
-            print(f"  Error: {e}\n")
+            if e.status_code in (401, 403):
+                # `source add` has no --token flag: the general message names one.
+                print("  Error: Access denied. Set HF_TOKEN for private datasets.\n")
+            else:
+                print(f"  Error: {e}\n")
             sys.exit(1)
 
     print(f"\n  Configuring source: {source_name}")

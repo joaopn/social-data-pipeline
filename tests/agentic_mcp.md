@@ -2,9 +2,9 @@
 
 This document is a runnable checklist for an LLM agent (e.g. Claude Code) to exercise the MCP servers shipped with this repo:
 
-- **`postgres`** — `crystaldba/postgres-mcp`, SSE on `POSTGRES_MCP_PORT` (default 8002), `/sse`
-- **`mongodb`** — patched `kiliczsh/mcp-mongo-server`, streamable HTTP on `MONGO_MCP_PORT` (default 3002), `/mcp`
-- **`starrocks`** — `mcp-server-starrocks`, streamable HTTP on `STARROCKS_MCP_PORT` (default 9002), `/mcp`
+- **`postgres`** — `crystaldba/postgres-mcp`, SSE on `POSTGRES_MCP_PORT` (default 8000), `/sse`
+- **`mongodb`** — patched `kiliczsh/mcp-mongo-server`, streamable HTTP on `MONGO_MCP_PORT` (default 3000), `/mcp`
+- **`starrocks`** — `mcp-server-starrocks`, streamable HTTP on `STARROCKS_MCP_PORT` (default 9000), `/mcp`
 - **`scheduler`** (a.k.a. `jobs`) — the SDP query scheduler, streamable HTTP on `JOBS_PORT` (default 8050), `/mcp`
 
 ## How to run this suite

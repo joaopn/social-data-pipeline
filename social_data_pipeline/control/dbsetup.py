@@ -28,13 +28,13 @@ FIRST_TIME_ONLY = ("databases", "data_path", "export_path")
 PORT_FIELDS = ("pg_port", "mongo_port", "starrocks_port", "starrocks_fe_http_port")
 PATH_FIELDS = ("data_path", "export_path", "pgdata_path", "mongo_data_path", "starrocks_data_path")
 
-# A name PostgreSQL takes unquoted and keeps as it is: the tablespace name and the read-only user's name are written into SQL without quotes (`CREATE TABLESPACE <name>`, `CREATE ROLE <user>` in the entrypoints), and an unquoted name is folded to lower case.
+# A plain lower-case SQL name: a tablespace name is written into SQL without quotes (`CREATE TABLESPACE <name>`), where an unquoted name is folded to lower case; the read-only user's name keeps the same rule.
 SQL_NAME = r"[a-z_][a-z0-9_]{0,62}"
 # The default tablespace of PostgreSQL, which the terminal refuses as a name.
 RESERVED_TABLESPACE = "pgdata"
 # Characters a path may not hold: each is written as it is into .env (where `$` is interpolated by Compose and ` #` starts a comment), into a mount line `host:container` of docker-compose.override.yml (`:`), and into YAML (quotes, `#`, `\`).
 PATH_FORBIDDEN = frozenset("$:#\"'\\`")
-# Characters a typed read-only password may not hold: the entrypoints put it between single quotes in SQL (`PASSWORD '<password>'`), and `.ro_credentials` is read back stripped of white space.
+# Characters a typed read-only password may not hold, kept so the browser accepts the same inputs as before the entrypoints read the password as data; `.ro_credentials` is read back stripped of white space.
 RO_PASSWORD_FORBIDDEN = frozenset("'\"\\`")
 
 class Refused(ValueError):

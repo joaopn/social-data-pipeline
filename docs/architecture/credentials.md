@@ -50,7 +50,7 @@ At the end of `python sdp.py db setup`, the Authentication section asks:
 | Enable database authentication? | No | One answer covers every database chosen in this run |
 | Admin password | None | Asked, but not kept: the password that counts is the one typed at `db start` |
 | Create a read-only user? (required for MCP servers) | Yes | One read-only user shared by all databases |
-| Read-only username | `readonly` | Lower-case letters, digits and `_`, at most 63 characters, not starting with a digit (it is written into SQL unquoted); asked again otherwise. Stored in each `config/db/<db>.yaml` |
+| Read-only username | `readonly` | Lower-case letters, digits and `_`, at most 63 characters, not starting with a digit; asked again otherwise. Stored in each `config/db/<db>.yaml` |
 | Keep existing read-only password? | Yes | Offered only on a re-run with the same username |
 | Auto-generate read-only password? | Yes | 32 URL-safe random characters; "no" asks for one |
 

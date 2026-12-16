@@ -291,7 +291,11 @@ class TestSocketInputsAreNarrowerThanTheCli:
                 parser_choices = actions[field].choices if field in actions else None
                 if isinstance(spec.type, types.Enum):
                     assert parser_choices is not None, f"{name}.{field} is an Enum with nothing in the parser to mirror"
-                    assert spec.type.choices == tuple(parser_choices), f"{name}.{field}"
+                    if (name, field) == ("source.error_logs", "profile"):
+                        # The web UI offers fewer error-log profiles than the terminal on purpose: the socket may be narrower, never wider.
+                        assert set(spec.type.choices) <= set(parser_choices), f"{name}.{field}"
+                    else:
+                        assert spec.type.choices == tuple(parser_choices), f"{name}.{field}"
                     compared.add((name, field))
                 else:
                     assert parser_choices is None, f"{name}.{field} has parser choices but is not an Enum"

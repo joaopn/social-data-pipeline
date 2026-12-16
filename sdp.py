@@ -8538,7 +8538,7 @@ def build_parser():
     src_errors_p = source_sub.add_parser("error-logs", help="Show database ingestion error logs")
     src_errors_p.add_argument("name", nargs="?", help="Source name (default: all sources)")
     src_errors_p.add_argument("--profile", "-p",
-        choices=["postgres_ingest", "postgres_ml", "mongo_ingest"],
+        choices=INGESTION_PROFILES,
         help="Filter by ingestion profile")
     src_errors_p.set_defaults(func=cmd_source_error_logs)
 

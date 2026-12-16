@@ -140,7 +140,9 @@ def build_full(p):
     for folder, count in (("pending", 2), ("approved", 1)):
         for index in range(count):
             p.write(f"data/jobs/{folder}/job{index}.json", "{}\n")
-    p.write("config/postgres_ml/services.yaml", "classifiers:\n  toxic_roberta:\n    suffix: _toxicity\n  lingua: {}\n")
+    # Classifier table suffixes come from the ml profile config, as at ingest; lingua has no config here, so its table takes the classifier's name.
+    p.write("config/ml/pipeline.yaml", "processing:\n  data_types: [submissions, comments]\ngpu_classifiers: [toxic_roberta]\n")
+    p.write("config/ml/gpu_classifiers.yaml", "toxic_roberta:\n  suffix: _toxicity\n")
 
     p.source("reddit", "platform: reddit\ndata_types: [submissions, comments]\ndb_schema: reddit_data\npaths:\n  dumps: /mnt/dumps/reddit\n  parsed: ./data/parsed/reddit\n", ALL_PROFILES)
     p.source("twitter", "data_types: [tweets]\nmongo_db_name: tw_archive\n", ("parse", "postgres_ingest", "mongo_ingest"))

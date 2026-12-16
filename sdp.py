@@ -2719,20 +2719,18 @@ def print_db_verify(data):
     print()
 
 
-def _load_classifier_suffixes():
-    """Load classifier name → table suffix mapping from postgres_ml services config."""
-    import yaml
-    services_path = CONFIG_DIR / "postgres_ml" / "services.yaml"
-    if not services_path.exists():
-        return {}
-    try:
-        cfg = yaml.safe_load(services_path.read_text()) or {}
-        return {
-            name: cls.get("suffix", f"_{name}")
-            for name, cls in cfg.get("classifiers", {}).items()
-        }
-    except (OSError, yaml.YAMLError):
-        return {}
+def _load_classifier_suffixes(source):
+    """Classifier name to table suffix for one source, from its ml and lingua config, where the ingest takes them. A profile whose config cannot be resolved adds nothing (its classifiers then fall back to `_<name>`): a status read never raises."""
+    from social_data_pipeline.core.config import load_classifier_scopes
+    suffixes = {}
+    for profile in ("lingua", "ml"):
+        try:
+            scopes = load_classifier_scopes(CONFIG_DIR, source, profile)
+        except Exception:
+            continue
+        for scope in scopes:
+            suffixes[scope["name"]] = scope["suffix"]
+    return suffixes
 
 
 def _get_ingestion(state_dir, label_split, db_type, verbose):
@@ -2815,7 +2813,7 @@ def _get_ingestion_state(state_dir, label_split, db_type):
 
     # Cache platform configs per source
     platform_cache = {}
-    classifier_suffixes = None  # lazy-loaded
+    classifier_suffixes = {}  # per source, loaded on first use
 
     # Collect entries grouped by source
     source_entries = {}  # {source: [entry, ...]}
@@ -2857,8 +2855,8 @@ def _get_ingestion_state(state_dir, label_split, db_type):
 
         if profile == "ml" and db_type == "postgres":
             # Group ML entries by classifier from processed entry prefixes
-            if classifier_suffixes is None:
-                classifier_suffixes = _load_classifier_suffixes()
+            if source not in classifier_suffixes:
+                classifier_suffixes[source] = _load_classifier_suffixes(source)
 
             # Group processed entries by classifier (prefix before '/')
             by_classifier = {}
@@ -2881,7 +2879,7 @@ def _get_ingestion_state(state_dir, label_split, db_type):
 
             schema = pconfig.get("db_schema", source)
             for cls_name, datasets in sorted(by_classifier.items()):
-                suffix = classifier_suffixes.get(cls_name, f"_{cls_name}")
+                suffix = classifier_suffixes[source].get(cls_name, f"_{cls_name}")
                 table = f"{schema}.{data_type}{suffix}"
                 count = len(datasets)
                 latest = datasets[-1] if datasets else None

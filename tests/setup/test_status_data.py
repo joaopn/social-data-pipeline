@@ -641,3 +641,33 @@ def test_read_source_config_returns_what_load_source_config_prints(content, conf
     else:
         assert warning is None
         assert printed == ""
+
+
+def build_classifier_tables(p):
+    """PostgreSQL classifier results of three sources: one takes its suffixes from the shipped ml and lingua config, one overrides a suffix in its own ml.yaml, one has an ml.yaml that cannot be read."""
+    p.database("postgres")
+    p.write("config/ml/pipeline.yaml", "processing:\n  data_types: [comments]\ngpu_classifiers: [toxic_roberta]\n")
+    p.write("config/ml/gpu_classifiers.yaml", "toxic_roberta:\n  suffix: _toxicity_en\n")
+    p.write("config/lingua/pipeline.yaml", "processing:\n  data_types: [comments]\ncpu_classifiers: [lingua]\n")
+    p.write("config/lingua/cpu_classifiers.yaml", "lingua:\n  suffix: _lang\n")
+    p.source("reddit", "data_types: [comments]\n", ("lingua", "ml", "postgres_ml"))
+    p.source("forum", "data_types: [comments]\n", ("ml", "postgres_ml"))
+    p.write("config/sources/forum/ml.yaml", "gpu_classifiers:\n  toxic_roberta:\n    suffix: _tox\n")
+    p.source("odd", "data_types: [comments]\n", ("postgres_ml",))
+    p.write("config/sources/odd/ml.yaml", golden.BROKEN_YAML)
+    for source in ("reddit", "forum", "odd"):
+        p.state(golden.PG, f"{source}_postgres_ml_comments", golden._state(["toxic_roberta/RC_2024-01", "lingua/RC_2024-01"]))
+
+
+def test_classifier_tables_are_named_by_the_suffixes_the_ingest_uses(tmp_path, monkeypatch, capsys):
+    """Bug class: `db status --verbose` naming a PostgreSQL classifier table by a suffix the ingest does not use, so the operator looks for a table that does not exist. The ingest takes each suffix from the source's ml and lingua config (the shipped classifier config, overridden by the source's own file); a config that cannot be resolved gives the classifier's name, and the status still answers."""
+    golden.deploy(golden.Scenario("classifier-tables", build_classifier_tables, "db status"), tmp_path, monkeypatch)
+
+    database = sdp.get_db_status(verbose=True)["databases"][0]
+
+    tables = {group["source"]: sorted(entry["table"] for entry in group["entries"]) for group in database["ingestion"]["sources"]}
+    assert tables == {
+        "forum": ["forum.comments_lang", "forum.comments_tox"],
+        "odd": ["odd.comments_lang", "odd.comments_toxic_roberta"],
+        "reddit": ["reddit.comments_lang", "reddit.comments_toxicity_en"],
+    }

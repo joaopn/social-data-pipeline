@@ -1500,12 +1500,7 @@ def _warn_mount_drift_after_source_change():
 def _container_mounts(service):
     """Return the live container's Mounts list for `service`, or None.
 
-    Uses `docker compose ps -q <service>` to resolve the container ID, then
-    `docker inspect` to read its mount set. Returns None when the service
-    isn't running or the inspection fails — the caller treats that as
-    "nothing to validate" rather than an error (the user may legitimately
-    invoke `sdp run` before `db start`; compose will start the container
-    fresh with the current override).
+    Uses `docker compose ps -q <service>` to resolve the container ID, then `docker inspect` to read its mount set. Returns None when the service isn't running or the inspection fails — the caller treats that as "nothing to validate" rather than an error. `sdp run` does not start the server: the ingest services have no `depends_on`, so the operator must run `db start` first.
     """
     ps = subprocess.run(
         ["docker", "compose", "ps", "-q", service],
@@ -1535,12 +1530,7 @@ def _validate_run_mounts(profile, source_name, source_paths):
     """Fail-fast guard for `cmd_run`: PG/SR container must already mount the
     source's parsed/output paths before we launch the ingest orchestrator.
 
-    Returns 0 on coherence (or when the target service isn't running, in
-    which case `docker compose run` will start it fresh with the current
-    override). Returns 1 with an actionable hint when the live container
-    is missing one or more expected mounts. The error names the exact
-    `db stop && db start` line that re-generates the override and restarts
-    with the new mount set.
+    Returns 0 on coherence (or when the target service isn't running: the ingest services have no `depends_on`, so `docker compose run` does not start it and the operator must run `db start` first). Returns 1 with an actionable hint when the live container is missing one or more expected mounts. The error names the exact `db stop && db start` line that re-generates the override and restarts with the new mount set.
     """
     from social_data_pipeline.setup.mount_sync import (
         PROFILE_TO_SERVICE, runtime_mount_drift,

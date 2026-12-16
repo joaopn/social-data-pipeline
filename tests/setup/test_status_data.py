@@ -17,7 +17,9 @@ from __future__ import annotations
 
 import argparse
 import ast
+import codecs
 import json
+import locale
 import subprocess
 from pathlib import Path
 
@@ -639,6 +641,34 @@ def test_read_source_config_returns_what_load_source_config_prints(content, conf
     else:
         assert warning is None
         assert printed == ""
+
+
+# Content of a platform.yaml that makes `source list` list the source but gives no usable config, and the reason shown (the words of `source progress`).
+UNUSABLE_PLATFORM_FILES = [
+    pytest.param(b"", "the source config is not a mapping", id="empty"),
+    pytest.param(b"- posts\n- comments\n", "the source config is not a mapping", id="not-a-mapping"),
+    # The reader decodes with the locale's encoding: only a UTF-8 locale refuses these bytes.
+    pytest.param(b"data_types: [caf\xe9]\n", "the source config cannot be read", id="not-utf8", marks=pytest.mark.skipif(codecs.lookup(locale.getpreferredencoding(False)).name != "utf-8", reason="the locale's encoding is not UTF-8")),
+    pytest.param(b"[" * 2000 + b"]" * 2000 + b"\n", "the source config cannot be read", id="nested-too-deep"),
+]
+
+
+@pytest.mark.parametrize("content, reason", UNUSABLE_PLATFORM_FILES)
+def test_a_listed_source_without_a_usable_config_is_not_readable(content, reason, tmp_path, monkeypatch, capsys):
+    """Bug class: a source that `source list` lists but whose platform.yaml gives no usable config (empty, not a mapping, not UTF-8 text, nested too deep for the parser) reported as "not found" by `source status` and `source error-logs`, as if it did not exist, or crashing them with a traceback. Both say the source is not readable."""
+    def build(p):
+        p.source("odd", "", ("postgres_ingest",))
+        (p.root / "config" / "sources" / "odd" / "platform.yaml").write_bytes(content)
+
+    golden.deploy(golden.Scenario("unusable-platform", build, "source status"), tmp_path, monkeypatch)
+    assert utils.list_sources() == ["odd"]
+
+    for getter, printer in ((sdp.get_source_status, sdp.print_source_status), (sdp.get_source_error_logs, sdp.print_source_error_logs)):
+        data = getter(name="odd")
+        entry = data["sources"][0]
+        assert (entry["found"], entry["not_readable"]) == (False, reason)
+        printer(data)
+        assert f"\n  Source 'odd': not readable ({reason})\n" in capsys.readouterr().out
 
 
 def build_classifier_tables(p):

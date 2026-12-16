@@ -12,10 +12,10 @@
       Parsed:    ./data/parsed/bare
       Output:    ./data/output/bare
 
-  Source 'blank': not found
+  Source 'blank': not readable (the source config is not a mapping)
   Warning: Could not read <root>/config/sources/broken/platform.yaml: <yaml error>
 
-  Source 'broken': not found
+  Source 'broken': not readable (the source config cannot be read)
 
   Source: dated
     Platform:    2024-01-01

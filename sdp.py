@@ -5917,15 +5917,39 @@ def cmd_source_status(args):
 
 
 def get_source_status(*, name=None):
-    """Gather what `source status` shows, for the named source or for all. Prints nothing and returns `{"sources": [...]}` for `print_source_status`: one entry per source with `name`, `found` and `warnings` (the lines about a platform.yaml that cannot be read); a source that was found also has `platform`, `data_types`, `profiles`, `paths` and `ingestion` (one entry per database view the terminal shows), and one whose platform.yaml names a Hugging Face dataset `hf_dataset` and `hf_downloaded` (whether its dumps folder holds a downloaded Parquet file; the terminal shows neither). Raises ActionError for a name that is not one path component, the empty string included (only None means all sources); a well-formed name that does not exist is an entry with `found` false."""
+    """Gather what `source status` shows, for the named source or for all. Prints nothing and returns `{"sources": [...]}` for `print_source_status`: one entry per source with `name`, `found`, `not_readable` (None, or why its platform.yaml gives no usable config, in the words of `source progress`) and `warnings` (the lines about a platform.yaml that cannot be read); a source that was found also has `platform`, `data_types`, `profiles`, `paths` and `ingestion` (one entry per database view the terminal shows), and one whose platform.yaml names a Hugging Face dataset `hf_dataset` and `hf_downloaded` (whether its dumps folder holds a downloaded Parquet file; the terminal shows neither). Raises ActionError for a name that is not one path component, the empty string included (only None means all sources); a well-formed name that does not exist is an entry with `found` false."""
     if name is not None and not _is_one_path_component(name):
         raise ActionError(_SOURCE_NAME_NOT_VALID)
     return _get_source_status(name)
 
 
+def _read_status_source_config(source):
+    """The platform.yaml of a source for `source status` and `source error-logs`: (config, warning, not_readable). `config` is a mapping or None; `not_readable` is None, or the reason the file exists but gives no usable config, in the words of `source progress` (`_PROGRESS_CONFIG_NOT_READABLE` when it cannot be read, `_PROGRESS_CONFIG_NOT_A_MAPPING` when it is empty or holds no mapping); `warning` is the reader's line about it, when it gave one. Never raises."""
+    from social_data_pipeline.setup import utils
+
+    try:
+        config, warning = utils.read_source_config(source)
+    except Exception:
+        # The reader lets through an OSError from the look for the file, UnicodeDecodeError for a file that is not text in the locale's encoding, RecursionError and the errors of tagged values PyYAML cannot build, as `source progress` handles them.
+        return None, None, _PROGRESS_CONFIG_NOT_READABLE
+    if isinstance(config, dict):
+        return config, None, None
+    if warning is not None:
+        return None, warning, _PROGRESS_CONFIG_NOT_READABLE
+    if config is None:
+        # The reader gives None both for a missing file and for an empty one.
+        try:
+            exists = (utils.SOURCES_DIR / source / "platform.yaml").exists()
+        except OSError:
+            exists = True
+        if not exists:
+            return None, None, None
+    return None, None, _PROGRESS_CONFIG_NOT_A_MAPPING
+
+
 def _get_source_status(source_name):
     """The body of `get_source_status` without the check of the name. The terminal command calls it with the name as it was typed, which is joined to config/sources/ unchecked, as it always was."""
-    from social_data_pipeline.setup.utils import list_sources, read_source_config, get_source_profiles
+    from social_data_pipeline.setup.utils import list_sources, get_source_profiles
 
     if source_name:
         sources = [source_name]
@@ -5940,8 +5964,8 @@ def _get_source_status(source_name):
     env = load_env()
 
     for source in sources:
-        config, warning = read_source_config(source)
-        entry = {"name": source, "found": config is not None, "warnings": [warning] if warning is not None else []}
+        config, warning, not_readable = _read_status_source_config(source)
+        entry = {"name": source, "found": config is not None, "not_readable": not_readable, "warnings": [warning] if warning is not None else []}
         data["sources"].append(entry)
         if config is None:
             continue
@@ -6012,6 +6036,9 @@ def print_source_status(data):
         source = entry["name"]
         for warning in entry["warnings"]:
             print(warning)
+        if entry["not_readable"]:
+            print(f"\n  Source '{source}': not readable ({entry['not_readable']})")
+            continue
         if not entry["found"]:
             print(f"\n  Source '{source}': not found")
             continue
@@ -6614,7 +6641,7 @@ def cmd_source_error_logs(args):
 
 
 def get_source_error_logs(*, name=None, profile=None):
-    """Gather what `source error-logs` shows, for the named source or for all, for one ingestion profile or for every one. Prints nothing and returns `{"name": ..., "sources": [...]}` for `print_source_error_logs`: `name` is the source asked for (None for all); each source has `name`, `found` and `warnings`, and when found `profiles`, one entry per ingestion profile checked, with the state `files` that hold failed entries and, for MongoDB, the `mongoimport_sections` of the logs for those files. Raises ActionError for a name that is not one path component, the empty string included (only None means all sources), and for a profile that is not an ingestion profile; a well-formed name that does not exist is an entry with `found` false."""
+    """Gather what `source error-logs` shows, for the named source or for all, for one ingestion profile or for every one. Prints nothing and returns `{"name": ..., "sources": [...]}` for `print_source_error_logs`: `name` is the source asked for (None for all); each source has `name`, `found`, `not_readable` (None, or why its platform.yaml gives no usable config, in the words of `source progress`) and `warnings`, and when found `profiles`, one entry per ingestion profile checked, with the state `files` that hold failed entries and, for MongoDB, the `mongoimport_sections` of the logs for those files. Raises ActionError for a name that is not one path component, the empty string included (only None means all sources), and for a profile that is not an ingestion profile; a well-formed name that does not exist is an entry with `found` false."""
     # A profile that does not exist would be checked nowhere and answered with "no errors".
     if profile is not None and profile not in INGESTION_PROFILES:
         raise ActionError("unknown profile")
@@ -6626,7 +6653,7 @@ def get_source_error_logs(*, name=None, profile=None):
 
 def _get_source_error_logs(source_name, profile_filter):
     """The body of `get_source_error_logs` without the checks of the name and the profile. The terminal command calls it with both as they were typed, as it always did."""
-    from social_data_pipeline.setup.utils import list_sources, read_source_config, get_source_profiles
+    from social_data_pipeline.setup.utils import list_sources, get_source_profiles
 
     if source_name:
         sources = [source_name]
@@ -6641,8 +6668,8 @@ def _get_source_error_logs(source_name, profile_filter):
     env = load_env()
 
     for source in sources:
-        config, warning = read_source_config(source)
-        entry = {"name": source, "found": config is not None, "warnings": [warning] if warning is not None else []}
+        config, warning, not_readable = _read_status_source_config(source)
+        entry = {"name": source, "found": config is not None, "not_readable": not_readable, "warnings": [warning] if warning is not None else []}
         data["sources"].append(entry)
         if config is None:
             continue
@@ -6708,6 +6735,9 @@ def print_source_error_logs(data):
         source = entry["name"]
         for warning in entry["warnings"]:
             print(warning)
+        if entry["not_readable"]:
+            print(f"\n  Source '{source}': not readable ({entry['not_readable']})")
+            continue
         if not entry["found"]:
             print(f"\n  Source '{source}': not found")
             continue

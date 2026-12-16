@@ -3,5 +3,5 @@
   ===================================
   Warning: Could not read <root>/config/sources/broken/platform.yaml: <yaml error>
 
-  Source 'broken': not found
+  Source 'broken': not readable (the source config cannot be read)
 

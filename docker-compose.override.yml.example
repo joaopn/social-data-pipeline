@@ -1,11 +1,9 @@
-# Docker Compose override file for user-specific settings.
-# Compose merges docker-compose.override.yml automatically with docker-compose.yml.
+# Example of docker-compose.override.yml, which Compose merges automatically with docker-compose.yml.
 #
-# Tablespace support: run `python setup.py` to auto-generate this file with the
-# correct volume mounts and tablespace assignments in config/postgres/user.yaml.
+# The file is generated: `python sdp.py db` commands write and rewrite it (setup, setup-jobs, start of postgres or starrocks, the unsetups); edit it only through them.
+# Only the PostgreSQL tablespace, StarRocks storage, /jobs_export and per-source mounts are kept; hand edits to anything else are lost.
 #
-# Manual setup: copy this file to docker-compose.override.yml and edit.
-# Each volume maps a host directory (on a separate disk) to /data/tablespace/<name>.
+# This example shows the tablespace form: each volume maps a host directory (on a separate disk) to /data/tablespace/<name>.
 # The container path is used by CREATE TABLESPACE inside PostgreSQL.
 
 services:

@@ -419,13 +419,19 @@ sdp_recover_password_confirm:
 sdp_idx_database:
   prompt: "Which database?"
   explain: >
-    When both PostgreSQL and MongoDB are configured, choose which to create
-    indexes on.
-  default: "Both"
+    Asked only when the source uses more than one configured database. The options are those databases, in the order PostgreSQL, MongoDB, StarRocks, then All (the options below are those of a source on all three; the numbers follow what is listed); with one database it is used without asking.
+  default: "All"
   options:
     1: PostgreSQL
     2: MongoDB
-    3: Both
+    3: StarRocks
+    4: All
+
+sdp_idx_sr_bitmap:
+  prompt: "Select BITMAP indexes (press Enter for all bloom filter)"
+  explain: >
+    StarRocks only. A multi-select of the chosen fields that can take either index, as table.field; the selected ones get a BITMAP index, the rest a bloom filter. Fields of a type that only takes BITMAP get it without asking, and fields that take neither are skipped.
+  default: "(none: every field a bloom filter)"
 
 sdp_idx_save:
   prompt: "Save new indexes to platform.yaml?"

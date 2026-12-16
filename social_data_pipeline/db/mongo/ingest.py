@@ -213,7 +213,7 @@ def validate_file(filepath: str, mode: str = "full") -> str:
     """Validate a file before mongoimport ingestion.
 
     Args:
-        filepath: Path to the file to validate (NDJSON or CSV).
+        filepath: Path to the file to validate (NDJSON, CSV or Parquet; a Parquet file is only checked to open as Parquet).
         mode: "full" (default, validate every line), "tail" (check last 8KB),
               or "none" (skip validation).
 
@@ -225,6 +225,15 @@ def validate_file(filepath: str, mode: str = "full") -> str:
     """
     if mode == "none":
         return "none"
+
+    if filepath.lower().endswith('.parquet'):
+        import pyarrow.parquet as pq
+        try:
+            with pq.ParquetFile(filepath):
+                pass
+        except Exception as e:
+            raise ValueError(f"Not a readable Parquet file: {e}") from e
+        return "ok"
 
     is_csv = filepath.lower().endswith('.csv')
 

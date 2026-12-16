@@ -205,3 +205,18 @@ class TestValidateFile:
         f = tmp_path / "trunc.csv"
         f.write_text('a,b,c\n1,2,3\n4,5')
         assert validate_file(str(f), mode="full") == "truncated"
+
+
+# -- Parquet -------------------------------------------------------------------
+
+
+class TestValidateParquet:
+    def test_parquet_is_not_read_as_ndjson(self, tmp_path):
+        # Catches Parquet input sent to the NDJSON validators and reported as malformed.
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+
+        f = tmp_path / "train-00000.parquet"
+        pq.write_table(pa.table({"id": ["a", "b"], "text": ["x", "y"]}), f)
+        assert validate_file(str(f), mode="full") == "ok"
+        assert validate_file(str(f), mode="tail") == "ok"

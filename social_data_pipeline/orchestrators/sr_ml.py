@@ -219,7 +219,7 @@ def run_pipeline(config_dir: str = "/app/config"):
             print(f"[sdp] Found interrupted file: {interrupted_file} (will be retried)")
             states[dt].clear_in_progress()
 
-    # Apply file filter if FILE_FILTER env var is set (fnmatch on file ID)
+    # Apply file filter if FILE_FILTER env var is set (fnmatch on the full ID or its file stem)
     file_filter = os.environ.get('FILE_FILTER', '')
     if file_filter:
         print(f"[sdp] Applying filter: {file_filter}")
@@ -259,9 +259,9 @@ def run_pipeline(config_dir: str = "/app/config"):
 
         print(f"[sdp] {classifier_name}: Found {len(files)} files")
 
-        # Apply file filter (fnmatch on file ID)
+        # Apply file filter (fnmatch on the full ID when the pattern has a '/', else on the file stem, as in the other profiles)
         if file_filter:
-            files = [(fp, dt, fid) for fp, dt, fid in files if fnmatch(fid, file_filter)]
+            files = [(fp, dt, fid) for fp, dt, fid in files if fnmatch(fid if "/" in file_filter else fid.split("/", 1)[-1], file_filter)]
 
         # Filter out already processed files
         pending_files = [(fp, dt, fid) for fp, dt, fid in files if not states[dt].is_processed(fid)]

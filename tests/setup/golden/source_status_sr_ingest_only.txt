@@ -14,5 +14,3 @@
 
     StarRocks ingestion:
 
-    StarRocks ML ingestion: no data yet for source 'twitter'.
-

@@ -5991,8 +5991,9 @@ def _get_source_status(source_name):
             if not sr_data.is_absolute():
                 sr_data = ROOT / sr_data
             state_dir = sr_data / "state_tracking"
-            entry["ingestion"].append(_get_source_ingestion_state(state_dir, source, "sr_ingest"))
-            entry["ingestion"].append(_get_source_ingestion_state(state_dir, source, "sr_ml"))
+            for sr_profile in ("sr_ingest", "sr_ml"):
+                if sr_profile in profiles:
+                    entry["ingestion"].append(_get_source_ingestion_state(state_dir, source, sr_profile))
 
     return data
 

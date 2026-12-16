@@ -415,11 +415,12 @@ class TransformerClassifier:
         if isinstance(self.gpu_ids, int):
             self.gpu_ids = [self.gpu_ids]
         
-        # Tokenization parallelization: global setting (HuggingFace tokenizer workers)
-        self.tokenize_workers = global_config.get('tokenize_workers', 0)  # 0 = no parallelization
+        # Tokenization parallelization (HuggingFace tokenizer workers): per-classifier, else global, else 0 (no parallelization)
+        self.tokenize_workers = classifier_config.get('tokenize_workers',
+                                                      global_config.get('tokenize_workers', 0))
         
-        # Language filtering (only applies if use_lingua is True globally)
-        self.use_lingua = global_config.get('use_lingua', True)
+        # Language filtering: per-classifier, else global, else True
+        self.use_lingua = classifier_config.get('use_lingua', global_config.get('use_lingua', True))
         self.supported_languages = classifier_config.get('supported_languages', None)
         # If True, classify if either lang OR lang2 matches supported_languages
         # If False (default), only check lang column

@@ -601,7 +601,15 @@ def run_questionnaire(hw, source_name, db_setup, hf_defaults=None):
                 existing_sr_idx = existing.get("custom_sr_indexes", {})
                 settings["custom_sr_indexes"] = {}
                 for dt in data_types:
-                    idx = ask_list(f"  StarRocks BITMAP indexes for '{dt}'", existing_sr_idx.get(dt), tag=f"src_sr_indexes_{dt}")
+                    current = existing_sr_idx.get(dt)
+                    if isinstance(current, dict):
+                        # Typed indexes (written by `db create-indexes`): Enter keeps them, a typed list replaces them.
+                        shown = "; ".join(f"{kind}: {', '.join(map(str, cols)) if isinstance(cols, list) else cols}" for kind, cols in current.items())
+                        print(f"    Current StarRocks indexes for '{dt}': {shown}")
+                        idx = ask_list(f"  StarRocks BITMAP indexes for '{dt}' (Enter keeps the current ones)", None, tag=f"src_sr_indexes_{dt}")
+                        settings["custom_sr_indexes"][dt] = idx or current
+                        continue
+                    idx = ask_list(f"  StarRocks BITMAP indexes for '{dt}'", current, tag=f"src_sr_indexes_{dt}")
                     if idx:
                         settings["custom_sr_indexes"][dt] = idx
 

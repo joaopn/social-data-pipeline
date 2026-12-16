@@ -326,7 +326,7 @@ def _custom_files(answers, settings, data_types, existing):
 def _custom_databases(answers, settings, name, data_types, has_postgres, has_mongo, has_starrocks, existing):
     """The MongoDB, index and primary key questions of a custom platform.
 
-    An index answer left out for a data type keeps its current indexes, as Enter does in the terminal. One difference, on purpose: StarRocks indexes written in the typed form of `db create-indexes` (`{bitmap: [...], bloomfilter: [...]}`) are kept as they are, where the terminal's Enter would take the two keys for column names."""
+    An index answer left out for a data type keeps its current indexes, as Enter does in the terminal. StarRocks indexes written in the typed form of `db create-indexes` (`{bitmap: [...], bloomfilter: [...]}`) are kept as they are; a list given replaces them."""
     if has_mongo:
         settings["mongo_collection_strategy"] = answers.get("mongo_collection_strategy", existing.get("mongo_collection_strategy", "per_data_type"))
         collections = _per_data_type(answers, "mongo_collections", data_types)

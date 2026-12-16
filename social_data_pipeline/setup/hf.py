@@ -34,6 +34,23 @@ class HFAPIError(Exception):
 # HTTP helpers
 # ============================================================================
 
+class _AuthStaysOnHost(urllib.request.HTTPRedirectHandler):
+    """Follows redirects as urllib does, but drops the Authorization header when a redirect leaves the scheme and host of the request: the Hub sends file downloads on to a storage host, which must not get the token. A redirect on the same host keeps it (the Hub's own first hop needs it)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None:
+            old, target = urllib.parse.urlsplit(req.full_url), urllib.parse.urlsplit(new.full_url)
+            default_port = {"https": 443, "http": 80}
+            if (old.scheme, old.hostname, old.port or default_port.get(old.scheme)) != (target.scheme, target.hostname, target.port or default_port.get(target.scheme)):
+                new.remove_header("Authorization")
+        return new
+
+
+# Every request to the Hub (which may carry the token) goes through this opener.
+HUB_OPENER = urllib.request.build_opener(_AuthStaysOnHost)
+
+
 def _hf_api_request(url, token=None):
     """Make a GET request to the HF API. Returns parsed JSON.
 
@@ -53,7 +70,7 @@ def _hf_api_request(url, token=None):
 
     req = urllib.request.Request(url, headers=headers)
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with HUB_OPENER.open(req, timeout=30) as resp:
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         if e.code == 404:
@@ -319,7 +336,7 @@ def download_hf_files(parquet_urls, dumps_dir, dataset_id=None, token=None):
             readme_url = f"https://huggingface.co/datasets/{dataset_id}/raw/main/README.md"
             try:
                 req = urllib.request.Request(readme_url, headers=headers)
-                with urllib.request.urlopen(req, timeout=30) as resp:
+                with HUB_OPENER.open(req, timeout=30) as resp:
                     readme_path.write_bytes(resp.read())
                 print("  Downloaded README.md")
             except (urllib.error.URLError, OSError) as e:
@@ -352,7 +369,7 @@ def download_hf_files(parquet_urls, dumps_dir, dataset_id=None, token=None):
                 print(f"  [{label}] Downloading {filename}...", end="", flush=True)
                 try:
                     req = urllib.request.Request(url, headers=headers)
-                    with urllib.request.urlopen(req, timeout=300) as resp:
+                    with HUB_OPENER.open(req, timeout=300) as resp:
                         size = int(resp.headers.get("Content-Length", 0))
                         downloaded = 0
                         with open(partial, "wb") as f:
@@ -449,7 +466,7 @@ def _get_content_length(url, headers):
     """Get Content-Length for a URL via HEAD request. Returns int or None."""
     try:
         req = urllib.request.Request(url, method="HEAD", headers=headers)
-        with urllib.request.urlopen(req, timeout=10) as resp:
+        with HUB_OPENER.open(req, timeout=10) as resp:
             cl = resp.headers.get("Content-Length")
             return int(cl) if cl else None
     except (urllib.error.URLError, ValueError, OSError):

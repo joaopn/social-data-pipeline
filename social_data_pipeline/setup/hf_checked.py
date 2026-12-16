@@ -62,7 +62,7 @@ def _fetch_json(url, token, max_bytes):
         headers["Authorization"] = f"Bearer {token}"
     request = urllib.request.Request(url, headers=headers)
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
+        with hf.HUB_OPENER.open(request, timeout=TIMEOUT_SECONDS) as response:
             data = response.read(max_bytes + 1)
     except urllib.error.HTTPError as error:
         if error.code == 404:

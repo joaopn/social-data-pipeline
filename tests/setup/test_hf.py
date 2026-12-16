@@ -16,8 +16,10 @@ Bug class:
     derived from the source path, not a positional index)
 """
 
+import urllib.request
 from pathlib import Path
 
+from social_data_pipeline.setup import hf
 from social_data_pipeline.setup.hf import organize_hf_downloads
 
 
@@ -159,3 +161,16 @@ def test_multiple_data_types_routed_separately(tmp_path):
 
     assert (extracted / "comments" / "train_0.parquet").exists()
     assert (extracted / "submissions" / "train_0.parquet").exists()
+
+
+def test_the_hub_token_does_not_follow_a_redirect_to_another_host():
+    """Bug class (security): the Hugging Face token sent on to the storage host a Hub download redirects to, or dropped on the Hub's own same-host redirect that needs it."""
+    handler = next(h for h in hf.HUB_OPENER.handlers if isinstance(h, urllib.request.HTTPRedirectHandler))
+
+    def redirected(url, to):
+        request = urllib.request.Request(url, headers={"Authorization": "Bearer test-not-a-token"})
+        return handler.redirect_request(request, None, 302, "Found", {}, to)
+
+    assert redirected("https://huggingface.co/a", "https://huggingface.co/b").get_header("Authorization") == "Bearer test-not-a-token"
+    assert redirected("https://huggingface.co/a", "https://cdn-lfs.example.org/b").get_header("Authorization") is None
+    assert redirected("https://huggingface.co/a", "http://huggingface.co/b").get_header("Authorization") is None

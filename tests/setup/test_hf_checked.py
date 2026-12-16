@@ -6,7 +6,7 @@ The contracts pinned here, each test naming the bug class it catches:
 - The same grouping answers write the same files: `source add <name> --hf <id>` is driven with scripted answers and the action is called with the answers the wizard sends, both against one stubbed Hub reply, and the files are compared byte for byte.
 - A download refuses a Hub reply that names a folder or file that is not plain (a parent reference, a separator, an address elsewhere) before it writes anything, and downloads the rest as the terminal does.
 
-The Hub is a stand-in for `urllib.request.urlopen`, shared by the terminal's path and the action's; nothing reaches the network.
+The Hub is a stand-in for the Hub opener's `open` (`hf.HUB_OPENER`), shared by the terminal's path and the action's; nothing reaches the network.
 """
 
 from __future__ import annotations
@@ -53,7 +53,7 @@ class Response(io.BytesIO):
 
 
 class Hub:
-    """Stands in for `urllib.request.urlopen`: each address (without its query for the files) answers bytes, or raises; every request is recorded with its headers and method."""
+    """Stands in for `hf.HUB_OPENER.open`: each address (without its query for the files) answers bytes, or raises; every request is recorded with its headers and method."""
 
     def __init__(self, answers):
         self.answers = answers
@@ -72,7 +72,7 @@ class Hub:
 
 def _hub(monkeypatch, answers):
     hub = Hub(answers)
-    monkeypatch.setattr("urllib.request.urlopen", hub)
+    monkeypatch.setattr(hf.HUB_OPENER, "open", hub)
     return hub
 
 
@@ -125,7 +125,7 @@ def test_a_reply_larger_than_the_bound_is_not_read_whole(monkeypatch):
             reads.append(size)
             return super().read(size)
 
-    monkeypatch.setattr("urllib.request.urlopen", lambda request, timeout=None: Big(b"{" + b" " * 10000 + b"}"))
+    monkeypatch.setattr(hf.HUB_OPENER, "open", lambda request, timeout=None: Big(b"{" + b" " * 10000 + b"}"))
 
     with pytest.raises(sdp.ActionError) as exc:
         sdp.get_source_hf_inspect(dataset=DATASET)

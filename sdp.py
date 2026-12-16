@@ -3783,11 +3783,7 @@ def cmd_db_recover_password(args):
         print("  Error: Passwords do not match.")
         return 1
 
-    # Set auth env up front. The PG entrypoint's auth-init block runs
-    # ALTER USER postgres WITH PASSWORD '${POSTGRES_PASSWORD}' on every
-    # start under AUTH_ENABLED=true; without this, intermediate restarts
-    # would silently set the admin password to the empty string before
-    # the explicit psql ALTER below could correct it.
+    # Set auth env up front: the PostgreSQL entrypoint sets the admin password from POSTGRES_PASSWORD at every start with auth on, so the restart at the end must carry the new value.
     _set_auth_env(new_password)
 
     new_ro_password = secrets.token_urlsafe(24) if regenerate_ro else None
@@ -5994,7 +5990,7 @@ def _read_status_source_config(source):
 
 
 def _get_source_status(source_name):
-    """The body of `get_source_status` without the check of the name. The terminal command calls it with the name as it was typed, which is joined to config/sources/ unchecked, as it always was."""
+    """The body of `get_source_status` without the check of the name. The terminal command calls it after refusing a name that is not one source folder name."""
     from social_data_pipeline.setup.utils import list_sources, get_source_profiles
 
     if source_name:

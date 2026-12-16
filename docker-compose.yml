@@ -246,6 +246,7 @@ services:
       # Counterintuitively, rseq=1 (NOT =0) is the working value: =0 lets
       # tcmalloc grab RSEQ and crash, =1 makes glibc grab it instead. Remove
       # this line once mongo upstream merges the vendored tcmalloc fix.
+      # Every mongod launch needs it, including the throwaway password recovery container that sdp.py starts with `docker run`.
       # Refs: MongoDB 8.0/8.2 release notes; stoatchat/self-hosted#268;
       # arch-linux GitLab#185; docker-library/mongo#747.
       GLIBC_TUNABLES: "glibc.pthread.rseq=1"

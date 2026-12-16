@@ -3924,6 +3924,8 @@ def cmd_db_recover_password(args):
             result = subprocess.run(
                 ["docker", "run", "-d",
                  "--name", "sdp-mongo-recovery",
+                 # Same glibc RSEQ workaround as the compose mongo service
+                 "-e", "GLIBC_TUNABLES=glibc.pthread.rseq=1",
                  "-v", f"{mongo_data_path}/db:/data/db",
                  "-v", f"{mongod_conf_host}:/etc/mongo/config/mongod.conf:ro",
                  "mongo:8",

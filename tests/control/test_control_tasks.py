@@ -247,7 +247,7 @@ class TestARunningTask:
             for name in ("cmdline", "environ"):
                 content = Path(f"/proc/{pid}/{name}").read_bytes()
                 assert content and PLANTED.encode() not in content, (pid, name)
-        assert deployment.entry(run_id)["state"] == "running"
+        wait_for("the record to say running", lambda: deployment.entry(run_id)["state"] == "running")
 
         assert runstore.cancel_run(deployment.root, {}, run_id) == runstore.CANCEL_REQUESTED
         entry = deployment.ended(run_id)

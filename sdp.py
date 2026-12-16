@@ -2478,7 +2478,9 @@ def _resolve_cred_state(db, env):
         state["mode"] = None
         state["host_owned"] = None
     try:
-        cred_path.read_text()
+        # Opened only to learn whether it can be read; nothing is read from it.
+        with open(cred_path, "rb"):
+            pass
         state["readable"] = True
     except OSError:
         state["readable"] = False

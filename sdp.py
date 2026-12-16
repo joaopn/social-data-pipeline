@@ -4,7 +4,7 @@
 Unified entrypoint for database management, source configuration, and pipeline execution.
 
 Usage:
-    sdp.py db setup                          Configure databases (PostgreSQL, MongoDB)
+    sdp.py db setup                          Configure databases (PostgreSQL, MongoDB, StarRocks)
     sdp.py db setup --add <db>               Add a single database to existing setup
     sdp.py db settings [--json]              Show the current answers of db setup (never a password)
     sdp.py db setup-mcp                      Configure MCP servers for databases
@@ -12,12 +12,14 @@ Usage:
     sdp.py db setup-llm                      Bundle: setup-mcp then setup-jobs
     sdp.py db restart-needed                 List the running services whose settings changed after they started
     sdp.py db llm-settings                   Show the current answers of setup-mcp and setup-jobs
-    sdp.py db start [service]                Start services (postgres|mongo|starrocks|postgres-mcp|mongo-mcp|starrocks-mcp|all)
-    sdp.py db stop [service]                 Stop services (postgres|mongo|starrocks|postgres-mcp|mongo-mcp|starrocks-mcp|all)
+    sdp.py db start [service]                Start services (postgres|mongo|starrocks|postgres-mcp|mongo-mcp|starrocks-mcp|jobs)
+    sdp.py db stop [service]                 Stop services (postgres|mongo|starrocks|postgres-mcp|mongo-mcp|starrocks-mcp|jobs)
     sdp.py db status                         Show database config and health
+    sdp.py db verify [--db <name>] [--json]  Check config, env, credentials, containers and mounts agree; exits 1 on drift
     sdp.py db unsetup                        Remove database config (and optionally data)
     sdp.py db reset --db <name>              Wipe one database's data (keeps config)
     sdp.py db unsetup-mcp                    Remove MCP configuration
+    sdp.py db unsetup-jobs                   Remove the query scheduler's configuration and stop its container
     sdp.py db recover-password               Reset database admin password
     sdp.py db create-indexes [--source <name>] Interactively create database indexes
     sdp.py db index-targets --source <name> --db <db>  List the tables, columns and indexes create-indexes offers
@@ -70,13 +72,12 @@ Usage:
     sdp.py chat query-limit [<seconds>]      Show or set the read-only query limit of the chat's MongoDB and StarRocks MCP servers
     sdp.py chat auto-title [on|off]          Show or set whether a new chat gets a short title made by the chat's model (on by default)
     sdp.py chat claude-code [--install V]    Show the installed and the tested Claude Code version, or install stable, latest or an exact version
+    sdp.py chat prompt [--instructions-file P] [--queue-file P] [--reset]  Show or set the starting prompt of new chats
     sdp.py chat unsetup                      Remove the chat's images, settings, credential and installed Claude Code (and, if asked, all chats)
 
     sdp.py config list                       List the .yaml and .conf files under config/, each marked editable or read-only
     sdp.py config show <file>                Print the text of one listed file
     sdp.py config set <file> --text-file <path>  Replace an editable (override) file with the text of a file
-
-    sdp.py setup                             Legacy: full interactive setup (core + classifiers + platform)
 """
 
 import argparse
@@ -8352,7 +8353,7 @@ def build_parser():
     db_parser = subparsers.add_parser("db", help="Database management")
     db_sub = db_parser.add_subparsers(dest="db_command", help="Database command")
 
-    db_setup_p = db_sub.add_parser("setup", help="Configure databases (PostgreSQL, MongoDB)")
+    db_setup_p = db_sub.add_parser("setup", help="Configure databases (PostgreSQL, MongoDB, StarRocks)")
     db_setup_p.add_argument("--add", choices=["postgres", "mongo", "starrocks"],
                             help="Add a single database to existing setup without reconfiguring others")
     db_setup_p.set_defaults(func=cmd_db_setup)

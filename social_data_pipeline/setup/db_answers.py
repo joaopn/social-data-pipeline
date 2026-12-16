@@ -244,7 +244,7 @@ def write_first_time(settings, files):
 
 
 def _write_ro_credentials(settings):
-    """`_write_ro_credentials` with each relative data folder taken from the deployment folder (the terminal takes it from the folder it runs in, which for the broker's child is the deployment folder too)."""
+    """`_write_ro_credentials` with each relative data folder taken from the deployment folder, as the terminal takes it."""
     written = []
     for name, key in db.DB_DATA_PATH_KEYS.items():
         if key in settings:
@@ -320,8 +320,11 @@ def ro_password_present(existing):
         folder = existing.get(key)
         if not isinstance(folder, str) or not folder:
             continue
+        folder = Path(folder)
+        if not folder.is_absolute():
+            folder = db.ROOT / folder
         try:
-            content = (Path(folder) / ".ro_credentials").read_text().strip()
+            content = (folder / ".ro_credentials").read_text().strip()
         except (OSError, ValueError):
             continue
         if content and (":" not in content or content.partition(":")[2]):

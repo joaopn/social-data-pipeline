@@ -990,6 +990,9 @@ def _write_ro_password_for(db_name: str, data_path, password: str) -> str:
             temp file before raising.
     """
     data_path = Path(data_path)
+    if not data_path.is_absolute():
+        # A relative data path is relative to the deployment folder, as Compose reads it.
+        data_path = ROOT / data_path
     cred_file = data_path / ".ro_credentials"
     tmp_file = data_path / ".ro_credentials.tmp"
     payload = password + "\n"
@@ -1092,7 +1095,10 @@ def _read_existing_ro_password(existing):
         data_path = existing.get(path_key)
         if not data_path:
             continue
-        cred_file = Path(data_path) / ".ro_credentials"
+        data_path = Path(data_path)
+        if not data_path.is_absolute():
+            data_path = ROOT / data_path
+        cred_file = data_path / ".ro_credentials"
         if not cred_file.exists():
             continue
         try:

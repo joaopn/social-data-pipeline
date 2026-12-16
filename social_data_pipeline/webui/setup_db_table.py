@@ -309,8 +309,8 @@ def writes(fields, read=None):
                 "starrocks": "STARROCKS_DATA_PATH, STARROCKS_PORT, STARROCKS_FE_HTTP_PORT, STARROCKS_MEM_LIMIT (when a limit is set)" + (", STARROCKS_AUTH_ENABLED, STARROCKS_RO_USER (with a read-only user)" if auth else "")}[name]
         lines.append(f"Sets these keys in .env and leaves every other line of it as it is: {keys}.")
         if (name == "postgres" and fields.get("tablespaces")) or (name == "starrocks" and fields.get("starrocks_storage_paths")):
-            what = "tablespace" if name == "postgres" else "extra disk"
-            lines.append(f"Rewrites docker-compose.override.yml: the {name} block becomes one mount per {what}, so every other mount of that block is dropped (the scheduler's /jobs_export mount included, until `db setup-jobs` is run again); the other services' blocks stay.")
+            what = "tablespace" if name == "postgres" else "extra-disk"
+            lines.append(f"In docker-compose.override.yml (its comments are not kept), the {what} mounts of {DATABASE_NAMES[name]} are replaced by the ones chosen here; those given up are removed; every other mount stays.")
         if "auth" not in fields:
             lines.append("When authentication is on for the databases set up already, the new one gets it too: its authentication keys are set" + (", config/postgres/pg_hba.local.conf is written" if name == "postgres" else "") + ", and the read-only user's password is read from an existing .ro_credentials and written into .ro_credentials in its data folder (made when missing). When it is off, the new database has none.")
     else:
@@ -323,10 +323,13 @@ def writes(fields, read=None):
         if "starrocks" in databases:
             files.append("config/db/starrocks.yaml, config/starrocks/fe.local.conf, config/starrocks/be.local.conf")
         lines.append("Writes " + "; ".join(files) + "; a file that exists already is kept as a .bak copy first.")
-        if tablespaces or storage:
-            lines.append("Rewrites docker-compose.override.yml whole, with only the tablespace and extra-disk mounts: every other entry in it is dropped, the scheduler's /jobs_export mounts included (run `db setup-jobs` again to put them back).")
-        elif change and (read["tablespaces"] or read["storage_paths"]):
-            lines.append("Leaves docker-compose.override.yml as it is: the mounts of the tablespaces and extra disks given up here stay in it (as the terminal leaves them), and the database no longer uses them.")
+        kinds = []
+        if "postgres" in databases and (tablespaces or (change and read["tablespaces"])):
+            kinds.append("tablespace")
+        if "starrocks" in databases and (storage or (change and read["storage_paths"])):
+            kinds.append("extra-disk")
+        if kinds:
+            lines.append(f"In docker-compose.override.yml (its comments are not kept), the {' and '.join(kinds)} mounts are replaced by the ones chosen here; those given up are removed; every other mount stays.")
         lines.append("Makes the export folder " + _or_default(fields, "export_path", "<data base path>/export", read if change else None) + " when it is missing.")
     for name in databases:
         key = DATA_PATH_KEYS[name]

@@ -6,9 +6,9 @@ doesn't clobber the others. Silent regressions here look like "I ran
 
 - `update_env_file`: merges KEY=VALUE updates into .env, replacing existing
   occurrences (commented or not), appending unknowns, leaving siblings alone.
-- `_update_override_volumes`: writes a service's volume mounts to
-  docker-compose.override.yml while preserving other services already
-  present in the file.
+- `_update_override_volumes`: replaces a service's setup mounts (tablespaces,
+  extra StarRocks disks) in docker-compose.override.yml while preserving every
+  other mount and service already present in the file.
 
 The unsetup symmetric trim logic (`db unsetup <db>`) is inlined inside
 `_unsetup_single_db` and is covered indirectly by the auth full-cycle
@@ -121,10 +121,10 @@ def _read_override(path):
 class TestUpdateOverrideVolumes:
     def test_creates_file_when_missing(self, tmp_path, monkeypatch):
         monkeypatch.setattr("social_data_pipeline.setup.db.ROOT", tmp_path)
-        _update_override_volumes("postgres", ["./pg_data:/var/lib/postgresql/data"])
+        _update_override_volumes("postgres", ["/mnt/fast:/data/tablespace/fast"])
         data = _read_override(tmp_path / "docker-compose.override.yml")
         assert data["services"]["postgres"]["volumes"] == [
-            "./pg_data:/var/lib/postgresql/data"
+            "/mnt/fast:/data/tablespace/fast"
         ]
 
     def test_preserves_other_services(self, tmp_path, monkeypatch):
@@ -133,39 +133,54 @@ class TestUpdateOverrideVolumes:
         monkeypatch.setattr("social_data_pipeline.setup.db.ROOT", tmp_path)
         existing = {
             "services": {
-                "postgres": {"volumes": ["./pg_data:/var/lib/postgresql/data"]},
+                "postgres": {"volumes": ["/mnt/fast:/data/tablespace/fast"]},
             },
         }
         (tmp_path / "docker-compose.override.yml").write_text(yaml.dump(existing))
 
-        _update_override_volumes("mongo", ["./mongo_data:/data/db"])
+        _update_override_volumes("starrocks", ["/mnt/a:/data/deploy/starrocks/be/storage_0"])
 
         data = _read_override(tmp_path / "docker-compose.override.yml")
         # Both services present.
         assert "postgres" in data["services"]
-        assert "mongo" in data["services"]
+        assert "starrocks" in data["services"]
         # Original postgres mount untouched.
         assert data["services"]["postgres"]["volumes"] == [
-            "./pg_data:/var/lib/postgresql/data"
+            "/mnt/fast:/data/tablespace/fast"
         ]
-        assert data["services"]["mongo"]["volumes"] == ["./mongo_data:/data/db"]
+        assert data["services"]["starrocks"]["volumes"] == ["/mnt/a:/data/deploy/starrocks/be/storage_0"]
 
     def test_replaces_same_service(self, tmp_path, monkeypatch):
-        # Re-running setup --add for the same DB must replace its mounts,
-        # not append. (Setup is the source of truth for that DB's mounts.)
+        # Re-running setup --add for the same DB must replace its setup mounts,
+        # not append, and keep its other mounts (the scheduler's /jobs_export,
+        # per-source mounts). An empty list removes the setup mounts.
         monkeypatch.setattr("social_data_pipeline.setup.db.ROOT", tmp_path)
         existing = {
             "services": {
-                "postgres": {"volumes": ["./old:/var/lib/postgresql/data"]},
+                "postgres": {"volumes": [
+                    "/mnt/old:/data/tablespace/old",
+                    "./results:/jobs_export:rw",
+                    "/mnt/ssd/parsed/x:/data/parsed/x:ro",
+                ]},
             },
         }
         (tmp_path / "docker-compose.override.yml").write_text(yaml.dump(existing))
 
-        _update_override_volumes("postgres", ["./new:/var/lib/postgresql/data"])
+        _update_override_volumes("postgres", ["/mnt/new:/data/tablespace/new"])
 
         data = _read_override(tmp_path / "docker-compose.override.yml")
         assert data["services"]["postgres"]["volumes"] == [
-            "./new:/var/lib/postgresql/data"
+            "/mnt/new:/data/tablespace/new",
+            "./results:/jobs_export:rw",
+            "/mnt/ssd/parsed/x:/data/parsed/x:ro",
+        ]
+
+        _update_override_volumes("postgres", [])
+
+        data = _read_override(tmp_path / "docker-compose.override.yml")
+        assert data["services"]["postgres"]["volumes"] == [
+            "./results:/jobs_export:rw",
+            "/mnt/ssd/parsed/x:/data/parsed/x:ro",
         ]
 
     def test_corrupt_yaml_does_not_explode(self, tmp_path, monkeypatch):
@@ -176,16 +191,16 @@ class TestUpdateOverrideVolumes:
             "this: is\n  not: [valid"
         )
 
-        _update_override_volumes("mongo", ["./mongo:/data/db"])
+        _update_override_volumes("starrocks", ["/mnt/a:/data/deploy/starrocks/be/storage_0"])
 
         data = _read_override(tmp_path / "docker-compose.override.yml")
-        assert "mongo" in data["services"]
+        assert "starrocks" in data["services"]
 
     def test_writes_auto_generated_header(self, tmp_path, monkeypatch):
         # The header signals the file is owned by sdp setup and helps
         # users know not to hand-edit it.
         monkeypatch.setattr("social_data_pipeline.setup.db.ROOT", tmp_path)
-        _update_override_volumes("postgres", ["./pg:/var/lib/postgresql/data"])
+        _update_override_volumes("postgres", ["/mnt/fast:/data/tablespace/fast"])
         text = (tmp_path / "docker-compose.override.yml").read_text()
         assert text.startswith("# Auto-generated")
 

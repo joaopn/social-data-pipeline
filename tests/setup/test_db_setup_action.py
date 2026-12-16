@@ -14,6 +14,7 @@ import stat
 from pathlib import Path
 
 import pytest
+import yaml
 
 import sdp
 from social_data_pipeline.control import types, verbs
@@ -139,6 +140,20 @@ def test_first_time_answers_write_what_the_terminal_writes(tmp_path, monkeypatch
     for name, path in written.items():
         assert _shape(path) == _shape(expected[name]) == (0o600, 1, len(RO) + 1)
         assert path.read_bytes() == expected[name].read_bytes()
+
+
+def test_a_setup_run_again_keeps_the_other_mounts_of_the_compose_override(tmp_path, monkeypatch):
+    """Bug class: `db setup` run again rewriting docker-compose.override.yml with only its own mounts, so the scheduler's /jobs_export mount is lost, or leaving the mount of a tablespace given up."""
+    _project(tmp_path, ENV)
+    override = tmp_path / "docker-compose.override.yml"
+    override.write_text("services:\n  postgres:\n    volumes:\n    - /mnt/old:/data/tablespace/old\n    - ./results:/jobs_export:rw\n  starrocks:\n    volumes:\n    - ./results:/jobs_export:rw\n")
+
+    _terminal(monkeypatch, tmp_path, {"db_databases": "postgres", "db_tablespaces": "n"})
+
+    assert yaml.safe_load(override.read_text())["services"] == {
+        "postgres": {"volumes": ["./results:/jobs_export:rw"]},
+        "starrocks": {"volumes": ["./results:/jobs_export:rw"]},
+    }
 
 
 def test_first_time_with_every_default_writes_what_the_terminal_writes(tmp_path, monkeypatch):

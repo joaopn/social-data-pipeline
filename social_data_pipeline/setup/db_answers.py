@@ -2,8 +2,8 @@
 
 Used by the CLI's action `do_db_setup` (the verb `db.setup`, the web UI's "Set up a database" and "Change…") and its read `get_db_settings` (`settings_read`: the current value of every question, never a password). Two paths, as the terminal has them:
 
-- The questionnaire (`first_time_settings`, `write_first_time`), the first time or over databases set up already: the answers of `db.main` (`run_questionnaire`, whose defaults are then the current values, and which offers to keep the tablespaces, the extra StarRocks disks, the PGTune output and the read-only password: `keep_tablespaces`, `keep_storage_paths`, `keep_pgtune`, the read-only password's `keep`), then its write step: `.env` rewritten by `generate_env` (keys it does not manage are kept), `config/db/<db>.yaml` per database, `config/postgres/postgresql.local.conf` (and `pg_hba.local.conf` with authentication) for PostgreSQL, `config/starrocks/fe.local.conf` and `be.local.conf` for StarRocks, `docker-compose.override.yml` rewritten whole when there are tablespaces or extra StarRocks disks, each existing file kept as `.bak`; the export folder made; `.ro_credentials` written into each database's data folder with a read-only user.
-- One database added (`add_settings`, `write_added`): the answers of `db.add_database`, then its write step: that database's files, its `.env` keys merged by `update_env_file`, its block of `docker-compose.override.yml` replaced by `_update_override_volumes`, its `.ro_credentials`. When authentication is on already, the new database gets it with the same read-only user and password, as the terminal does.
+- The questionnaire (`first_time_settings`, `write_first_time`), the first time or over databases set up already: the answers of `db.main` (`run_questionnaire`, whose defaults are then the current values, and which offers to keep the tablespaces, the extra StarRocks disks, the PGTune output and the read-only password: `keep_tablespaces`, `keep_storage_paths`, `keep_pgtune`, the read-only password's `keep`), then its write step: `.env` rewritten by `generate_env` (keys it does not manage are kept), `config/db/<db>.yaml` per database, `config/postgres/postgresql.local.conf` (and `pg_hba.local.conf` with authentication) for PostgreSQL, `config/starrocks/fe.local.conf` and `be.local.conf` for StarRocks, `docker-compose.override.yml` with the tablespace and extra StarRocks disk mounts of the databases set up replaced and every other mount kept, each existing file kept as `.bak`; the export folder made; `.ro_credentials` written into each database's data folder with a read-only user.
+- One database added (`add_settings`, `write_added`): the answers of `db.add_database`, then its write step: that database's files, its `.env` keys merged by `update_env_file`, its tablespace or extra-disk mounts in `docker-compose.override.yml` replaced by `_update_override_volumes`, its `.ro_credentials`. When authentication is on already, the new database gets it with the same read-only user and password, as the terminal does.
 
 An answer left out (None) is what pressing Enter takes in the terminal, computed the same way (from the existing settings and this machine's memory and cores); the PGTune output left out is none (the terminal's "skip"). The values are the terminal's types: `ask` returns text, so the StarRocks heap and memory sizes are kept as text, as the terminal writes them. The functions never prompt, never exit and never print a secret; a refusal is `SetupRefused` with a message that holds no answer. The generators and writers are the questionnaire's own (`setup.db`, `setup.utils`), so the terminal path is not touched.
 """
@@ -223,10 +223,9 @@ def first_time_files(settings):
         files.append((db.CONFIG_DIR / "db" / "starrocks.yaml", db.generate_db_starrocks_yaml(settings)))
         files.append((db.CONFIG_DIR / "starrocks" / "fe.local.conf", db.generate_starrocks_fe_conf(settings)))
         files.append((db.CONFIG_DIR / "starrocks" / "be.local.conf", db.generate_starrocks_be_conf(settings)))
-    if "tablespaces" in settings or settings.get("starrocks_storage_paths"):
-        override = db.generate_docker_compose_override(settings)
-        if override:
-            files.append((db.ROOT / "docker-compose.override.yml", override))
+    override = db.generate_docker_compose_override(settings, settings["databases"])
+    if override:
+        files.append((db.ROOT / "docker-compose.override.yml", override))
     return files
 
 
@@ -296,11 +295,7 @@ def added_files(name, settings):
             env["STARROCKS_AUTH_ENABLED"] = "true"
             if settings.get("ro_username"):
                 env["STARROCKS_RO_USER"] = settings["ro_username"]
-    volumes = []
-    if name == "postgres" and settings.get("tablespaces"):
-        volumes = [f"{path}:/data/tablespace/{ts}" for ts, path in settings["tablespaces"].items() if ts != "pgdata"]
-    if name == "starrocks" and settings.get("starrocks_storage_paths"):
-        volumes = [f"{path}:/data/deploy/starrocks/be/storage_{i}" for i, path in enumerate(settings["starrocks_storage_paths"])]
+    volumes = db.setup_mounts(name, settings) if name in ("postgres", "starrocks") else []
     return files, env, volumes
 
 
@@ -309,8 +304,7 @@ def write_added(name, settings, files, env, volumes):
     utils.write_files(files)
     utils.update_env_file(env)
     print("  Updated: .env", flush=True)
-    if volumes:
-        db._update_override_volumes(name, volumes)
+    if name in ("postgres", "starrocks") and db._update_override_volumes(name, volumes):
         print("  Updated: docker-compose.override.yml", flush=True)
     if settings.get("auth_enabled") and settings.get("ro_username") and settings.get("ro_password"):
         for written in _write_ro_credentials(settings):

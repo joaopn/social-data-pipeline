@@ -170,7 +170,7 @@ FIRST_TIME = {"databases": ["postgres", "starrocks"], "export_path": "/srv/expor
 FIRST_TIME_LINES = [
     "Rewrites .env: its database, export and authentication keys are written anew (DATA_PATH, the keys of each database set up here, DB_EXPORT_PATH, the *_AUTH_ENABLED keys, MONGO_ADMIN_USER and the *_RO_USER keys); every other key in it is kept as it is, except HF_HOME and HF_TOKEN, which are written as empty comment lines, so a value either had is dropped (as the terminal does). The existing .env is kept as .env.bak.",
     "Writes config/db/postgres.yaml, config/postgres/postgresql.local.conf, config/postgres/pg_hba.local.conf; config/db/starrocks.yaml, config/starrocks/fe.local.conf, config/starrocks/be.local.conf; a file that exists already is kept as a .bak copy first.",
-    "Rewrites docker-compose.override.yml whole, with only the tablespace and extra-disk mounts: every other entry in it is dropped, the scheduler's /jobs_export mounts included (run `db setup-jobs` again to put them back).",
+    "In docker-compose.override.yml (its comments are not kept), the tablespace mounts are replaced by the ones chosen here; those given up are removed; every other mount stays.",
     "Makes the export folder /srv/export when it is missing.",
     "Makes the data folder of PostgreSQL (<data base path>/database/postgres) when it is missing and writes the read-only user's password into .ro_credentials there (mode 0600).",
     "Makes the data folder of StarRocks (<data base path>/database/starrocks) when it is missing and writes the read-only user's password into .ro_credentials there (mode 0600).",
@@ -183,7 +183,7 @@ ADDED = {"add": "starrocks", "starrocks_data_path": "/srv/sr", "starrocks_storag
 ADDED_LINES = [
     "Writes config/db/starrocks.yaml, config/starrocks/fe.local.conf and config/starrocks/be.local.conf; a file that exists already is kept as a .bak copy first.",
     "Sets these keys in .env and leaves every other line of it as it is: STARROCKS_DATA_PATH, STARROCKS_PORT, STARROCKS_FE_HTTP_PORT, STARROCKS_MEM_LIMIT (when a limit is set).",
-    "Rewrites docker-compose.override.yml: the starrocks block becomes one mount per extra disk, so every other mount of that block is dropped (the scheduler's /jobs_export mount included, until `db setup-jobs` is run again); the other services' blocks stay.",
+    "In docker-compose.override.yml (its comments are not kept), the extra-disk mounts of StarRocks are replaced by the ones chosen here; those given up are removed; every other mount stays.",
     "When authentication is on for the databases set up already, the new one gets it too: its authentication keys are set, and the read-only user's password is read from an existing .ro_credentials and written into .ro_credentials in its data folder (made when missing). When it is off, the new database has none.",
     "No other folder is made or changed here, and no data is moved.",
     "Nothing is started: start the database afterwards (python sdp.py db start).",
@@ -192,7 +192,7 @@ ADDED_LINES = [
 
 @pytest.mark.parametrize("fields, lines", [(FIRST_TIME, FIRST_TIME_LINES), (ADDED, ADDED_LINES)])
 def test_the_confirm_pages_lines_are_pinned_whole(fields, lines):
-    """Bug class: a confirm page that says less than the setup does (the .env rewrite dropping HF_TOKEN, the override rewritten whole, the read-only password files and their folders, the admin password's handling), which the operator confirms on trust. Written from `setup.db_answers` and `setup.db`; change them together."""
+    """Bug class: a confirm page that says less than the setup does (the .env rewrite dropping HF_TOKEN, the setup mounts replaced in the override, the read-only password files and their folders, the admin password's handling), which the operator confirms on trust. Written from `setup.db_answers` and `setup.db`; change them together."""
     assert setup_db_table.writes(fields) == lines
     assert setup_db_table.command(fields) == ("python sdp.py db setup --add=starrocks" if "add" in fields else "python sdp.py db setup")
 

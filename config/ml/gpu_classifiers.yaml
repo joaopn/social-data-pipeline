@@ -40,7 +40,7 @@ min_tokens: 0              # Global minimum token count for transformers (0 = no
 # Output field control (transformer classifiers only, not lingua)
 # Mandatory fields (from platform config, e.g. dataset + id) are ALWAYS included for ON CONFLICT resolution
 # fields: list of additional columns to keep from input (in addition to mandatory + classifier output columns)
-# If not specified or empty, keeps all input columns
+# If not specified or empty, keeps only the mandatory fields and the classifier output columns
 fields:
   - retrieved_utc
   - author

@@ -27,9 +27,7 @@
 #     toxic_roberta:
 #       enabled: true
 #       source_dir: toxic_roberta
-#       suffix: "_toxicity_en"     # Used for both file matching and table name
 #     
 #     go_emotions:
 #       enabled: true
 #       source_dir: go_emotions
-#       suffix: "_emotions"

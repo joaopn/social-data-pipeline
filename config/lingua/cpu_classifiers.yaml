@@ -22,7 +22,7 @@ remove_patterns:           # Regex patterns removed from text before classificat
 # Output field control
 # fields: list of columns to keep from input CSV (in addition to lingua output columns)
 # These fields are used when generating the minimal ingest CSV (lingua_ingest folder)
-# If not specified or empty, the ingest CSV only includes id, dataset, retrieved_utc + lingua columns
+# If not specified or empty, the ingest file only includes the platform's mandatory_fields (Reddit: dataset, id) + lingua columns
 # Only used when prefer_lingua: false in postgres profile (lingua data ingested separately)
 fields: []
 

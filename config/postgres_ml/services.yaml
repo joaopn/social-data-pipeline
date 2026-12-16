@@ -15,9 +15,11 @@
 #     go_emotions:
 #       source_dir: custom_outputs  # non-default output directory
 #       column_overrides:           # force specific column types
-#         confidence: REAL
+#         confidence: float
 #     lingua:
 #       source_dir_ingest: lingua_ingest   # used when prefer_lingua=false
+#
+# column_overrides take YAML type names here (integer, bigint, float, boolean, text, [varchar, N]); StarRocks' sr_ml takes SQL types.
 #
 # Empty classifiers block = no overrides; everything is derived from the ml
 # and lingua profiles.

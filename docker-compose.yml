@@ -1,14 +1,23 @@
 # Social Data Pipeline - Docker Compose
 # 
 # Profiles:
-#   parse           - Extract .zst and parse to CSV
-#   lingua          - Run Lingua language detection (CPU only)
-#   ml              - Run GPU transformer classifiers
-#   postgres        - PostgreSQL database server only
-#   postgres_ingest - Base table ingestion (requires postgres running)
-#   postgres_ml     - ML classifier table ingestion (requires postgres running)
-#   postgres_mcp    - PostgreSQL MCP server (requires postgres running)
-#   mongo_mcp       - MongoDB MCP server (requires mongo running)
+#   parse              - Decompress dumps and parse them to Parquet or CSV
+#   lingua             - Run Lingua language detection (CPU only)
+#   ml                 - Run GPU transformer classifiers
+#   postgres           - PostgreSQL database server only
+#   postgres_ingest    - Base table ingestion (requires postgres running)
+#   postgres_ml        - ML classifier table ingestion (requires postgres running)
+#   postgres_mcp       - PostgreSQL MCP server (requires postgres running)
+#   mongo              - MongoDB database server only
+#   mongo_ingest       - Raw data ingestion to MongoDB (requires mongo running)
+#   mongo_mcp          - MongoDB MCP server (requires mongo running)
+#   starrocks          - StarRocks database server only
+#   sr_ingest          - Base table ingestion (requires starrocks running)
+#   sr_ml              - ML classifier table ingestion (requires starrocks running)
+#   starrocks_mcp      - StarRocks MCP server (requires starrocks running)
+#   chat_mongo_mcp     - The chat's own MongoDB MCP server (started by sdp chat start)
+#   chat_starrocks_mcp - The chat's own StarRocks MCP server (started by sdp chat start)
+#   jobs               - Query scheduler (web UI + MCP + runner)
 #
 # Platform selection (for parse profile):
 #   PLATFORM=reddit docker compose --profile parse up         # Default
@@ -473,7 +482,7 @@ services:
   # ==========================================================================
   # Profile: jobs - Query scheduler (web UI + MCP + runner)
   # Single-container service. Admin credentials flow from the parent
-  # `sdp db start` via POSTGRES_PASSWORD / STARROCKS_ROOT_PASSWORD —
+  # `sdp db start` via POSTGRES_PASSWORD / STARROCKS_ROOT_PASSWORD / MONGO_ADMIN_PASSWORD —
   # never stored on disk. Web UI binds to 127.0.0.1 by default.
   # ==========================================================================
   jobs:

@@ -123,7 +123,7 @@ The page is at `http://localhost:<JOBS_PORT>/` (by default `http://localhost:805
 Other features of the page:
 
 - **EXPLAIN** button on pending PostgreSQL and StarRocks jobs: runs `EXPLAIN` on the submitted SQL without executing the full query, so the approver can sanity-check cost before approving.
-- **Results preview**: for done jobs, a small sample of the output file is rendered inline.
+- **Results preview and download**: for done jobs, the first 20 rows of the result's first part are rendered inline (at most 200 columns; a Parquet file is read from its first row group only, and is not previewed when it lacks the Parquet end marker, declares a footer over 16 MiB, or declares chunk sizes in that row group that are negative, larger than the file, or over 64 MiB compressed for the shown columns; a CSV or NDJSON file, from its first 1 MiB), and Download gives a zip of the job's result parts: the output file and its numbered parts (`<stem>_<n><ext>`), regular files only. Other files in the job's folder are left out, and a link there is never followed.
 - **Disk usage panel**: shows bytes consumed by `<JOBS_RESULT_ROOT>` and free bytes on its filesystem.
 - **SQL formatting**: submitted SQL is pretty-printed in the pending view.
 - **Auto-accept**: an opt-in panel for skipping the manual approve step on trusted targets (below).

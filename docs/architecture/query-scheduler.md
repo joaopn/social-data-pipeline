@@ -41,7 +41,7 @@ PostgreSQL and StarRocks write the result file themselves: the runner wraps the 
    history.jsonl             ── one line appended: done | failed | rejected | cancelled
 ```
 
-Each live phase is a folder under `data/jobs/` with one JSON file per job, and every transition is an atomic rename between sibling folders. A job that ends is appended as one line to `data/jobs/history.jsonl`, which is append-only and never pruned. `history_retention` (default 500) is how many of its newest entries the History tab shows.
+Each live phase is a folder under `data/jobs/` with one JSON file per job, and every transition is an atomic rename between sibling folders, made under one lock of the store, so two transitions of one job that meet (an approve and a reject) never both win: the second finds the job gone. The store builds a path only from an id of the scheduler's form (`pg_`, `sr_`, `mg_` or `job_` and eight lowercase hex digits); any other id is a job that does not exist. A job that ends is appended as one line to `data/jobs/history.jsonl`, which is append-only and never pruned. `history_retention` (default 500) is how many of its newest entries the History tab shows.
 
 | Status | Where it is | Who can stop it |
 |---|---|---|
@@ -59,7 +59,7 @@ Each live phase is a folder under `data/jobs/` with one JSON file per job, and e
 | Auto-accept | Per target, with a limit between 0 and `max_concurrent`. A target's pending jobs are approved oldest first while its approved plus running jobs stay under the limit. Kept in `data/jobs/auto_accept.json`; a target never switched on stays off. A query of the chat's assistant is auto-accepted like any other. |
 | Restart | The store on disk is the source of truth: jobs in `pending/` and `approved/` resurface. Jobs caught mid-execution in `running/` are marked failed ("runner restarted; job aborted") on the next start and their result folder is removed. Nothing re-runs by itself; the agent can resubmit. |
 | Failure | A failed or killed job has its partial output deleted. |
-| File permissions | The scheduler's entrypoint sets `umask 0000`, and after each job that finishes the runner makes its folder readable (folders 0755, files 0644), because the database servers write as their own users and you need to read the result. |
+| File permissions | The scheduler's entrypoint sets `umask 0000`, and after each job that finishes the runner makes its folder readable (folders 0755, files 0644; a link is neither followed nor changed, and anything that is not a regular file or a folder is left alone), because the database servers write as their own users and you need to read the result. |
 
 ## The control socket
 

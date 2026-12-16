@@ -64,19 +64,19 @@ class TestParseAutoAcceptForm:
 
 
 class TestBuildResultZip:
-    def test_zips_all_files_flat(self, tmp_path):
+    def test_zips_all_parts_flat(self, tmp_path):
         # Multi-part parquet shardset is the common case; the zip must
         # contain every part at the archive root (arcname = basename),
         # not nested under the folder name.
-        (tmp_path / "part-0.parquet").write_bytes(b"alpha-bytes")
-        (tmp_path / "part-1.parquet").write_bytes(b"beta-bytes")
-        buf = _build_result_zip(tmp_path)
+        (tmp_path / "out.parquet").write_bytes(b"alpha-bytes")
+        (tmp_path / "out_1.parquet").write_bytes(b"beta-bytes")
+        buf = _build_result_zip(tmp_path, "out.parquet")
         try:
             with zipfile.ZipFile(buf) as zf:
                 names = sorted(zf.namelist())
-                assert names == ["part-0.parquet", "part-1.parquet"]
-                assert zf.read("part-0.parquet") == b"alpha-bytes"
-                assert zf.read("part-1.parquet") == b"beta-bytes"
+                assert names == ["out.parquet", "out_1.parquet"]
+                assert zf.read("out.parquet") == b"alpha-bytes"
+                assert zf.read("out_1.parquet") == b"beta-bytes"
         finally:
             buf.close()
 
@@ -84,23 +84,61 @@ class TestBuildResultZip:
         # Result folders are flat by contract; if something nests a
         # subdir in there (debug dump, stray index file), don't recurse
         # — the zip mirrors what Preview sees.
-        (tmp_path / "part-0.parquet").write_bytes(b"x")
+        (tmp_path / "out.parquet").write_bytes(b"x")
         (tmp_path / "sub").mkdir()
         (tmp_path / "sub" / "nested.parquet").write_bytes(b"y")
-        buf = _build_result_zip(tmp_path)
+        buf = _build_result_zip(tmp_path, "out.parquet")
         try:
             with zipfile.ZipFile(buf) as zf:
-                assert zf.namelist() == ["part-0.parquet"]
+                assert zf.namelist() == ["out.parquet"]
         finally:
             buf.close()
 
     def test_missing_folder_raises(self, tmp_path):
         with pytest.raises(FileNotFoundError):
-            _build_result_zip(tmp_path / "does-not-exist")
+            _build_result_zip(tmp_path / "does-not-exist", "out.parquet")
 
     def test_empty_folder_raises(self, tmp_path):
         # An empty result folder is a programming error (status=done
         # implies parts exist); the route surfaces it as 404 rather
         # than handing the user a 22-byte empty zip.
         with pytest.raises(RuntimeError):
-            _build_result_zip(tmp_path)
+            _build_result_zip(tmp_path, "out.parquet")
+
+
+class TestPagePreview:
+    def test_a_link_named_like_a_part_is_not_read(self, tmp_path):
+        """Bug class: the page's preview opening a link in a finished job's result folder as root (a link to the process's environment would show the admin passwords). The regular part beside it must be shown, so the test does not pass by refusing everything."""
+        pytest.importorskip("httpx")
+        fastapi = pytest.importorskip("fastapi")
+        if not hasattr(fastapi, "__file__"):
+            pytest.skip("FastAPI is a stand-in here")
+        from unittest.mock import MagicMock
+
+        from fastapi.testclient import TestClient
+
+        from social_data_pipeline.jobs.config import JobsConfig
+        from social_data_pipeline.jobs.store import Job, Store
+        from social_data_pipeline.jobs.web import build_router
+
+        jobs_dir = tmp_path / "jobs"
+        store = Store(jobs_dir)
+        cfg = JobsConfig(port=8050, jobs_dir=jobs_dir, result_root=store.results, host_result_root=str(store.results), max_concurrent=1, default_timeouts={"postgres": 0}, history_retention=500)
+        job = Job(job_id="pg_0000aaaa", target="warehouse", backend="postgres", sql="SELECT 1", output_filename="out.csv", overwrite=False, submitted_at=1.0)
+        folder = store.job_result_dir(job.job_id)
+        folder.mkdir()
+        outside = tmp_path / "outside.csv"
+        outside.write_text("OUTSIDE_MARKER,b\n1,2\n")
+        (folder / "out.csv").symlink_to(outside)
+        (folder / "out_1.csv").write_text("PART_MARKER,b\n3,4\n")
+        job.result_path = str(folder)
+        store.submit(job)
+        store.approve(job.job_id)
+        store.complete(store.claim_approved())
+
+        app = fastapi.FastAPI()
+        app.include_router(build_router(cfg, store, MagicMock(), MagicMock()))
+        answer = TestClient(app).get(f"/actions/preview/{job.job_id}")
+        assert answer.status_code == 200
+        assert "OUTSIDE_MARKER" not in answer.text
+        assert "PART_MARKER" in answer.text

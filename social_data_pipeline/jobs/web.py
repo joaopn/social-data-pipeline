@@ -8,6 +8,7 @@ from pathlib import Path
 
 import os
 import shutil
+import stat
 import threading
 
 import sqlparse
@@ -207,15 +208,15 @@ def build_router(
         located = store.find(job_id)
         if not located:
             raise HTTPException(status_code=404, detail="job not found")
-        _phase, job = located
-        if job.status != "done" or not job.result_path:
+        phase, job = located
+        if phase != "history" or job.status != "done":
             raise HTTPException(status_code=404, detail="no result available")
         try:
-            buf = _build_result_zip(Path(job.result_path))
-        except FileNotFoundError as e:
-            raise HTTPException(status_code=404, detail=str(e))
-        except RuntimeError as e:
-            raise HTTPException(status_code=404, detail=str(e))
+            buf = _build_result_zip(store.job_result_dir(job_id), job.output_filename)
+        except (FileNotFoundError, RuntimeError) as e:
+            # The detail can name container paths: it goes to the log only.
+            log.warning("download of %s refused: %s: %s", job_id, type(e).__name__, e)
+            raise HTTPException(status_code=404, detail="result not available")
 
         def _iter():
             try:
@@ -243,19 +244,41 @@ def build_router(
                 name="_preview_result.html",
                 context={"columns": None, "rows": None, "error": "job not found"},
             )
-        _phase, job = located
+        phase, job = located
+        if phase != "history" or job.status != "done":
+            return templates.TemplateResponse(
+                request=request,
+                name="_preview_result.html",
+                context={"columns": None, "rows": None, "error": "no result available"},
+            )
+        # The folder from the checked id, never the record's result_path, and no link followed. CSV and NDJSON through the door's preview; Parquet here, because the door previews only a Parquet file of at most 1 MiB.
+        from . import door
+
         try:
-            columns, rows = _read_preview(job.result_path, limit=20)
+            folder = store.job_result_dir(job_id)
+            if isinstance(job.output_filename, str) and job.output_filename.lower().endswith(".parquet"):
+                columns, rows = _preview_parquet_part(folder, job.output_filename, limit=20)
+            else:
+                found = door.preview(folder, job.output_filename)
+                columns, rows = found["columns"], found["rows"][:20]
             return templates.TemplateResponse(
                 request=request,
                 name="_preview_result.html",
                 context={"columns": columns, "rows": rows, "error": None},
             )
-        except Exception as e:
+        except door._Refusal as refusal:
             return templates.TemplateResponse(
                 request=request,
                 name="_preview_result.html",
-                context={"columns": None, "rows": None, "error": f"{type(e).__name__}: {e}"},
+                context={"columns": None, "rows": None, "error": refusal.code.replace("_", " ")},
+            )
+        except Exception as e:
+            # The detail can name container paths: it goes to the log only.
+            log.warning("preview of %s failed: %s: %s", job_id, type(e).__name__, e)
+            return templates.TemplateResponse(
+                request=request,
+                name="_preview_result.html",
+                context={"columns": None, "rows": None, "error": "preview not available"},
             )
 
     # --- Auto-accept controls --------------------------------------------
@@ -421,93 +444,104 @@ def _job_body_lang(job) -> str:
     return "language-json" if getattr(job, "backend", None) == "mongodb" else "language-sql"
 
 
-def _read_preview(result_path: str | None, limit: int = 20) -> tuple[list[str], list[list]]:
-    """Return (columns, rows) from the first part of a job's result folder.
+def _open_scanned_parts(folder: Path, output_filename: str):
+    """(folder descriptor, [(name, size, (device, inode))]) of a finished job's result parts: the folder opened once without following a link and listed once by the assistant's results helpers (the output file and its numbered parts, regular files only, looked at without following a link). Raises FileNotFoundError or RuntimeError; the caller closes the descriptor."""
+    from .assistant import _NotFound, _Unavailable, _open_folder, _scan
 
-    Supports parquet (via pyarrow row-group iteration, bounded memory) and CSV
-    (stdlib csv, first N data rows). Raises on missing folder / no readable
-    parts / unsupported extension.
-    """
-    if not result_path:
-        raise RuntimeError("job has no result path")
-    folder = Path(result_path)
-    if not folder.exists():
-        raise FileNotFoundError(f"result folder missing: {folder}")
+    try:
+        folder_fd = _open_folder(folder, output_filename)
+    except _NotFound:
+        raise FileNotFoundError(f"result folder missing: {folder}") from None
+    except _Unavailable:
+        raise RuntimeError(f"result parts could not be read in {folder}") from None
+    try:
+        parts = _scan(folder_fd, output_filename)
+    except (_NotFound, _Unavailable):
+        os.close(folder_fd)
+        raise RuntimeError(f"result parts could not be read in {folder}") from None
+    if not parts:
+        os.close(folder_fd)
+        raise RuntimeError(f"no result parts in {folder}")
+    return folder_fd, parts
 
-    parquet_parts = sorted(folder.glob("*.parquet"))
-    csv_parts = sorted(folder.glob("*.csv"))
-    ndjson_parts = sorted(folder.glob("*.ndjson"))
-    if ndjson_parts:
-        import json as _json
 
-        columns: list[str] = []
-        rows: list[list] = []
-        with open(ndjson_parts[0]) as f:
-            for i, line in enumerate(f):
-                line = line.strip()
-                if not line:
-                    continue
-                if i >= limit:
-                    break
-                try:
-                    doc = _json.loads(line)
-                except _json.JSONDecodeError:
-                    continue
-                if not isinstance(doc, dict):
-                    continue
-                for k in doc.keys():
-                    if k not in columns:
-                        columns.append(k)
-                rows.append(doc)
-        # Normalize: each row aligned to columns order. Nested values
-        # serialized to JSON string for display (NDJSON is lossless, but the
-        # preview table is flat).
-        aligned: list[list] = []
-        for doc in rows:
-            out = []
-            for k in columns:
-                v = doc.get(k)
-                if isinstance(v, (dict, list)):
-                    v = _json.dumps(v, default=str)
-                out.append(v)
-            aligned.append(out)
-        return columns, aligned
+def _open_scanned_part(folder_fd: int, name: str, identity: tuple[int, int]) -> int:
+    """Descriptor of the listed part `name`, opened relative to `folder_fd` without following a link and without waiting; RuntimeError unless it is the regular file that was listed. The caller closes it."""
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=folder_fd)
+    except OSError:
+        raise RuntimeError(f"result part {name} could not be read") from None
+    try:
+        info = os.fstat(fd)
+    except OSError:
+        os.close(fd)
+        raise RuntimeError(f"result part {name} could not be read") from None
+    if not stat.S_ISREG(info.st_mode) or (info.st_dev, info.st_ino) != identity:
+        os.close(fd)
+        raise RuntimeError(f"result part {name} changed while it was read")
+    return fd
 
-    if parquet_parts:
-        import pyarrow.parquet as pq
 
-        pf = pq.ParquetFile(parquet_parts[0])
-        batch = next(pf.iter_batches(batch_size=limit), None)
+# The longest Parquet footer (file metadata) the page's preview lets pyarrow read.
+PARQUET_FOOTER_MAX = 16 * 1024 * 1024
+
+
+def _preview_parquet_part(folder: Path, output_filename: str, limit: int = 20) -> tuple[list, list]:
+    """(columns, rows) of a Parquet result's first part: at most `limit` rows of at most the door's PREVIEW_COLUMNS columns, read from the first row group only. Only the folder and that part are opened, neither through a link.
+
+    What is checked, against what the file itself declares: the `PAR1` magic at its end; a footer length of at most PARQUET_FOOTER_MAX; in the first row group, no chunk with a negative size or offset, none claiming more compressed bytes than the file holds, and the selected columns' chunks together at most the door's PARQUET_ROW_GROUP_MAX compressed bytes. A failed check raises RuntimeError. These checks do not bound the read of a crafted file (pyarrow reads the footer again itself, and compressed sizes say nothing about what a page decompresses to)."""
+    import pyarrow.parquet as pq
+
+    from . import door
+
+    folder_fd, parts = _open_scanned_parts(folder, output_filename)
+    try:
+        name, _size, identity = parts[0]
+        fd = _open_scanned_part(folder_fd, name, identity)
+    finally:
+        os.close(folder_fd)
+    try:
+        src = os.fdopen(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
+    with src:
+        # The footer is written by whoever wrote the file: its declared length is checked before pyarrow reads it.
+        size = os.fstat(src.fileno()).st_size
+        tail = os.pread(src.fileno(), 8, size - 8) if size >= 12 else b""
+        if len(tail) != 8 or tail[4:] != b"PAR1":
+            raise RuntimeError("not a Parquet file")
+        if int.from_bytes(tail[:4], "little") > PARQUET_FOOTER_MAX:
+            raise RuntimeError("the Parquet footer is too large to preview")
+        parquet = pq.ParquetFile(src)
+        names = list(parquet.schema_arrow.names)[: door.PREVIEW_COLUMNS]
+        columns = [door._cell(column) for column in names]
+        if parquet.metadata.num_row_groups == 0:
+            return columns, []
+        group = parquet.metadata.row_group(0)
+        selected = 0
+        for index in range(group.num_columns):
+            chunk = group.column(index)
+            if chunk.total_compressed_size < 0 or chunk.file_offset < 0 or chunk.data_page_offset < 0:
+                raise RuntimeError("the first row group declares a negative size or offset")
+            if chunk.total_compressed_size > size:
+                raise RuntimeError("the first row group claims more bytes than the file holds")
+            path = chunk.path_in_schema
+            # A leaf belongs to a selected column when its path is that column's name or begins with it (a name holding a dot can only count a leaf too many).
+            if any(path == column or path.startswith(column + ".") for column in names):
+                selected += chunk.total_compressed_size
+        if selected > door.PARQUET_ROW_GROUP_MAX:
+            raise RuntimeError("the first row group is too large to preview")
+        batch = next(parquet.iter_batches(batch_size=limit, row_groups=[0], columns=names), None)
         if batch is None:
-            return list(pf.schema_arrow.names), []
+            return columns, []
         table = batch.to_pydict()
-        columns = list(table.keys())
-        n = min(limit, batch.num_rows)
-        rows = [[table[c][i] for c in columns] for i in range(n)]
-        return columns, rows
-
-    if csv_parts:
-        import csv as _csv
-
-        with open(csv_parts[0], newline="") as f:
-            reader = _csv.reader(f)
-            try:
-                header = next(reader)
-            except StopIteration:
-                return [], []
-            rows = []
-            for i, row in enumerate(reader):
-                if i >= limit:
-                    break
-                rows.append(list(row))
-            return list(header), rows
-
-    raise RuntimeError(f"no .parquet / .csv / .ndjson parts found in {folder}")
+        count = min(limit, batch.num_rows)
+        return columns, [[door._cell(table[column][index]) for column in names] for index in range(count)]
 
 
-def _build_result_zip(folder: Path):
-    """Zip every regular file directly under ``folder`` (non-recursive) into a
-    SpooledTemporaryFile and return it positioned at offset 0.
+def _build_result_zip(folder: Path, output_filename: str):
+    """Zip the parts of a finished job's result (the output file and its numbered parts, regular files only; the folder opened and listed once, each part opened relative to it, nothing through a link) into a SpooledTemporaryFile and return it positioned at offset 0.
 
     ZIP_STORED: parquet is already compressed and deflate would burn CPU for
     almost no win. CSV/NDJSON pay a small size cost in exchange for streaming
@@ -519,15 +553,30 @@ def _build_result_zip(folder: Path):
     import tempfile
     import zipfile
 
-    if not folder.exists():
-        raise FileNotFoundError(f"result folder missing: {folder}")
-    parts = sorted(p for p in folder.iterdir() if p.is_file())
-    if not parts:
-        raise RuntimeError(f"no result parts in {folder}")
+    folder_fd, parts = _open_scanned_parts(folder, output_filename)
     buf = tempfile.SpooledTemporaryFile(max_size=10 * 1024 * 1024)
-    with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_STORED) as zf:
-        for p in parts:
-            zf.write(p, arcname=p.name)
+    try:
+        with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_STORED) as zf:
+            for name, listed_size, identity in parts:
+                with os.fdopen(_open_scanned_part(folder_fd, name, identity), "rb") as src:
+                    stamp = max(time.localtime(os.fstat(src.fileno()).st_mtime)[:6], (1980, 1, 1, 0, 0, 0))
+                    with zf.open(zipfile.ZipInfo(name, date_time=stamp), "w", force_zip64=True) as out:
+                        # At most the size the part was listed with: a part that grows is cut there.
+                        left = listed_size
+                        while left > 0:
+                            chunk = src.read(min(1024 * 1024, left))
+                            if not chunk:
+                                break
+                            out.write(chunk)
+                            left -= len(chunk)
+    except OSError:
+        buf.close()
+        raise RuntimeError(f"result parts could not be read in {folder}") from None
+    except BaseException:
+        buf.close()
+        raise
+    finally:
+        os.close(folder_fd)
     buf.seek(0)
     return buf
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import shutil
+import stat
 import threading
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
@@ -104,7 +105,11 @@ class Runner:
         for job in orphans:
             log.warning("cleaning up orphaned running job %s", job.job_id)
             self._cleanup_result_folder(job.job_id)
-            self.store.fail(job, error="runner restarted; job aborted")
+            try:
+                self.store.fail(job, error="runner restarted; job aborted")
+            except KeyError:
+                # A record whose id is not a job id or not its file's name (a hand-edited one): the store cannot retire it.
+                log.warning("orphaned running record %r could not be retired", job.job_id)
 
     def _poll_loop(self) -> None:
         while not self._stop.is_set():
@@ -211,19 +216,29 @@ class Runner:
         except BackendError as e:
             if cancel_flag.is_set():
                 self._cleanup_result_folder(job.job_id)
-                self.store.mark_cancelled(job)
+                self._retire_quietly(self.store.mark_cancelled, job)
                 log.info("job %s cancelled", job.job_id)
             else:
                 self._cleanup_result_folder(job.job_id)
-                self.store.fail(job, error=str(e))
+                self._retire_quietly(self.store.fail, job, error=str(e))
                 log.warning("job %s failed: %s", job.job_id, e)
         except Exception as e:
             log.exception("job %s crashed", job.job_id)
             self._cleanup_result_folder(job.job_id)
-            self.store.fail(job, error=f"{type(e).__name__}: {e}")
+            self._retire_quietly(self.store.fail, job, error=f"{type(e).__name__}: {e}")
+
+    def _retire_quietly(self, retire, job: Job, **kwargs) -> None:
+        """Retire a job on the error path; a KeyError (the job is no longer in running/, or its id is not a job id) is logged, not raised."""
+        try:
+            retire(job, **kwargs)
+        except KeyError:
+            log.warning("job %r could not be retired: it is not in running/", job.job_id)
 
     def _cleanup_result_folder(self, job_id: str) -> None:
-        job_dir: Path = self.store.job_result_dir(job_id)
+        try:
+            job_dir: Path = self.store.job_result_dir(job_id)
+        except KeyError:
+            return
         if job_dir.exists():
             try:
                 shutil.rmtree(job_dir, ignore_errors=True)
@@ -237,25 +252,40 @@ class Runner:
         (postgres uses 0077 → files 0600). The jobs runner, running as root
         inside its container, can chmod these after-the-fact so the user
         on the host (typically uid 1000) can read what landed.
+
+        The folder is writable by the database servers, so nothing in it is trusted: each entry is opened without following a link and changed through its descriptor, and anything that is not a regular file or a folder is passed over. `job_dir` itself is not followed either.
         """
         job_dir: Path = self.store.job_result_dir(job_id)
         if not job_dir.exists():
             return
         try:
-            os.chmod(job_dir, 0o755)
-            for root, dirs, files in os.walk(job_dir):
-                for d in dirs:
-                    try:
-                        os.chmod(os.path.join(root, d), 0o755)
-                    except OSError:
-                        pass
-                for f in files:
-                    try:
-                        os.chmod(os.path.join(root, f), 0o644)
-                    except OSError:
-                        pass
+            self._fchmod_nofollow(os.fspath(job_dir), None)
+            # fwalk with follow_symlinks=False walks neither a linked job_dir nor a linked folder below it, and hands each folder over as a descriptor.
+            for _root, dirs, files, root_fd in os.fwalk(job_dir, follow_symlinks=False):
+                for name in dirs + files:
+                    self._fchmod_nofollow(name, root_fd)
         except OSError:
             log.exception("chmod normalize failed on %s", job_dir)
+
+    @staticmethod
+    def _fchmod_nofollow(name: str, dir_fd: int | None) -> None:
+        """Open `name` (relative to `dir_fd`) without following a link and without waiting, and fchmod it: 0755 for a folder, 0644 for a regular file, nothing for anything else (which is not opened at all). OSError is swallowed."""
+        try:
+            if not (stat.S_ISDIR(mode := os.stat(name, dir_fd=dir_fd, follow_symlinks=False).st_mode) or stat.S_ISREG(mode)):
+                return
+            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=dir_fd)
+        except OSError:
+            return
+        try:
+            mode = os.fstat(fd).st_mode
+            if stat.S_ISDIR(mode):
+                os.fchmod(fd, 0o755)
+            elif stat.S_ISREG(mode):
+                os.fchmod(fd, 0o644)
+        except OSError:
+            pass
+        finally:
+            os.close(fd)
 
     # ------------------------------------------------------------------
     # Cancel API (called from web handlers)

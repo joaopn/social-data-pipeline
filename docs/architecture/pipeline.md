@@ -97,9 +97,9 @@ Pending dumps are decompressed one at a time, with the tool for their format:
 | `.zst` | `zstd -d --long=31` (supports a 2 GB window) | The file without its extension |
 | `.gz` / `.json.gz` | `gzip -d` | The file without `.json`; CSV files keep `.csv` |
 | `.xz` | `xz -d` | The file without its extension |
-| `.tar.gz` / `.tgz` | `tar -xzf` (extracts all files) | Every archive member, unpacked in place |
+| `.tar.gz` / `.tgz` | Python's `tarfile` with the `data` filter (extracts all files) | Every archive member, unpacked in place |
 
-The compression format is detected from the file extension. `.zst`, `.gz` and `.xz` output is written to a temp file (`.temp`) and renamed on success, for atomicity; a `.temp` left by an interrupted run is deleted before the file is redone. `tar` unpacks straight into the folder with no temp name. Decompressed NDJSON files have no extension; CSV files keep `.csv`.
+The compression format is detected from the file extension. `.zst`, `.gz` and `.xz` output is written to a temp file (`.temp`) and renamed on success, for atomicity; a `.temp` left by an interrupted run is deleted before the file is redone. A `.tar.gz` or `.tgz` archive unpacks straight into the folder with no temp name. The `data` filter refuses a member that would land outside the folder, a link that points outside it or is absolute, and device files, pipes and other special files, which stops that archive with an error and leaves the members unpacked before it in place; it ignores the archive's owners and clears set-uid, set-gid and group or other write bits. Decompressed NDJSON files have no extension; CSV files keep `.csv`.
 
 ### Phase 3: parsing
 
@@ -128,7 +128,7 @@ Parse keeps no state file. It decides from the stage folders what is left to do:
 - With `--skip-lingua-files`, an input whose id already has `OUTPUT_PATH/<source>/lingua/<data_type>/<id>_lingua.{csv,parquet}` is skipped too. That lets you delete extracted and parsed copies once `lingua` has consumed them, without `parse` recreating them.
 - `--filter "<glob>"` narrows the run to file ids matching the glob (for example `"*2024*"`); the skip checks still apply.
 
-Because extraction and parsing write to temp names and rename on success, an interrupted run leaves no file that a later run would mistake for finished work. The exception is a `.tar.gz` or `.tgz` dump: a stop while `tar` runs leaves partly unpacked members under their final names, and the next run takes them as complete. Deleting an output file (or its JSON) is therefore all it takes to reprocess it.
+Because extraction and parsing write to temp names and rename on success, an interrupted run leaves no file that a later run would mistake for finished work. The exception is a `.tar.gz` or `.tgz` dump: a stop while it unpacks leaves partly unpacked members under their final names, and the next run takes them as complete. Deleting an output file (or its JSON) is therefore all it takes to reprocess it.
 
 The other file stages resume the same way:
 
@@ -146,7 +146,7 @@ The other file stages resume the same way:
 
 **A file stage counts a file as done when its final output exists, with no state file.** For `parse`, `lingua` and `ml`, the output file is the record of completion, and deleting it is how you ask for a redo. The cost is that a stage never notices a config change: after changing fields, types or a classifier's settings, you delete the affected outputs yourself.
 
-**Writers use a temp name and rename at the end.** A stop at any moment leaves at most a `.temp` file, which the next run deletes before it redoes that one file. The cost is the `tar` exception: `.tar.gz` and `.tgz` members are unpacked under their final names, so an interrupted unpack must be cleaned up by hand.
+**Writers use a temp name and rename at the end.** A stop at any moment leaves at most a `.temp` file, which the next run deletes before it redoes that one file. The cost is the archive exception: `.tar.gz` and `.tgz` members are unpacked under their final names, so an interrupted unpack must be cleaned up by hand.
 
 **Each stage is its own profile and container.** CPU parsing, CPU Lingua, a GPU image with PyTorch and ONNX Runtime, and light loader images have different dependencies, and you can run stages days apart, on whatever hardware is free, and repeat one without touching the others. The cost is one `python sdp.py run` per stage: there is no single command that runs the whole chain.
 

@@ -1,7 +1,10 @@
 """Tests for social_data_pipeline.core.decompress."""
 
 import gzip
+import io
 import lzma
+import os
+import stat
 import tarfile
 import subprocess
 import pytest
@@ -137,6 +140,33 @@ class TestDecompressTarGz:
         out_dir = tmp_path / "out"
         result = decompress_file(str(tar_path), str(out_dir))
         assert (Path(result) / "inner.txt").read_text() == "tar content"
+
+    def test_hostile_members_not_restored(self, tmp_path):
+        # B51: `tar -xzf` run as root restored set-uid bits and created links pointing anywhere.
+        payload = b"data"
+
+        def build(name, members):
+            path = tmp_path / name
+            with tarfile.open(path, "w:gz") as tar:
+                for info in members:
+                    tar.addfile(info, io.BytesIO(payload) if info.isreg() else None)
+            return path
+
+        suid = tarfile.TarInfo("suid.bin")
+        suid.size, suid.mode = len(payload), 0o4755
+        link = tarfile.TarInfo("passwd_link")
+        link.type, link.linkname = tarfile.SYMTYPE, "/etc/passwd"
+        escape = tarfile.TarInfo("../escape")
+        escape.size = len(payload)
+        out_dir = tmp_path / "out"
+        with pytest.raises(subprocess.CalledProcessError):
+            decompress_file(str(build("link.tar.gz", [suid, link])), str(out_dir))
+        with pytest.raises(subprocess.CalledProcessError):
+            decompress_file(str(build("escape.tar.gz", [escape])), str(out_dir))
+        assert not (out_dir / "suid.bin").stat().st_mode & stat.S_ISUID
+        assert not os.path.lexists(out_dir / "passwd_link")
+        assert not os.path.lexists(tmp_path / "escape")
+        assert not os.path.lexists(out_dir / "escape")
 
 
 @pytest.mark.slow

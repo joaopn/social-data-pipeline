@@ -6,6 +6,8 @@ All functions use atomic temp-file writes: decompress to .temp, rename on succes
 """
 
 import subprocess
+import tarfile
+import zlib
 from pathlib import Path
 
 
@@ -288,10 +290,9 @@ def decompress_xz(input_path: str, output_dir: str) -> str:
 # ============================================================================
 
 def decompress_tar_gz(input_path: str, output_dir: str) -> str:
-    """Extract a .tar.gz / .tgz archive using tar CLI.
+    """Extract a .tar.gz / .tgz archive with Python's tarfile and its "data" filter.
 
-    Extracts all files into output_dir. Returns the output directory path
-    since tar archives can contain multiple files.
+    Extracts all files into output_dir. Returns the output directory path since tar archives can contain multiple files. The "data" filter refuses members that would land outside output_dir, absolute links, links pointing outside it, and device files, pipes and other special files; it drops owners and clears set-uid, set-gid and group/other write bits. A refused member stops the extraction with an error, and the members unpacked before it stay in place.
 
     Args:
         input_path: Path to the tar.gz archive
@@ -310,15 +311,14 @@ def decompress_tar_gz(input_path: str, output_dir: str) -> str:
 
     print(f"[sdp] Extracting {input_path.name}")
 
-    cmd = ["tar", "-xzf", str(input_path), "-C", str(output_dir)]
-    result = subprocess.run(cmd, capture_output=True, text=True)
-
-    if result.returncode != 0:
-        if result.stderr:
-            print(f"[sdp] tar error: {result.stderr.strip()}")
+    try:
+        with tarfile.open(input_path, "r:gz") as tar:
+            tar.extractall(output_dir, filter="data")
+    except (tarfile.TarError, OSError, EOFError, zlib.error) as e:
+        print(f"[sdp] tar error: {e}")
         raise subprocess.CalledProcessError(
-            result.returncode, cmd, output=result.stdout, stderr=result.stderr
-        )
+            1, f"extract {input_path}", stderr=str(e)
+        ) from e
 
     print(f"[sdp] Extracted: {input_path.name} -> {output_dir}")
 

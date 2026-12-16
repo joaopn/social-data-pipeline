@@ -293,10 +293,11 @@ def run_questionnaire(hw):
                 settings["tablespaces"] = ts_tablespaces
             print()
 
+        from social_data_pipeline.setup.db_answers import _filesystem  # here: db_answers imports this module
         fs = ask_choice(
             "Filesystem for PostgreSQL data:",
             ["standard", "zfs"],
-            default="standard",
+            default=_filesystem() or "standard",
             tag="db_filesystem",
         )
         settings["filesystem"] = fs
@@ -1234,10 +1235,11 @@ def add_database(db_name):
                 settings["tablespaces"] = ts_tablespaces
             print()
 
+        from social_data_pipeline.setup.db_answers import _filesystem  # here: db_answers imports this module
         fs = ask_choice(
             "Filesystem for PostgreSQL data:",
             ["standard", "zfs"],
-            default="standard",
+            default=_filesystem() or "standard",
             tag="db_filesystem",
         )
         settings["filesystem"] = fs

@@ -69,7 +69,8 @@ def _postgres(answers, ram, existing, settings):
         tablespaces = dict(kept)
     if tablespaces:
         settings["tablespaces"] = tablespaces
-    settings["filesystem"] = answers.get("filesystem") or "standard"
+    # Left out, the terminal's Enter: the filesystem postgresql.local.conf was written for.
+    settings["filesystem"] = answers.get("filesystem") or _filesystem() or "standard"
     if answers.get("keep_pgtune") is True:
         # The PGTune choice "keep": the output after the marker of postgresql.local.conf, as the terminal reads it.
         kept = db._extract_existing_pgtune()

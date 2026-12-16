@@ -51,7 +51,7 @@ AUTH_AGAIN = {"auth": True, "new_password": NEW_ADMIN, "new_password_confirm": N
 def test_a_port_and_memory_changed_with_everything_else_kept_writes_what_the_terminal_writes(tmp_path, monkeypatch, capsys):
     """Bug class: a change from the browser that rewrites more than the terminal's run over the setup for the same answers: a kept value taken from elsewhere than the current one, the tablespaces, the extra disks or the PGTune output lost or rewritten in another form, a new read-only password where the terminal keeps the old one (which breaks every client that has it), or a password in the output."""
     terminal, browser = _both(tmp_path, monkeypatch, BASE_TYPED)
-    # The terminal over the setup: Enter on every question but the two changed, the filesystem (whose default is always "standard") and the admin password (asked again).
+    # The terminal over the setup: Enter on every question but the two changed, the filesystem (typed as it is) and the admin password (asked again).
     _terminal(monkeypatch, terminal, {"db_mongo_port": "27018", "db_sr_mem_limit": "20", "db_pg_mem_limit": "12", "db_filesystem": "zfs", "db_password": NEW_ADMIN})
     capsys.readouterr()
     fields = {"databases": ["postgres", "mongo", "starrocks"], "mongo_port": 27018, "starrocks_mem_limit": 20, "pg_mem_limit": 12, "filesystem": "zfs",

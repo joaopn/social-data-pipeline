@@ -23,6 +23,8 @@ from __future__ import annotations
 import io
 from contextlib import redirect_stdout
 
+import pytest
+
 import sdp
 
 
@@ -180,3 +182,26 @@ class TestUnsetupMcpImageNote:
         assert rc == 0
         assert "No MCP configuration found" in out
         assert "MCP images remain" not in out
+
+
+# ---------------------------------------------------------------------------
+# An emptied folder whose parent is not writable is left and named; anything else still fails.
+# ---------------------------------------------------------------------------
+
+
+def test_rmtree_or_leave_empty(tmp_path, monkeypatch, capsys):
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    full = tmp_path / "full"
+    full.mkdir()
+    (full / "kept").write_text("x")
+
+    def denied(path):
+        raise PermissionError(13, "Permission denied", str(path))
+
+    monkeypatch.setattr(sdp.shutil, "rmtree", denied)
+    sdp._rmtree_or_leave_empty(empty)
+    assert empty.is_dir()
+    assert f"sudo rmdir {empty}" in capsys.readouterr().out
+    with pytest.raises(PermissionError):
+        sdp._rmtree_or_leave_empty(full)

@@ -502,6 +502,8 @@ Reset stops the database and its MCP server and deletes:
 
 Afterwards, `python sdp.py db start <db>` brings the database back up with the kept `.ro_credentials` (the read-only user is re-created from it), ready for `python sdp.py run <db>_ingest`. Reset refuses to run while an ingest container is running against the target database.
 
+Before deleting, `db reset` and `db unsetup` make your user account the owner of the database's data folder and of its tablespace folders or storage paths, and of nothing above them. When `db unsetup` has emptied one of these folders but cannot remove it because the folder that holds it is not writable, it leaves the empty folder, names it, and carries on; remove it with `sudo rmdir <folder>`.
+
 | To | Use |
 |----|-----|
 | Re-ingest from scratch | `python sdp.py db reset --db <db>` |

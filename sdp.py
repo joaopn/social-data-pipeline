@@ -494,34 +494,21 @@ _DB_CHOWN_IMAGE = {
 
 
 def _chown_db_data_for_host(db_name, data_path, extra_paths):
-    """Chown a DB's data + extra-storage tree to the host uid/gid via a throwaway container.
+    """Chown a DB's data folder and extra-storage folders to the host uid/gid via a throwaway container.
 
-    Required before host-side ``shutil.rmtree`` because the DB container
-    writes data files as a non-host uid. Mounts and chowns:
-      - the parent of ``data_path`` recursively (covers the data dir itself
-        plus host-side siblings like ``.ro_credentials`` and ``state_tracking/``)
-      - each ``extra_paths`` entry recursively (its contents)
-      - each ``extra_paths`` entry's parent non-recursively, so the entry
-        directory itself can be unlinked / its contents removed without
-        recursing into sibling dirs that may share the same disk
+    Required before host-side ``shutil.rmtree`` because the DB container writes data files as a non-host uid. Chowns, recursively, ``data_path`` (which holds ``.ro_credentials`` and ``state_tracking/`` too) and each ``extra_paths`` entry that exists, and nothing above them: no parent folder is touched. Extra folders are mounted under index names (``/x0``, ``/x1`` ...) and the chown runs from an argument list, so no config text reaches a shell.
 
     Args:
-        db_name: ``"postgres"`` | ``"mongo"`` | ``"starrocks"`` — selects the
-            container image.
-        data_path: resolved ``Path`` to the DB data dir (e.g. ``PGDATA_PATH``).
-        extra_paths: ``{name: host_path}`` for PG tablespaces or SR
-            ``storage_paths``. May be empty.
+        db_name: ``"postgres"`` | ``"mongo"`` | ``"starrocks"`` — selects the container image.
+        data_path: ``Path`` to the DB data dir (e.g. ``PGDATA_PATH``).
+        extra_paths: ``{name: host_path}`` for PG tablespaces or SR ``storage_paths``. May be empty.
 
     Returns:
-        ``[(name, resolved_path), ...]`` for every ``extra_paths`` entry that
-        existed on disk, in iteration order. Callers use this to drive a
-        post-chown rmtree / wipe pass without having to re-resolve paths.
+        ``[(name, resolved_path), ...]`` for every ``extra_paths`` entry that existed on disk, in iteration order. Callers use this to drive a post-chown rmtree / wipe pass without having to re-resolve paths.
     """
     chown_image = _DB_CHOWN_IMAGE[db_name]
-    parent = data_path.resolve().parent
-    volume_args = ["-v", f"{parent}:/dbparent"]
-    recursive = ["/dbparent"]
-    non_recursive = []
+    volume_args = ["-v", f"{data_path.resolve()}:/dbdata"]
+    targets = ["/dbdata"]
     extra_mounts = []
     for name, host_path in extra_paths.items():
         ts_dir = Path(host_path)
@@ -530,22 +517,27 @@ def _chown_db_data_for_host(db_name, data_path, extra_paths):
         if not ts_dir.exists():
             continue
         ts_resolved = ts_dir.resolve()
-        volume_args += ["-v", f"{ts_resolved}:/tablespace/{name}"]
-        recursive.append(f"/tablespace/{name}")
-        ts_parent_mount = f"/tsparent_{name}"
-        volume_args += ["-v", f"{ts_resolved.parent}:{ts_parent_mount}"]
-        non_recursive.append(ts_parent_mount)
+        mount = f"/x{len(extra_mounts)}"
+        volume_args += ["-v", f"{ts_resolved}:{mount}"]
+        targets.append(mount)
         extra_mounts.append((name, ts_resolved))
     uid_gid = f"{os.getuid()}:{os.getgid()}"
-    chown_cmd = f"chown -R {uid_gid} {' '.join(recursive)}"
-    if non_recursive:
-        chown_cmd += f" && chown {uid_gid} {' '.join(non_recursive)}"
     subprocess.run(
         ["docker", "run", "--rm"] + volume_args +
-        [chown_image, "sh", "-c", chown_cmd],
+        ["--entrypoint", "chown", chown_image, "-R", uid_gid] + targets,
         cwd=ROOT,
     )
     return extra_mounts
+
+
+def _rmtree_or_leave_empty(path):
+    """``shutil.rmtree(path)``; when only the emptied folder itself cannot be removed (its parent is not writable), leave it and say so."""
+    try:
+        shutil.rmtree(path)
+    except PermissionError:
+        if not path.is_dir() or any(path.iterdir()):
+            raise
+        print(f"  Left the empty folder {path}: its parent folder is not writable. Remove it with: sudo rmdir {path}")
 
 
 # ============================================================================
@@ -3086,12 +3078,12 @@ def _unsetup_single_db(db_name, env, confirm=None):
             extra_paths = {}
         ts_mounts = _chown_db_data_for_host(db_name, data_path, extra_paths)
         print(f"  Removing {data_path}...")
-        shutil.rmtree(data_path)
+        _rmtree_or_leave_empty(data_path)
         extra_label = "tablespace" if db_name == "postgres" else "extra storage"
         for ts_name, ts_dir in ts_mounts:
             if ts_dir.exists():
                 print(f"  Removing {extra_label} '{ts_name}' at {ts_dir}...")
-                shutil.rmtree(ts_dir)
+                _rmtree_or_leave_empty(ts_dir)
         print(f"  {db_label} data removed.")
         print()
 
@@ -3283,40 +3275,13 @@ def cmd_db_unsetup(args):
                 if confirm2 in ("y", "yes"):
                     print()
                     print("  Fixing directory permissions...")
-                    db_parent = pgdata.resolve().parent
-                    volume_args = ["-v", f"{db_parent}:/dbparent"]
-                    recursive = ["/dbparent"]
-                    # Tablespace parents need non-recursive chown so we can unlink
-                    # the tablespace dir itself — can't recurse, they may contain
-                    # sibling DB dirs we must not touch.
-                    non_recursive = []
-                    ts_mounts = []
-                    for ts_name, ts_path in tablespace_paths.items():
-                        ts_dir = Path(ts_path)
-                        if not ts_dir.is_absolute():
-                            ts_dir = ROOT / ts_dir
-                        if ts_dir.exists():
-                            volume_args += ["-v", f"{ts_dir.resolve()}:/tablespace/{ts_name}"]
-                            recursive.append(f"/tablespace/{ts_name}")
-                            ts_parent_mount = f"/tsparent_{ts_name}"
-                            volume_args += ["-v", f"{ts_dir.resolve().parent}:{ts_parent_mount}"]
-                            non_recursive.append(ts_parent_mount)
-                            ts_mounts.append((ts_name, ts_dir))
-                    uid_gid = f"{os.getuid()}:{os.getgid()}"
-                    chown_cmd = f"chown -R {uid_gid} {' '.join(recursive)}"
-                    if non_recursive:
-                        chown_cmd += f" && chown {uid_gid} {' '.join(non_recursive)}"
-                    subprocess.run(
-                        ["docker", "run", "--rm"] + volume_args +
-                        ["postgres:18", "sh", "-c", chown_cmd],
-                        cwd=ROOT,
-                    )
+                    ts_mounts = _chown_db_data_for_host("postgres", pgdata, tablespace_paths)
                     print(f"  Removing {pgdata}...")
-                    shutil.rmtree(pgdata)
+                    _rmtree_or_leave_empty(pgdata)
                     for ts_name, ts_dir in ts_mounts:
                         if ts_dir.exists():
                             print(f"  Removing tablespace '{ts_name}' at {ts_dir}...")
-                            shutil.rmtree(ts_dir)
+                            _rmtree_or_leave_empty(ts_dir)
                     db_removed = True
                     print("  Database removed.")
                 else:
@@ -3342,16 +3307,9 @@ def cmd_db_unsetup(args):
                 if confirm2 in ("y", "yes"):
                     print()
                     print("  Fixing directory permissions...")
-                    mongo_parent = mongo_data.resolve().parent
-                    uid_gid = f"{os.getuid()}:{os.getgid()}"
-                    subprocess.run(
-                        ["docker", "run", "--rm",
-                         "-v", f"{mongo_parent}:/dbparent",
-                         "mongo:8", "chown", "-R", uid_gid, "/dbparent"],
-                        cwd=ROOT,
-                    )
+                    _chown_db_data_for_host("mongo", mongo_data, {})
                     print(f"  Removing {mongo_data}...")
-                    shutil.rmtree(mongo_data)
+                    _rmtree_or_leave_empty(mongo_data)
                     mongo_removed = True
                     print("  MongoDB data removed.")
                 else:
@@ -3381,41 +3339,13 @@ def cmd_db_unsetup(args):
                 if confirm2 in ("y", "yes"):
                     print()
                     print("  Fixing directory permissions...")
-                    sr_parent = sr_data.resolve().parent
-                    volume_args = ["-v", f"{sr_parent}:/dbparent"]
-                    recursive = ["/dbparent"]
-                    # Extra-storage parents need non-recursive chown so we can
-                    # unlink the storage dir itself — can't recurse, they may
-                    # contain sibling data we must not touch (parity with PG
-                    # tablespace handling above).
-                    non_recursive = []
-                    sp_mounts = []
-                    for sp_name, sp_path in sr_storage_paths.items():
-                        sp_dir = Path(sp_path)
-                        if not sp_dir.is_absolute():
-                            sp_dir = ROOT / sp_dir
-                        if sp_dir.exists():
-                            volume_args += ["-v", f"{sp_dir.resolve()}:/storage/{sp_name}"]
-                            recursive.append(f"/storage/{sp_name}")
-                            sp_parent_mount = f"/spparent_{sp_name}"
-                            volume_args += ["-v", f"{sp_dir.resolve().parent}:{sp_parent_mount}"]
-                            non_recursive.append(sp_parent_mount)
-                            sp_mounts.append((sp_name, sp_dir))
-                    uid_gid = f"{os.getuid()}:{os.getgid()}"
-                    chown_cmd = f"chown -R {uid_gid} {' '.join(recursive)}"
-                    if non_recursive:
-                        chown_cmd += f" && chown {uid_gid} {' '.join(non_recursive)}"
-                    subprocess.run(
-                        ["docker", "run", "--rm"] + volume_args +
-                        ["starrocks/allin1-ubuntu", "sh", "-c", chown_cmd],
-                        cwd=ROOT,
-                    )
+                    sp_mounts = _chown_db_data_for_host("starrocks", sr_data, sr_storage_paths)
                     print(f"  Removing {sr_data}...")
-                    shutil.rmtree(sr_data)
+                    _rmtree_or_leave_empty(sr_data)
                     for sp_name, sp_dir in sp_mounts:
                         if sp_dir.exists():
                             print(f"  Removing extra storage '{sp_name}' at {sp_dir}...")
-                            shutil.rmtree(sp_dir)
+                            _rmtree_or_leave_empty(sp_dir)
                     sr_removed = True
                     print("  StarRocks data removed.")
                 else:

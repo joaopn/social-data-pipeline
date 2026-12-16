@@ -278,14 +278,13 @@ _RESET_DELETES = {
 }
 
 
-# Both `db reset` and `db unsetup` first hand the parent folder of the data folder, recursively, to the host user, and the parent folder of each tablespace folder or storage path itself (`sdp.py` `_chown_db_data_for_host`). In the default layout the first holds the other databases' data folders and nothing else; with another data path it can hold anything.
-_OWNERSHIP_START = "Before it deletes anything, it gives your user account ownership of everything in the folder that holds its data folder, recursively (by default data/database/, which also holds the other databases' data folders)"
-_OWNERSHIP_EXTRA = {"postgres": ", and of the folder that holds each tablespace folder", "mongo": "", "starrocks": ", and of the folder that holds each storage path"}
-_OWNERSHIP_END = ". Other databases keep their data and settings, but one that is running at that moment with its files in that folder may fail."
+# Both `db reset` and `db unsetup` first hand the database's data folder and each of its tablespace folders or storage paths, recursively, to the host user, and nothing above them (`sdp.py` `_chown_db_data_for_host`).
+_OWNERSHIP_START = "Before deleting, it makes your user account the owner of its data folder"
+_OWNERSHIP_EXTRA = {"postgres": " and tablespace folders", "mongo": "", "starrocks": " and storage folders"}
 
 
 def _ownership_clause(database):
-    return _OWNERSHIP_START + _OWNERSHIP_EXTRA[database] + _OWNERSHIP_END
+    return _OWNERSHIP_START + _OWNERSHIP_EXTRA[database] + "."
 
 
 def _reset_sentence(fields):
@@ -293,11 +292,11 @@ def _reset_sentence(fields):
     return (f"Stops {name} and its MCP server, then deletes all of its data: {_RESET_DELETES[fields['db']]}. Its configuration, its .env entries, the MCP settings and the per-source settings stay. {_ownership_clause(fields['db'])}", fields["db"])
 
 
-# What `db unsetup --db` removes of each database besides its whole data folder (`sdp.py` `_unsetup_single_db`): the extra folders, the configuration files (each with its `.bak` copy) and the per-source settings files (`_DB_TO_SOURCE_FILES`).
+# What `db unsetup --db` removes of each database besides the contents of its data folder (`sdp.py` `_unsetup_single_db`): the extra folders, the configuration files (each with its `.bak` copy) and the per-source settings files (`_DB_TO_SOURCE_FILES`).
 _UNSETUP_REMOVES = {
-    "postgres": ("PGDATA_PATH", "every PostgreSQL tablespace folder itself, which can sit on other disks; ", "config/db/postgres.yaml, config/postgres/postgresql.local.conf and config/postgres/pg_hba.local.conf", "postgres.yaml and postgres_ml.yaml"),
+    "postgres": ("PGDATA_PATH", "everything in every PostgreSQL tablespace folder, which can sit on other disks; ", "config/db/postgres.yaml, config/postgres/postgresql.local.conf and config/postgres/pg_hba.local.conf", "postgres.yaml and postgres_ml.yaml"),
     "mongo": ("MONGO_DATA_PATH", "", "config/db/mongo.yaml", "mongo.yaml"),
-    "starrocks": ("STARROCKS_DATA_PATH", "every StarRocks storage-path folder itself, which can sit on other disks; ", "config/db/starrocks.yaml, config/starrocks/fe.local.conf and config/starrocks/be.local.conf", "starrocks.yaml and sr_ml.yaml"),
+    "starrocks": ("STARROCKS_DATA_PATH", "everything in every StarRocks storage-path folder, which can sit on other disks; ", "config/db/starrocks.yaml, config/starrocks/fe.local.conf and config/starrocks/be.local.conf", "starrocks.yaml and sr_ml.yaml"),
 }
 
 
@@ -305,9 +304,9 @@ def _unsetup_sentence(fields):
     name = _DATABASE_NAMES[fields["db"]]
     data_setting, extra, configuration, per_source = _UNSETUP_REMOVES[fields["db"]]
     return (
-        f"Stops {name} and its MCP server and removes their containers, then deletes: the whole data folder of {name} ({data_setting}), its read-only user's credentials file (.ro_credentials) included; {extra}"
+        f"Stops {name} and its MCP server and removes their containers, then deletes: everything in the data folder of {name} ({data_setting}), its read-only user's credentials file (.ro_credentials) included; {extra}"
         f"its configuration files {configuration}, each with its .bak copy; the per-source settings files {per_source} in every folder under config/sources/ (which a reset keeps); "
-        f"its keys in .env, those of its MCP server included; its block of docker-compose.override.yml; and its part of config/db/mcp.yaml (each of these two files is removed when nothing else is left in it). "
+        f"its keys in .env, those of its MCP server included; its block of docker-compose.override.yml; and its part of config/db/mcp.yaml (each of these two files is removed when nothing else is left in it). It removes the emptied folders where it can. "
         f"The scheduler's targets that point at {name} are left as they are and fail until the scheduler is set up again. {_ownership_clause(fields['db'])}",
         fields["db"],
     )

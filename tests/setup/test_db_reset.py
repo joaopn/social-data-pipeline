@@ -493,7 +493,7 @@ class TestResetTablespaces:
         sibling.mkdir()
         (sibling / "important.txt").write_text("keep")
 
-        rec = _patch_for_reset(monkeypatch, tmp_path, "postgres", data_path)
+        _patch_for_reset(monkeypatch, tmp_path, "postgres", data_path)
         monkeypatch.setattr(
             sdp, "_read_pg_tablespace_paths",
             lambda: {"cold": str(ts_dir)},
@@ -502,24 +502,32 @@ class TestResetTablespaces:
         with redirect_stdout(io.StringIO()):
             sdp.cmd_db_reset(_make_args("postgres"))
 
-        # The chown argv must include both /tablespace/cold (recursive) and
-        # /tsparent_cold (non-recursive parent).
-        chown_argvs = [
-            argv for (argv, _kw) in rec.subprocess_calls
-            if argv and isinstance(argv[0], list)
-            and argv[0][:3] == ["docker", "run", "--rm"]
-        ]
-        assert chown_argvs
-        flat = " ".join(chown_argvs[0][0])
-        assert "/tablespace/cold" in flat
-        assert "/tsparent_cold" in flat
-
         # Contents gone, dir preserved.
         assert ts_dir.exists()
         assert list(ts_dir.iterdir()) == []
-        # Sibling on the same parent disk untouched (non-recursive chown
-        # of parent doesn't recurse into siblings; we don't wipe siblings).
+        # Sibling on the same parent disk untouched (we don't wipe siblings).
         assert (sibling / "important.txt").read_text() == "keep"
+
+    def test_chown_names_only_data_and_tablespace_folders(self, monkeypatch, tmp_path):
+        # B50: the chown once took the data folder's parent (all of /mnt/bulk here) and each tablespace's parent, through `sh -c` with the tablespace names in the command text.
+        bulk = tmp_path / "mnt" / "bulk"
+        data_path = bulk / "pg"
+        (data_path / "pgdata").mkdir(parents=True)
+        ts_dir = bulk / "ts1"
+        ts_dir.mkdir()
+        rec = _patch_for_reset(monkeypatch, tmp_path, "postgres", data_path)
+        monkeypatch.setattr(sdp, "_read_pg_tablespace_paths", lambda: {"cold;id": str(ts_dir)})
+
+        with redirect_stdout(io.StringIO()):
+            sdp.cmd_db_reset(_make_args("postgres"))
+
+        argv = [a for (a, _kw) in rec.subprocess_calls if a and a[0][:3] == ["docker", "run", "--rm"]][0][0]
+        mounts = [argv[i + 1].rsplit(":", 1) for i, arg in enumerate(argv) if arg == "-v"]
+        assert sorted(host for host, _ in mounts) == sorted([str(data_path.resolve()), str(ts_dir.resolve())])
+        targets = argv[argv.index("-R") + 2:]
+        assert sorted(targets) == sorted(point for _, point in mounts)
+        assert "sh" not in argv and "-c" not in argv
+        assert not any("cold;id" in arg for arg in argv)
 
     def test_sr_storage_paths_contents_wiped_dir_preserved(self, monkeypatch, tmp_path):
         data_path = _seed_sr_layout(tmp_path)

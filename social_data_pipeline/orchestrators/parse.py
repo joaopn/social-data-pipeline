@@ -141,7 +141,10 @@ def detect_json_files(extracted_dir: str, data_types: List[str], file_patterns: 
                 filename = filepath.name
                 match = patterns[data_type].match(filename)
                 if match:
+                    # Same id as the parser's output name: CSV/JSON input (data_2024.csv) is written as data_2024.<ext>.
                     file_id = filename
+                    if file_id.endswith(('.csv', '.json')):
+                        file_id = Path(file_id).stem
                     files.append((str(filepath), file_id, data_type, filename))
 
     type_order = {dt: i for i, dt in enumerate(data_types)}

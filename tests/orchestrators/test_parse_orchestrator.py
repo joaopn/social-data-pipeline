@@ -128,6 +128,27 @@ class TestDetectJsonFiles:
         assert len(result) == 1
         assert result[0][2] == "submissions"
 
+    def test_csv_input_id_matches_parsed_output(self, tmp_path, config_fixtures_dir, custom_fixtures_dir):
+        # Catches detection and parser naming drifting apart, which re-parses CSV input on every run.
+        import shutil
+        import yaml
+        from social_data_pipeline.platforms.custom.parser import parse_to_csv
+
+        config = yaml.safe_load((config_fixtures_dir / "valid_platform_custom.yaml").read_text())
+        config["input_format"] = "csv"
+        config["file_format"] = "parquet"
+        config["fields"] = {"events": ["timestamp", "score", "content"]}
+        patterns = {"events": {"json": r"^(events_\d{4})\.csv$", "parquet": r"^(events_\d{4})\.parquet$"}}
+        extracted = tmp_path / "extracted"
+        (extracted / "events").mkdir(parents=True)
+        shutil.copy(custom_fixtures_dir / "events.csv", extracted / "events" / "events_2024.csv")
+
+        detected = detect_json_files(str(extracted), ["events"], patterns)
+        parse_to_csv(input_file=detected[0][0], output_dir=str(tmp_path / "parsed"), data_type="events", platform_config=config)
+        parsed = detect_parsed_files(str(tmp_path / "parsed"), ["events"], patterns, file_format="parquet")
+
+        assert [fid for _, fid, _ in detected] == [fid for _, fid, _ in parsed] == ["events_2024"]
+
 
 # ============================================================================
 # detect_parsed_files

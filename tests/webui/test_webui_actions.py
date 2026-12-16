@@ -197,7 +197,7 @@ def test_the_pending_page_shows_the_command_the_inputs_and_what_is_destroyed(cli
     assert "python sdp.py db reset --db=mongo" in shown
     assert "mongo : Stops MongoDB and its MCP server, then deletes all of its data" in shown
     assert '<input type="password" name="management_password" autocomplete="off" required>' in page
-    assert "A terminal would also ask for the secrets the command above does not show." in shown
+    assert "This action needs the management password again." in shown and "A terminal would also ask" not in shown
     page = client.get(pending_path(choose(client, "source.remove", token, name="demo"))).text
     assert "Removes the source&#39;s configuration folder" in page and "python sdp.py source remove demo" in page
 

@@ -1,6 +1,6 @@
 """Golden tests for the terminal text of the five read commands: `db status`, `db verify`, `source list`, `source status` and `source error-logs`.
 
-Each scenario builds a fixture deployment in code under a temp folder, points the CLI at it, runs one `cmd_*` function and compares everything it printed, byte for byte, with a file under `golden/`. The exit code is asserted too. The goldens pin today's text as it is, known mistakes included (the read-only user taken from the first database that has one, a source name such as `../x` read as a folder outside `config/sources/`): a change to any of them must show up as a golden diff, never slip through a refactor.
+Each scenario builds a fixture deployment in code under a temp folder, points the CLI at it, runs one `cmd_*` function and compares everything it printed (standard error after a marker line, when there is any), byte for byte, with a file under `golden/`. The exit code is asserted too. The goldens pin today's text as it is, known mistakes included (the read-only user taken from the first database that has one, a source name such as `../x` read as a folder outside `config/sources/`): a change to any of them must show up as a golden diff, never slip through a refactor.
 
 Two parts of the text depend on where and with what the test runs, and are replaced before the comparison: the temp project folder becomes `<root>`, and the message PyYAML gives for the unreadable `platform.yaml` of the fixtures becomes `<yaml error>` (its wording belongs to the installed PyYAML version; the message is taken from parsing the same broken text, so no pattern has to guess it).
 
@@ -31,6 +31,7 @@ GOLDEN_DIR = Path(__file__).parent / "golden"
 REGENERATE_VARIABLE = "SDP_REGENERATE_GOLDEN"
 ROOT_PLACEHOLDER = "<root>"
 YAML_ERROR_PLACEHOLDER = "<yaml error>"
+STDERR_MARKER = "--- standard error ---\n"
 
 # Invalid YAML makes a platform.yaml unreadable whoever runs the tests; a permission bit would not stop root.
 BROKEN_YAML = "data_types: [posts\n"
@@ -535,6 +536,14 @@ def golden_path(name):
     return GOLDEN_DIR / f"{name}.txt"
 
 
+def captured_text(captured, root):
+    """What a command printed, as its golden holds it: standard output, then, only when something went to standard error, a marker line and that text."""
+    text = normalise(captured.out, root)
+    if captured.err:
+        text += STDERR_MARKER + normalise(captured.err, root)
+    return text
+
+
 def check_golden(name, text):
     """Compare text with the golden file byte for byte, or write the file when the regenerate variable is set."""
     path = golden_path(name)
@@ -560,9 +569,8 @@ def test_command_prints_the_golden_text(scenario, tmp_path, monkeypatch, capsys)
     exit_code = COMMANDS[scenario.command](argparse.Namespace(**scenario.args))
 
     captured = capsys.readouterr()
-    assert captured.err == ""
     assert exit_code == scenario.exit_code
-    check_golden(scenario.name, normalise(captured.out, root))
+    check_golden(scenario.name, captured_text(captured, root))
 
 
 def test_every_golden_file_belongs_to_a_scenario():

@@ -98,9 +98,7 @@ def test_getter_returns_json_data_that_prints_the_golden_text(scenario, tmp_path
     take_deployment_away(monkeypatch, tmp_path)
     printer(carried)
 
-    captured = capsys.readouterr()
-    assert captured.err == ""
-    assert golden.normalise(captured.out, root) == golden.golden_path(scenario.name).read_bytes().decode("utf-8")
+    assert golden.captured_text(capsys.readouterr(), root) == golden.golden_path(scenario.name).read_bytes().decode("utf-8")
 
 
 # Where the warning about an unreadable platform.yaml sits in the data, per scenario: (path into the data, number of warnings there). Every other warning list of the scenario must be empty.

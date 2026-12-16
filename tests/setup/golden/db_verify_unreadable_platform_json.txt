@@ -1,4 +1,3 @@
-  Warning: Could not read <root>/config/sources/broken/platform.yaml: <yaml error>
 {
   "ok": true,
   "exit_code": 0,
@@ -13,3 +12,5 @@
     }
   }
 }
+--- standard error ---
+  Warning: Could not read <root>/config/sources/broken/platform.yaml: <yaml error>

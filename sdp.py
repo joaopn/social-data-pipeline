@@ -2683,9 +2683,9 @@ def get_db_verify(*, db=None):
 
 
 def print_db_verify_json(data):
-    """Print the `--json` form of `db verify` from the data of `get_db_verify`."""
+    """Print the `--json` form of `db verify` from the data of `get_db_verify`. Warnings go to standard error, so standard output holds only the JSON."""
     for warning in data["warnings"]:
-        print(warning)
+        print(warning, file=sys.stderr)
     report = data["report"]
     # The report for "no database configured" is the one with a message, and the only one printed on a single line.
     if "message" in report:

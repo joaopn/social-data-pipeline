@@ -354,7 +354,7 @@ Database names are set in the source's `platform.yaml` in one of two ways:
 
 ### What mongo_ingest reads
 
-`mongo_ingest` works on the raw data right after decompression or download, with no parse step. It reads JSON/NDJSON, CSV and Parquet, detecting the format from the file extension. For sources with `input_format: parquet` (for example Hugging Face datasets) it ingests the parquet files in `data/extracted/<data_type>/` directly, keeping all original columns. This is useful for inspecting the raw data in MongoDB while PostgreSQL gets a parsed field subset. If a Parquet conversion fails, the error names the location of its temp file, for manual cleanup.
+`mongo_ingest` works on the raw data right after decompression or download, with no parse step. It reads JSON/NDJSON, CSV and Parquet, detecting the format from the file extension. For sources with `input_format: parquet` (for example Hugging Face datasets) it ingests the parquet files in `data/extracted/<data_type>/` directly, keeping all original columns except those listed per data type in `mongo_exclude_fields` (for a Hugging Face source, the columns not selected as fields). This is useful for inspecting the raw data in MongoDB while PostgreSQL gets a parsed field subset. If a Parquet conversion fails, the error names the location of its temp file, for manual cleanup.
 
 ## Ingest profile settings
 

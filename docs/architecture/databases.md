@@ -136,7 +136,7 @@ There is no table partitioning. Reddit-wide queries that are not bounded to a fe
 4. **Type inference**: samples `type_inference_rows` rows to detect the column types (CSV), or reads the schema directly (Parquet).
 5. **Table creation**: creates tables named `{data_type}{suffix}` (for example `submissions_toxicity_en`).
 6. **Ingestion**: loads the data with duplicate handling.
-7. **Foreign keys**: optionally adds an FK constraint to the main table on `(dataset, id)`.
+7. **Foreign keys**: optionally adds an FK constraint to the main table on the primary-key column (Reddit: `id`).
 8. **Indexing**: creates indexes on the classifier tables from `ml_indexes`.
 
 ### Classifier resolution
@@ -162,7 +162,7 @@ The same algorithm as `postgres_ingest`, with one more step:
 4. Add the PRIMARY KEY.
 5. **Add the FOREIGN KEY** (validates that all ids exist in the main table).
 
-Once the table has a primary key, later ingestions use ON CONFLICT. Classifier tables left without a PK by an interrupted run are detected and sent back through the fast load on the next ingest.
+Once the table has a primary key, later ingestions use ON CONFLICT. A classifier table left without a PK by an interrupted run is detected and sent back through the fast load on the next ingest that finds new files for that classifier; with no new files, it stays without a PK.
 
 ## sr_ingest
 

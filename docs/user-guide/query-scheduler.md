@@ -18,11 +18,11 @@ The scheduler sits between them: agents submit through MCP tools, humans gate ex
 
 ## Setup
 
-**1. Configure at least one database and its MCP servers.** The scheduler reuses the read-only database credentials provisioned by the MCP setup (`.ro_credentials` in each data volume), so run `setup-mcp` before `setup-jobs`.
+**1. Configure at least one database.** The scheduler does not use the read-only MCP credentials: it connects with each database's admin account, whose password (when authentication is on) `db start` passes into its container. The MCP servers are optional for it.
 
 ```bash
 python sdp.py db setup                    # configure at least one database
-python sdp.py db setup-mcp                # configure the per-database MCP servers
+python sdp.py db setup-mcp                # optional: configure the per-database MCP servers
 ```
 
 **2. Configure the scheduler.** Setup asks the port, the results folder, the number of jobs that run at once, the history kept, the targets, a timeout per backend, and whether the page needs a password.
@@ -92,8 +92,9 @@ The MCP endpoint is served at `http://<host>:<JOBS_PORT>/mcp` (Streamable HTTP t
 | `list_mongo_databases` | at least one `mongodb` target | Discover databases available on a MongoDB target |
 | `query_status` | always | Poll job phase and result location |
 | `query_cancel` | always | Cancel a *pending* job (running jobs must be killed from the page) |
+| `list_targets` | always | List the configured targets and their backends |
 
-Submission tools all require a short `description`: the human approver reads it before clicking Approve. The agent submits the SELECT or aggregation only; the runner builds the export wrapper, so agents can't smuggle in writes by appending `INSERT` or `INTO OUTFILE` clauses themselves.
+Submission tools take a short `description` (optional, empty by default) that the human approver reads before clicking Approve. The agent submits the SELECT or aggregation only and the runner builds the export wrapper around it, but nothing checks that the query only reads: it runs with the database's admin account, so the person who approves it is the only guard (see [Design decisions](../architecture/query-scheduler.md#design-decisions)). On a target with auto-accept on, queries run without anyone reading them first.
 
 A job goes from pending to approved to running to history (done, failed, rejected or cancelled); the [lifecycle](../architecture/query-scheduler.md#lifecycle-of-a-job) is in the architecture part.
 

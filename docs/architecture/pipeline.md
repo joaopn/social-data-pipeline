@@ -99,7 +99,7 @@ Pending dumps are decompressed one at a time, with the tool for their format:
 | `.xz` | `xz -d` | The file without its extension |
 | `.tar.gz` / `.tgz` | `tar -xzf` (extracts all files) | Every archive member, unpacked in place |
 
-The compression format is detected from the file extension, or specified per data type in `platform.yaml` with the `compression` key. `.zst`, `.gz` and `.xz` output is written to a temp file (`.temp`) and renamed on success, for atomicity; a `.temp` left by an interrupted run is deleted before the file is redone. `tar` unpacks straight into the folder with no temp name. Decompressed NDJSON files have no extension; CSV files keep `.csv`.
+The compression format is detected from the file extension. `.zst`, `.gz` and `.xz` output is written to a temp file (`.temp`) and renamed on success, for atomicity; a `.temp` left by an interrupted run is deleted before the file is redone. `tar` unpacks straight into the folder with no temp name. Decompressed NDJSON files have no extension; CSV files keep `.csv`.
 
 ### Phase 3: parsing
 

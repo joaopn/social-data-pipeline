@@ -55,7 +55,7 @@ The parse profile delegates to a platform-specific parser based on the `PLATFORM
 | Computed fields | `is_deleted`, `removal_type`, `id10`; `retrieved_utc` from older or newer field names | None | None |
 | File patterns | From the template | Built from a glob you type at setup | Generated from the dataset's configs |
 
-Every output starts with the `dataset` column, followed by the fields configured for that data type. For NDJSON input, lines that are not valid JSON are counted and logged to `parsing_errors_<data_type>.log`.
+Every output starts with the `dataset` column (Reddit puts `id` right after it), followed by the fields configured for that data type. For NDJSON input, lines that are not valid JSON are counted and logged to `parsing_errors_<data_type>.log`.
 
 ## Reddit
 

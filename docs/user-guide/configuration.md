@@ -234,7 +234,7 @@ Global settings (apply to all CPU classifiers):
 | `text_columns` | Columns to classify per data type. | `submissions: [title, selftext]`, `comments: [body]` |
 | `remove_strings` | Exact strings removed before classification. | `[deleted]`, `[removed]`, `[unavailable]` |
 | `remove_patterns` | Regex patterns removed before classification. | URLs, `r/subreddit`, `u/user` |
-| `fields` | Additional columns to keep in `lingua_ingest` CSV (beyond mandatory `id`, `dataset`, `retrieved_utc`). Empty means only mandatory fields. | `[]` |
+| `fields` | Additional columns to keep in the `lingua_ingest` output (beyond the platform's mandatory fields, Reddit `dataset` and `id`). Empty keeps only those and the language columns. | `[]` |
 
 Lingua classifier settings (`lingua:` key):
 
@@ -246,7 +246,7 @@ Lingua classifier settings (`lingua:` key):
 | `workers` | Total parallel workers, divided among `file_workers`. | `16` |
 | `file_workers` | Number of files processed in parallel. | `2` |
 | `batch_size` | Rows per batch (larger = less overhead, more memory). | `2000000` |
-| `languages` | List of Lingua enum names to detect. | 54 languages across 5 tiers (see below) |
+| `languages` | List of Lingua enum names to detect. | 47 languages across 4 tiers, a fifth commented out (see below) |
 
 The language tiers are listed in [Language tiers](classifiers.md#language-tiers).
 
@@ -292,7 +292,7 @@ Global settings (apply to all GPU classifiers unless overridden per classifier):
 | `use_lingua` | Use `lang` column from Lingua output for language filtering. | `true` |
 | `lang2_fallback` | Also check `lang2` column when filtering by language. | `false` |
 | `min_tokens` | Global minimum token count after text cleaning (`0` = no filter). | `0` |
-| `fields` | Additional columns to keep in output (beyond mandatory `id`, `dataset`, `retrieved_utc` + classifier columns). Empty or unset keeps all input columns. | `[author, subreddit]` |
+| `fields` | Additional columns to keep in output (beyond the platform's mandatory fields, Reddit `dataset` and `id`, and the classifier columns). Empty or unset keeps only those. | `[retrieved_utc, author, subreddit]` |
 
 Per-classifier options (defined as top-level keys like `toxic_roberta:`):
 
@@ -434,7 +434,7 @@ classifiers:
   go_emotions:
     source_dir: custom_outputs  # non-default output directory
     column_overrides:
-      confidence: REAL          # force a specific column type
+      confidence: float         # force a specific column type (a YAML type name)
   lingua:
     source_dir_ingest: lingua_ingest   # used when prefer_lingua: false
 ```
@@ -444,7 +444,7 @@ classifiers:
 | `enabled` | Skip ingestion of a classifier without removing it from the ml profile. Defaults to `true`. |
 | `source_dir` | Directory under `/data/output/` (default: classifier name). |
 | `source_dir_ingest` | Lingua-only: alternative dir used when `prefer_lingua: false`. Defaults to `lingua_ingest`. |
-| `column_overrides` | Force specific column types instead of inferring from data. |
+| `column_overrides` | Force specific column types instead of inferring from data. PostgreSQL takes YAML type names (`integer`, `bigint`, `float`, `boolean`, `text`, `[varchar, N]`); StarRocks (`sr_ml`) takes SQL types such as `DOUBLE`. |
 
 `suffix` is **not** an ingestion override — it lives in the ml/lingua profile (so the ML run and the ingestion always agree on file names). Column types are auto-inferred from data unless `column_overrides` is set.
 
@@ -610,6 +610,7 @@ Each source has a `platform.yaml` in `config/sources/<name>/` that defines the p
 | `db_schema` | Database schema name for this source. |
 | `data_types` | List of data types this source supports. |
 | `file_format` | Output format: `parquet` (default) or `csv` (alternate, for external tool compatibility). |
+| `parquet_row_group_size` | Rows per row group in the parsed Parquet files. Optional; default 1,000,000. |
 | `input_format` | Input file format: `ndjson` (default), `csv`, or `parquet`. CSV input uses Polars for robust parsing. Parquet is auto-set when using `--hf`. Custom platforms only. |
 | `input_csv_delimiter` | Delimiter for CSV input files (default: `,`). Supports tab (`\t`), pipe (`|`), etc. Only used when `input_format: csv`. |
 | `hf_dataset` | Hugging Face dataset ID (e.g., `user/dataset-name`). Set by `--hf` during `source add`. Used by `source download`. |
@@ -622,10 +623,16 @@ Each source has a `platform.yaml` in `config/sources/<name>/` that defines the p
 | `mongo_db_name_template` | Database name template with `{platform}` and `{data_type}` placeholders (built-in platforms). |
 | `mongo_collections` | Per-data-type MongoDB collection names (custom sources). |
 | `mongo_indexes` | Index fields per data type (used by mongo_ingest). |
+| `mongo_exclude_fields` | Columns per data type left out of MongoDB documents when mongo_ingest reads a Parquet file. Set by `--hf` to the dataset columns not selected as fields. |
 | `sr_indexes` | Index fields per data type (used by sr_ingest). Plain list = bitmap, or `{bitmap: [...], bloomfilter: [...]}`. Falls back to `indexes` (read list-only). |
 | `sr_ml_indexes` | Index fields per classifier table (used by sr_ml). Keyed by data type + classifier suffix. Same shapes as `sr_indexes`. No fallback. |
+| `sr_buckets` | StarRocks buckets (tablets) per table: one number for every table, or a `{data_type: N}` mapping. Asked during `source add` only when the source uses `sr_ingest`; when absent, StarRocks picks the bucket count. |
 | `field_types` | Type definitions for each field (integer, text, boolean, etc.). |
 | `fields` | Fields to extract per data type. |
+| `mandatory_fields` | Columns placed before `fields` in every data type (NOT NULL in PostgreSQL, kept as key columns in classifier outputs). Reddit: `dataset`, `id`; custom platforms: `dataset`, which setup always writes. |
+| `primary_key` | Column unique per row. PostgreSQL makes it the primary key and upserts on it; StarRocks uses a Primary Key table. When absent, PostgreSQL appends without deduplication and StarRocks uses a Duplicate Key table. Reddit: `id`; custom platforms: optional, asked during `source add`. |
+| `upsert_order_field` | When an ingested row has the same primary key as a stored one, the row with the higher value in this column is kept. Reddit: `retrieved_utc`; optional. |
+| `state_field` | Column whose value, after the data type's `prefix`, gives the dump's file id; postgres_ingest and sr_ingest use it to rebuild the list of ingested files from the database when their state lists no ingested files. Reddit: `dataset`. |
 | `paths` | Optional per-source data paths (overrides global `DUMPS_PATH`, etc.). |
 
 ### Reddit platform: `config/sources/reddit/platform.yaml`
@@ -672,19 +679,21 @@ field_types:
 
 fields:
   submissions:
+    - retrieved_utc
     - created_utc
     - id10
     - score
-    # ... 25 fields total ...
+    # ... 26 fields total ...
   comments:
+    - retrieved_utc
     - created_utc
     - link_id
-    # ... 17 fields total ...
+    # ... 18 fields total ...
 ```
 
 ### Custom platforms: `config/sources/<name>/platform.yaml`
 
-Custom platform configs are generated interactively during `python sdp.py source add <name>`. Users choose an input format (NDJSON, CSV, or Parquet) and enter glob patterns for file matching (e.g., `tweets_*.json.gz`, `data_*.csv.zst`) which are converted to regex patterns with auto-detected compression. For Hugging Face datasets (`--hf` flag), input format is set to `parquet` automatically and file patterns are auto-generated.
+Custom platform configs are generated interactively during `python sdp.py source add <name>`. Users choose an input format (NDJSON or CSV) and enter glob patterns for file matching (e.g., `tweets_*.json.gz`, `data_*.csv.zst`) which are converted to regex patterns with auto-detected compression. For Hugging Face datasets (`--hf` flag), input format is set to `parquet` automatically and file patterns are auto-generated.
 
 ```yaml
 db_schema: my_data
@@ -707,7 +716,7 @@ paths:
 file_patterns:
   posts:
     dump: '^posts_.*\.json\.gz$'
-    dump_glob: '*.json.gz'
+    dump_glob: 'posts_*.json.gz'
     json: '^posts_.*$'
     csv: '^posts_.*\.csv$'
     parquet: '^posts_.*\.parquet$'
@@ -726,6 +735,7 @@ ml_indexes:
   posts_lingua: [lang]     # Classifier tables: data type + classifier suffix
 
 field_types:
+  dataset: text
   id: text
   created_at: integer
   author: text
@@ -737,6 +747,9 @@ fields:
     - created_at
     - author
     - content
+
+mandatory_fields:
+  - dataset                # Always written: the parser prepends the dump's file name
 ```
 
 Run `python sdp.py source add <name>` to generate the config interactively.

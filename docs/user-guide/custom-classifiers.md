@@ -47,7 +47,7 @@ Each entry is either a string (runs on all configured `data_types`) or a `{name,
 
 ```bash
 python sdp.py run ml                                  # Run all classifiers
-CLASSIFIER=my_classifier docker compose --profile ml up   # Run only your classifier
+python sdp.py run ml --classifier my_classifier      # Run only your classifier
 ```
 
 **4. Ingest it.** Once a classifier is in your source's `ml.yaml`, ingestion is automatic: `postgres_ml` and `sr_ml` take the classifier list and each classifier's `suffix` from the same merged ml profile config, so nothing is duplicated.
@@ -60,7 +60,7 @@ classifiers:
     enabled: false              # ran in ml profile, but skip ingestion
     source_dir: custom_outputs  # non-default output directory
     column_overrides:
-      confidence: REAL          # force a specific PG/SR column type
+      confidence: float         # PostgreSQL: a YAML type name; StarRocks: a SQL type such as DOUBLE
 ```
 
 ## Options

@@ -26,7 +26,7 @@ To run the GPU classifiers on another machine than the databases, see [A GPU wor
 
 ## Lingua language detection
 
-Lingua is fast language detection through a Rust-based library (Rayon parallelism). It detects up to 54 languages, organized in 5 tiers by Reddit user volume. Before detection, the text is cleaned (see [Classifiers](../architecture/classifiers.md#text-cleaning-pipeline)); texts shorter than `min_chars` (default 5) after cleaning are skipped and get empty language values.
+Lingua is fast language detection through a Rust-based library (Rayon parallelism). The shipped config detects 47 languages in 4 tiers by Reddit user volume; a fifth tier is listed commented out. Before detection, the text is cleaned (see [Classifiers](../architecture/classifiers.md#text-cleaning-pipeline)); texts shorter than `min_chars` (default 5) after cleaning are skipped and get empty language values.
 
 ### Output columns
 
@@ -49,7 +49,7 @@ How lingua output reaches the databases is set by `prefer_lingua` in the ingesti
 | `prefer_lingua` | What lingua writes | What ingestion does |
 |-----------------|--------------------|---------------------|
 | `true` (default) | All original columns plus the language columns | `postgres_ingest` and `sr_ingest` ingest only these enriched files, from the lingua output folder, into the main table. No separate lingua table is needed. If lingua has not run, ingestion finds no files to load. |
-| `false` | The same files, plus a minimal `lingua_ingest` file with only `id, dataset, retrieved_utc` and the language columns | The main table gets the original parsed files (without language columns) through `postgres_ingest` / `sr_ingest`; `postgres_ml` / `sr_ml` ingest `lingua_ingest` as a separate table |
+| `false` | The same files, plus a minimal `lingua_ingest` file with only the platform's mandatory fields (Reddit: `dataset`, `id`), lingua's `fields` and the language columns | The main table gets the original parsed files (without language columns) through `postgres_ingest` / `sr_ingest`; `postgres_ml` / `sr_ml` ingest `lingua_ingest` as a separate table |
 
 Lingua writes the `lingua_ingest` copy when either ingestion profile of the source has `prefer_lingua: false`. So with `prefer_lingua: true`, run `lingua` before `postgres_ingest` or `sr_ingest`.
 
@@ -76,7 +76,7 @@ Lingua settings:
 | `workers` | Total parallel workers (divided among `file_workers`) | `16` |
 | `file_workers` | Files processed in parallel | `2` |
 | `batch_size` | Rows per batch | `2000000` |
-| `languages` | Lingua enum names to detect | 54 languages in 5 tiers |
+| `languages` | Lingua enum names to detect | 47 languages in 4 tiers (a fifth commented out) |
 
 ### Language tiers
 
@@ -96,7 +96,7 @@ The `ml` profile runs GPU text classification with Hugging Face models on ONNX F
 
 ### Output
 
-Each classifier writes a file per input file, in the same format as the input (Parquet or CSV), to `OUTPUT_PATH/<source>/<classifier>/`. It holds the mandatory fields (`id`, `dataset`, `retrieved_utc`), the configured extra `fields`, and the classifier's output columns. The output columns are derived from the model's `config.id2label`.
+Each classifier writes a file per input file, in the same format as the input (Parquet or CSV), to `OUTPUT_PATH/<source>/<classifier>/`. It holds the platform's mandatory fields (Reddit: `dataset`, `id`), the configured extra `fields` (shipped: `retrieved_utc`, `author`, `subreddit`), and the classifier's output columns. The output columns are derived from the model's `config.id2label`.
 
 | Activation | Meaning of the scores |
 |------------|-----------------------|
@@ -143,10 +143,10 @@ Global settings that can be overridden per classifier: `gpu_ids`, `file_workers`
 
 ## Running a single classifier
 
-Use the `CLASSIFIER` environment variable to run only one GPU classifier:
+Use `--classifier` to run only one GPU classifier from the source's configured list:
 
 ```bash
-CLASSIFIER=toxic_roberta docker compose --profile ml up
+python sdp.py run ml --classifier toxic_roberta --source reddit
 ```
 
 This is a per-run override. For standard usage, configure classifiers with `python sdp.py source add-classifiers <name>` (or **Add classifiers…** on the source's page in the [web UI](webui.md#reconfiguring-a-source-and-its-classifiers)) and run them with `python sdp.py run ml`.

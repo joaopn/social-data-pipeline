@@ -43,7 +43,7 @@ PARSED_PATH/<source>/
     └── RC_2024-02.parquet
 ```
 
-The output format is set by `file_format` in `platform.yaml` (default `parquet`, alternate `csv`). Column order: `dataset, id, retrieved_utc, ...fields from platform config...`.
+The output format is set by `file_format` in `platform.yaml` (default `parquet`, alternate `csv`). Column order: `dataset`, then the parser's mandatory fields (Reddit: `id`; custom platforms: none), then the data type's `fields` in config order.
 
 | Format | What you get |
 |--------|--------------|
@@ -68,8 +68,10 @@ See [Configuration reference](configuration.md) for full details and the source 
 
 | Mode | Behaviour |
 |------|-----------|
-| Parallel (`parallel_mode: true`) | All detected files are parsed concurrently, using `parse_workers` processes. Faster, but uses more disk space, since all JSON files are extracted before parsing. |
-| Sequential (`parallel_mode: false`) | Files are processed one at a time. Lower disk usage, since intermediate JSON can be cleaned up after each file. |
+| Parallel (`parallel_mode: true`) | All detected files are parsed concurrently, using `parse_workers` processes. |
+| Sequential (`parallel_mode: false`) | Files are parsed one at a time. |
+
+In both modes every dump is decompressed before parsing starts, so all extracted files are on disk at once; with `cleanup_temp: true` they are deleted once parsed (in parallel mode, only after the whole batch is parsed, and only if it succeeded).
 
 ## Resuming and reprocessing
 

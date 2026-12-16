@@ -85,21 +85,21 @@ These fields are always emitted by the parser regardless of the `fields` config 
 
 Edit the `fields` section in `config/sources/reddit/platform.yaml` to choose which fields are extracted, or run `python sdp.py source configure reddit` to reconfigure interactively (or **Reconfigure…** on the source's page in the [web UI](webui.md#reconfiguring-a-source-and-its-classifiers)).
 
-**Submissions** (43 fields configured):
+**Submissions** (26 fields configured):
 
 | Group | Fields |
 |-------|--------|
-| Core | `created_utc`, `id10`, `score`, `upvote_ratio`, `num_comments`, `num_crossposts`, `total_awards_received` |
+| Core | `retrieved_utc`, `created_utc`, `id10`, `score`, `upvote_ratio`, `num_comments`, `num_crossposts`, `total_awards_received` |
 | Subreddit | `subreddit` (lowercased), `subreddit_subscribers` |
 | Status | `stickied`, `gilded`, `distinguished`, `locked`, `quarantine`, `over_18`, `is_deleted`, `removal_type` |
 | Author | `author` (lowercased), `author_flair_text`, `author_created_utc` |
 | Content | `link_flair_text`, `domain`, `url`, `title`, `selftext` |
 
-**Comments** (27 fields configured):
+**Comments** (18 fields configured):
 
 | Group | Fields |
 |-------|--------|
-| Core | `created_utc`, `link_id`, `parent_id`, `score`, `controversiality`, `total_awards_received` |
+| Core | `retrieved_utc`, `created_utc`, `link_id`, `parent_id`, `score`, `controversiality`, `total_awards_received` |
 | Subreddit | `subreddit` (lowercased) |
 | Status | `stickied`, `gilded`, `distinguished`, `is_deleted`, `removal_type` |
 | Author | `author` (lowercased), `author_flair_text`, `author_created_utc`, `is_submitter` |
@@ -111,11 +111,13 @@ Defined in the `field_types` section of `config/sources/reddit/platform.yaml`:
 
 | Type | Fields |
 |------|--------|
-| `integer` | `created_utc`, `author_created_utc`, `score`, `gilded`, `controversiality`, `num_comments`, `num_crossposts`, `subreddit_subscribers`, `total_awards_received` |
+| `integer` | `retrieved_utc`, `created_utc`, `author_created_utc`, `score`, `gilded`, `controversiality`, `num_comments`, `num_crossposts`, `subreddit_subscribers`, `total_awards_received`, `comment_karma`, `link_karma`, `lang_chars` |
 | `bigint` | `id10` |
 | `float` | `upvote_ratio`, `lang_prob`, `lang2_prob` |
-| `boolean` | `stickied`, `is_submitter`, `is_deleted`, `locked`, `quarantine`, `over_18` |
+| `boolean` | `stickied`, `is_submitter`, `is_deleted`, `locked`, `quarantine`, `over_18`, `profile_over_18`, `active` |
 | `text` | `author`, `subreddit`, `body`, `title`, `selftext`, `distinguished`, `author_flair_text`, `link_flair_text`, `domain`, `url`, `removal_type` |
+| `char(7)` | `dataset` |
+| `varchar(7)` | `id` |
 | `varchar(10)` | `link_id`, `parent_id` |
 | `varchar(2)` | `lang`, `lang2` |
 

@@ -69,7 +69,6 @@ docker compose --profile starrocks logs starrocks
 
 - Use `cleanup_temp: true` in `pipeline.yaml`.
 - Check the temp directories for leftover files.
-- Consider sequential mode to reduce intermediate storage.
 
 ### The GPU is not detected
 

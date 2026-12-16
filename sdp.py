@@ -4305,7 +4305,9 @@ def _sr_bloom_statement(database, table, columns):
 def _sr_bitmap_statement(database, table, field):
     """(index name, the CREATE INDEX statement) of a BITMAP index on one column."""
     index_name = f"idx_{table}_{field}"
-    return index_name, f"CREATE INDEX `{index_name}` ON `{database}`.`{table}` (`{field}`) USING BITMAP"
+    # A backtick inside a quoted identifier is written twice; names without one (all the browser takes) are written as they are.
+    quoted_index, quoted_field = (name.replace("`", "``") for name in (index_name, field))
+    return index_name, f"CREATE INDEX `{quoted_index}` ON `{database}`.`{table}` (`{quoted_field}`) USING BITMAP"
 
 
 def _sr_classify_pairs(pairs, column_types, types_for_column):
@@ -4445,12 +4447,30 @@ def _sr_execute_index_plan(port, database, plan, password):
     return created
 
 
+def _ask_index_fields(columns):
+    """Ask for a table's new index fields until each one is among `columns`, the columns just read for that table (None when they could not be read: then every field is refused). An empty answer skips the table."""
+    from social_data_pipeline.setup.utils import ask_list
+
+    while True:
+        fields = ask_list("New indexes (comma-separated field names, empty to skip)", default=[])
+        refused = [field for field in fields if columns is None or field not in columns]
+        if not refused:
+            return fields
+        if columns is None:
+            print("    The table's columns could not be read, so no field can be taken: press Enter to skip the table.")
+            continue
+        for field in refused:
+            print(f"    '{field}' is not a column of this table")
+        if not columns:
+            print("    The table has no columns: press Enter to skip it.")
+
+
 def _interactive_sr_indexes(source, platform_config, password):
     """Interactive StarRocks index creation (bloom filter by default, BITMAP on request).
 
     Returns {table: {'bitmap': [...], 'bloomfilter': [...]}} for config persistence.
     """
-    from social_data_pipeline.setup.utils import ask_multi_select, ask_list, section_header
+    from social_data_pipeline.setup.utils import ask_multi_select, section_header
 
     section_header("StarRocks Index Creation")
 
@@ -4483,6 +4503,7 @@ def _interactive_sr_indexes(source, platform_config, password):
     for table in selected_tables:
         print(f"\n  --- {table} ---")
 
+        columns = None
         try:
             rows = _sr_query(port, database,
                 f"SELECT column_name, data_type FROM information_schema.columns "
@@ -4496,7 +4517,7 @@ def _interactive_sr_indexes(source, platform_config, password):
             if columns:
                 print(f"  Columns: {', '.join(columns)}")
         except Exception:
-            pass
+            print("  Columns: (could not query)")
 
         try:
             rows = _sr_query(port, database,
@@ -4510,7 +4531,7 @@ def _interactive_sr_indexes(source, platform_config, password):
         except Exception:
             print("  Existing indexes: (could not query)")
 
-        fields = ask_list("New indexes (comma-separated field names, empty to skip)", default=[])
+        fields = _ask_index_fields(columns)
         if fields:
             plan[table] = fields
 
@@ -4623,7 +4644,7 @@ def _pg_create_table_indexes(port, db_name, schema, table, fields, parallel_work
 
 def _interactive_pg_indexes(source, platform_config, password):
     """Interactive PostgreSQL index creation. Returns {table: [new_fields]} for config persistence."""
-    from social_data_pipeline.setup.utils import ask_multi_select, ask_list, section_header
+    from social_data_pipeline.setup.utils import ask_multi_select, section_header
 
     section_header("PostgreSQL Index Creation")
 
@@ -4658,6 +4679,7 @@ def _interactive_pg_indexes(source, platform_config, password):
         print(f"\n  --- {table} ---")
 
         # Get columns
+        columns = None
         try:
             rows = _psql_query(port, db_name,
                 f"SELECT column_name FROM information_schema.columns "
@@ -4667,7 +4689,7 @@ def _interactive_pg_indexes(source, platform_config, password):
             if columns:
                 print(f"  Columns: {', '.join(columns)}")
         except Exception:
-            pass
+            print("  Columns: (could not query)")
 
         # Get existing indexes
         try:
@@ -4683,7 +4705,7 @@ def _interactive_pg_indexes(source, platform_config, password):
         except Exception:
             print("  Existing indexes: (could not query)")
 
-        fields = ask_list("New indexes (comma-separated field names, empty to skip)", default=[])
+        fields = _ask_index_fields(columns)
         if not fields:
             continue
 
@@ -4736,10 +4758,12 @@ def _mongo_index_collections(db_name, dt, password):
 
 def _mongo_index_script(db_name, coll, field):
     """The mongosh script that creates the ascending index `<field>_1` on one collection."""
+    # A field typed in the terminal goes in as a JSON string, so that no quote in it ends the string. A name the browser takes keeps the single-quoted form it always had, so that both paths run the same script.
+    key, name = (f"'{text}'" if _is_index_name(field) else json.dumps(text) for text in (field, f"{field}_1"))
     return (
         f"use('{db_name}'); "
         f"db.getCollection('{coll}').createIndex("
-        f"{{'{field}': 1}}, {{name: '{field}_1'}});"
+        f"{{{key}: 1}}, {{name: {name}}});"
     )
 
 

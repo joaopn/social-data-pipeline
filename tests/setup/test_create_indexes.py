@@ -397,3 +397,18 @@ class TestTheRegistryRefuses:
         validated = verbs.validate_request("db.create_indexes", {"source": "reddit", "database": "starrocks", "indexes": SCENARIOS["starrocks"][2], "save": True})
 
         assert validated["indexes"] == SCENARIOS["starrocks"][2]
+
+
+def test_the_terminal_refuses_a_postgres_index_field_the_table_lacks(deployment, monkeypatch, capsys):
+    """Bug class (security, B53): a field typed at `db create-indexes` pasted into `CREATE INDEX` without being one of the table's columns. The field is named, the question asked again, and only the real column is indexed."""
+    fake = _fake(monkeypatch)
+    answers = iter([["author", "no_such_column"], ["author"]])
+    monkeypatch.setattr(utils, "ask_multi_select", lambda prompt, options, defaults=None, tag=None: ["comments"])
+    monkeypatch.setattr(utils, "ask_list", lambda prompt, default=None, tag=None: next(answers))
+    monkeypatch.setattr(utils, "section_header", lambda title: None)
+
+    created = sdp._interactive_pg_indexes("reddit", PLATFORM, None)
+
+    assert created == {"comments": ["author"]}
+    assert [statement for _, statement in fake.executed] == [sdp._pg_index_statement("reddit", "comments", "author", sdp._pg_parallel_index_workers("reddit"))[1]]
+    assert "'no_such_column' is not a column of this table" in capsys.readouterr().out

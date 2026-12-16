@@ -112,6 +112,15 @@ class TestUpdateEnvFile:
         assert "BAR=added" in env
         assert "FOO=old" not in env
 
+    def test_only_the_key_or_its_placeholder_is_replaced_and_empty_is_one_form(self, tmp_path, monkeypatch):
+        # Bug class: an operator's comment that merely mentions the key replaced (and lost), or an empty value written `KEY=` on create but `# KEY=` on merge.
+        monkeypatch.setattr("social_data_pipeline.setup.utils.ROOT", tmp_path)
+        update_env_file({"OPTIONAL": ""})
+        assert (tmp_path / ".env").read_text() == "# OPTIONAL=\n"
+        (tmp_path / ".env").write_text("#  FOO=old example\n#FOO=x\n# FOO=\nBAR=1\n")
+        update_env_file({"FOO": "new"})
+        assert (tmp_path / ".env").read_text() == "#  FOO=old example\n#FOO=x\nFOO=new\nBAR=1\n"
+
 
 # ── _update_override_volumes ────────────────────────────────────────────────
 

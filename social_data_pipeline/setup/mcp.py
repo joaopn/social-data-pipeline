@@ -154,7 +154,7 @@ def _load_env_vars():
     env_path = ROOT / ".env"
     env_vars = {}
     if env_path.exists():
-        for line in env_path.read_text().splitlines():
+        for line in env_path.read_text().removesuffix("\n").split("\n"):
             line = line.strip()
             if line and not line.startswith("#") and "=" in line:
                 key, _, value = line.partition("=")

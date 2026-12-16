@@ -156,7 +156,7 @@ def load_env():
     if not env_path.exists():
         return {}
     env = {}
-    for line in env_path.read_text().splitlines():
+    for line in env_path.read_text().removesuffix("\n").split("\n"):
         line = line.strip()
         if not line or line.startswith("#"):
             continue
@@ -1249,7 +1249,7 @@ def do_db_unsetup_jobs():
     env_path = ROOT / ".env"
     if env_path.exists():
         jobs_keys = {"JOBS_PORT", "JOBS_RESULT_ROOT"}
-        lines = env_path.read_text().splitlines()
+        lines = env_path.read_text().removesuffix("\n").split("\n")
         new_lines = []
         for line in lines:
             stripped = line.lstrip("# ").strip()
@@ -1333,7 +1333,7 @@ def do_db_unsetup_mcp():
                      "MONGO_MCP_PORT", "MONGO_MCP_READ_ONLY",
                      "STARROCKS_MCP_PORT",
                      "POSTGRES_MCP_USER", "MONGO_MCP_USER", "STARROCKS_MCP_USER"}
-        lines = env_path.read_text().splitlines()
+        lines = env_path.read_text().removesuffix("\n").split("\n")
         new_lines = []
         for line in lines:
             stripped = line.lstrip("# ").strip()
@@ -3139,7 +3139,7 @@ def _unsetup_single_db(db_name, env, confirm=None):
     # --- Strip DB keys from .env ---
     env_path = ROOT / ".env"
     if env_path.exists():
-        lines = env_path.read_text().splitlines()
+        lines = env_path.read_text().removesuffix("\n").split("\n")
         new_lines = []
         for line in lines:
             stripped = line.lstrip("# ").strip()

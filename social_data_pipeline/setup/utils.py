@@ -6,6 +6,7 @@ and file I/O used across all configuration modules.
 
 import getpass
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -448,7 +449,7 @@ def load_env():
     if not env_path.exists():
         return {}
     env = {}
-    for line in env_path.read_text().splitlines():
+    for line in env_path.read_text().removesuffix("\n").split("\n"):
         line = line.strip()
         if not line or line.startswith("#"):
             continue
@@ -458,35 +459,39 @@ def load_env():
     return env
 
 
+def _env_line(key, value):
+    """One `.env` line of the updater: `KEY=value`, or the placeholder `# KEY=` for an empty value."""
+    return f"{key}={value}" if value else f"# {key}="
+
+
 def update_env_file(updates):
     """Read existing .env, merge key=value updates, write back.
 
     For each key in updates:
-    - If the key exists (commented or not), replace that line
+    - If a line reads `KEY=...` or `# KEY=...` (the placeholder this writes for an empty value), replace the first such line and drop the others
     - If the key doesn't exist, append it
+
+    Lines are split on line feeds only, so a value holding another line separator stays one line.
     """
     env_path = ROOT / ".env"
     if not env_path.exists():
         # Create a minimal .env with just these values
-        lines = [f"{k}={v}" for k, v in updates.items()]
+        lines = [_env_line(k, v) for k, v in updates.items()]
         env_path.write_text("\n".join(lines) + "\n")
         return
 
-    existing_lines = env_path.read_text().splitlines()
+    text = env_path.read_text()
+    existing_lines = text.removesuffix("\n").split("\n") if text else []
+    patterns = {key: re.compile(rf"(# )?{re.escape(key)}=") for key in updates}
     new_lines = []
     keys_found = set()
 
     for line in existing_lines:
         matched = False
         for key, value in updates.items():
-            # Match "KEY=...", "# KEY=...", or "# KEY=" patterns
-            stripped = line.lstrip("# ").strip()
-            if stripped.startswith(f"{key}=") or stripped == f"{key}":
+            if patterns[key].match(line):
                 if key not in keys_found:
-                    if value:
-                        new_lines.append(f"{key}={value}")
-                    else:
-                        new_lines.append(f"# {key}=")
+                    new_lines.append(_env_line(key, value))
                     keys_found.add(key)
                 matched = True
                 break
@@ -496,10 +501,7 @@ def update_env_file(updates):
     # Append any keys not found in existing file
     for key, value in updates.items():
         if key not in keys_found:
-            if value:
-                new_lines.append(f"{key}={value}")
-            else:
-                new_lines.append(f"# {key}=")
+            new_lines.append(_env_line(key, value))
 
     env_path.write_text("\n".join(new_lines) + "\n")
 

@@ -174,3 +174,19 @@ def test_the_hub_token_does_not_follow_a_redirect_to_another_host():
     assert redirected("https://huggingface.co/a", "https://huggingface.co/b").get_header("Authorization") == "Bearer test-not-a-token"
     assert redirected("https://huggingface.co/a", "https://cdn-lfs.example.org/b").get_header("Authorization") is None
     assert redirected("https://huggingface.co/a", "http://huggingface.co/b").get_header("Authorization") is None
+
+
+def test_download_writes_nothing_for_a_config_name_that_is_not_plain(tmp_path, monkeypatch):
+    """Bug class (security, B57): a config name from the Hub's listing (`..`) joined to the dumps folder, so that `source download` makes folders and writes files outside it. Refused with HFAPIError before any folder is made or any file is asked for."""
+    asked = []
+    monkeypatch.setattr(hf.HUB_OPENER, "open", lambda request, timeout=None: asked.append(request))
+    dumps = tmp_path / "source" / "dumps"
+
+    try:
+        hf.download_hf_files({"..": {"train": ["https://huggingface.co/datasets/o/d/resolve/main/0.parquet"]}}, dumps)
+    except hf.HFAPIError:
+        pass
+    else:
+        raise AssertionError("no HFAPIError")
+
+    assert asked == [] and list(tmp_path.rglob("*")) == []

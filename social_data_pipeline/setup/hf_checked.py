@@ -1,6 +1,6 @@
 """The Hugging Face steps of `source add --hf` and `source download` without a terminal, with what the Hub answers checked before it is used.
 
-The web UI reaches these through the broker: `inspect` is `sdp.get_source_hf_inspect` (the read verb `source.hf_inspect`), `download` is `sdp.do_source_download` (the task `source.download`). The terminal's commands are unchanged; these reuse their parts (`setup.hf`: the grouping by schema, the type mapping, `download_hf_files` and `organize_hf_downloads`).
+The web UI reaches these through the broker: `inspect` is `sdp.get_source_hf_inspect` (the read verb `source.hf_inspect`), `download` is `sdp.do_source_download` (the task `source.download`). The terminal's commands keep their own, looser check of the Hub's config and split names (`hf.is_folder_name`, in `download_hf_files`); these reuse their parts (`setup.hf`: the grouping by schema, the type mapping, `download_hf_files` and `organize_hf_downloads`).
 
 What is added, because a request from a browser must not be able to reach further than the operator meant:
 
@@ -13,12 +13,10 @@ A refusal is `Refused`, whose one-line message holds no value of the Hub's reply
 
 import json
 import os
-import re
 import socket
 import urllib.error
 import urllib.parse
 import urllib.request
-from pathlib import Path
 
 from social_data_pipeline.control.types import HfDatasetId
 from social_data_pipeline.setup import hf, utils
@@ -36,10 +34,6 @@ LIST_SPLITS_MAX = 64
 LIST_FILES_MAX = 20000
 URL_MAX_CHARS = 2048
 HUB_HOST = "huggingface.co"
-PLAIN_NAME = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}"
-PARQUET_FILE = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,119}\.parquet"
-# The file `download_hf_files` writes beside the config folders.
-README = "README.md"
 TIMEOUT_SECONDS = 30
 
 
@@ -49,10 +43,6 @@ class Refused(ValueError):
     def __init__(self, message):
         super().__init__(message)
         self.message = message
-
-
-def _plain(value):
-    return isinstance(value, str) and re.fullmatch(PLAIN_NAME, value) is not None and value.strip(".") != ""
 
 
 def _fetch_json(url, token, max_bytes):
@@ -114,7 +104,7 @@ def inspect(dataset_id, token=None):
         raise Refused("the dataset has no configs on the Hub, so its data types cannot be told (it may not be converted to Parquet yet)")
     if len(server_info) > GROUPS_MAX * CONFIGS_MAX:
         raise Refused(f"the dataset has more configs than the browser takes ({GROUPS_MAX * CONFIGS_MAX}): add it in a terminal")
-    if not all(_plain(name) and all(_plain(field) for field in info.get("features", {})) for name, info in server_info.items()):
+    if not all(hf.is_plain_name(name) and all(hf.is_plain_name(field) for field in info.get("features", {})) for name, info in server_info.items()):
         raise Refused("the dataset has a config or field whose name is not a plain name (letters, digits, '_', '.' and '-'), which the browser does not take: add it in a terminal")
     try:
         configs = hf._configs_from_server_info(server_info)
@@ -153,9 +143,7 @@ def _file_name(url):
     # An escape or a parent reference in the path is refused even where the last part alone would be plain: the Hub's own addresses need neither for plain config, split and file names.
     if "%" in parts.path or "\\" in parts.path or ".." in parts.path.split("/"):
         return None
-    # The computation of `download_hf_files`, on the same address.
-    name = Path(urllib.parse.unquote(urllib.parse.urlparse(url).path)).name
-    return name if re.fullmatch(PARQUET_FILE, name) else None
+    return hf.parquet_file_name(url)
 
 
 def check_parquet_urls(parquet_urls):
@@ -164,12 +152,12 @@ def check_parquet_urls(parquet_urls):
         raise Refused("the Hub's list of Parquet files does not have the expected shape, or names more configs than are taken: nothing was written")
     count = 0
     for config, splits in parquet_urls.items():
-        if not _plain(config) or config == README:
+        if not hf.is_config_name(config):
             raise Refused("the Hub's list of Parquet files names a config that is not a plain name (letters, digits, '_', '.' and '-'), so no folder is made for it: nothing was written")
         if not isinstance(splits, dict) or len(splits) > LIST_SPLITS_MAX:
             raise Refused("the Hub's list of Parquet files does not have the expected shape: nothing was written")
         for split, urls in splits.items():
-            if not _plain(split):
+            if not hf.is_plain_name(split):
                 raise Refused("the Hub's list of Parquet files names a split that is not a plain name (letters, digits, '_', '.' and '-'), so no folder is made for it: nothing was written")
             if not isinstance(urls, list):
                 raise Refused("the Hub's list of Parquet files does not have the expected shape: nothing was written")

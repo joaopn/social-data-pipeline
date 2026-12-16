@@ -148,6 +148,7 @@ The setup questions for custom sources are on [Your own data and Hugging Face](.
 | Atomic writes | Downloads to a `.partial` suffix and renames on completion |
 | Selective download | `--data-type` organizes only one data type |
 | Private datasets | `--token`, or the `HF_TOKEN` environment variable |
+| Hub names | A config or split name in the Hub's list that cannot be one folder name (empty, `.` or `..`, or with `/`, `\` or a NUL character), or a config named `README.md`, stops the download with an error before any folder is made |
 
 ### Pipeline flow
 

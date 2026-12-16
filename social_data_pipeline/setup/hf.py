@@ -9,6 +9,7 @@ API endpoints used:
 """
 
 import json
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -28,6 +29,37 @@ class HFAPIError(Exception):
     def __init__(self, message, status_code=None):
         super().__init__(message)
         self.status_code = status_code
+
+
+# ============================================================================
+# Names from the Hub that become folder and file names
+# ============================================================================
+
+PLAIN_NAME = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}"
+PARQUET_FILE = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,119}\.parquet"
+# The file `download_hf_files` writes beside the config folders.
+README = "README.md"
+
+
+def is_plain_name(value):
+    """True for a plain name (letters, digits, '_', '.' and '-', never only dots): one folder name that stays where it is joined."""
+    return isinstance(value, str) and re.fullmatch(PLAIN_NAME, value) is not None and value.strip(".") != ""
+
+
+def is_config_name(value):
+    """True for a config name `download_hf_files` may make a folder of: a plain name that is not the README written beside the config folders."""
+    return is_plain_name(value) and value != README
+
+
+def is_folder_name(value):
+    """True for a name that is one folder name, so that a folder joined from it stays where it is joined: not empty, not `.` or `..`, without `/`, `\\` or NUL. The terminal's rule for the Hub's config and split names; the browser's is the stricter `is_plain_name`."""
+    return isinstance(value, str) and value not in ("", ".", "..") and not any(character in value for character in ("/", "\\", "\0"))
+
+
+def parquet_file_name(url):
+    """The name `download_hf_files` gives the file of `url` when it is a plain name ending in `.parquet`, else None."""
+    name = Path(urllib.parse.unquote(urllib.parse.urlparse(url).path)).name
+    return name if re.fullmatch(PARQUET_FILE, name) else None
 
 
 # ============================================================================
@@ -322,7 +354,18 @@ def download_hf_files(parquet_urls, dumps_dir, dataset_id=None, token=None):
 
     Resume: skips files where local size matches Content-Length header.
     Atomic: downloads to .partial suffix, renames on completion.
+
+    Raises HFAPIError before any folder is made when a config or split name is not one folder name (`is_folder_name`), or a config is named README.md.
     """
+    for config_name, splits in parquet_urls.items():
+        if config_name == README:
+            raise HFAPIError(f"the Hub's list of Parquet files names a config {config_name!r}, which would collide with the dataset's README. Nothing was written.")
+        if not is_folder_name(config_name):
+            raise HFAPIError(f"the Hub's list of Parquet files names a config that cannot be a folder name of its own: {config_name!r}. Nothing was written.")
+        for split_name in splits:
+            if not is_folder_name(split_name):
+                raise HFAPIError(f"the Hub's list of Parquet files names a split of config {config_name!r} that cannot be a folder name of its own: {split_name!r}. Nothing was written.")
+
     target = Path(dumps_dir)
     target.mkdir(parents=True, exist_ok=True)
     headers = {"User-Agent": "social-data-pipeline/1.0"}

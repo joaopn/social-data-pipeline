@@ -104,7 +104,7 @@ The broker's files under `.sdp/` are listed in [The broker's files](../architect
 - **Every action** is a typed action of the CLI; the page cannot run anything else.
 - **The management password again** is asked for a database start, a database reset, removing a database, the MCP servers' configuration or the scheduler's configuration, setting up a database, setting up the MCP servers or setting up the scheduler, removing a source, adding a source, reconfiguring a source, adding classifiers to a source, creating indexes, changing the read-only query limit for chats, adding or removing a GPU worker, and keeping the database admin password for the session. Five wrong ones end the session.
 - **The database admin password** can be kept for the session, after giving the management password again. A run start and a database start then use it when their form leaves the field empty.
-- **Refused while a run is alive:** a database reset, removing a database, removing the MCP servers' configuration, stopping services and removing a source are refused while a pipeline run is alive, and when Docker cannot be asked whether one is. Removing the MCP servers' configuration is among them because the CLI stops each database that has an MCP server configured together with that server.
+- **Refused while a run is alive:** a database reset, removing a database, removing the MCP servers' configuration, stopping services and removing a source are refused while a pipeline run is alive, and when Docker cannot be asked whether one is.
 - **A PostgreSQL start** (or a start of every service) is refused with a database password that holds a quote, `$`, a backtick or a backslash.
 
 ## The pages

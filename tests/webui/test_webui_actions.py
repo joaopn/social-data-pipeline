@@ -230,10 +230,10 @@ def test_the_reset_says_all_it_destroys_and_that_it_stops_the_database(client, t
     assert "The broker refuses it while a pipeline run is alive" in shown
 
 
-def test_removing_the_mcp_configuration_says_it_stops_their_databases(client, token):
-    """Bug class: the removal of the MCP servers' configuration confirmed as if it stopped only the MCP servers, while the CLI stops each database that has one together with it."""
+def test_removing_the_mcp_configuration_says_the_databases_are_not_stopped(client, token):
+    """Bug class: the removal of the MCP servers' configuration confirmed on a sentence that does not match what the CLI does (it stops and removes only the MCP servers' containers)."""
     shown = " ".join(main_text(client.get(pending_path(choose(client, "db.unsetup_mcp", token))).text).split())
-    assert "Stops each database that has an MCP server configured, together with that server" in shown
+    assert "Stops and removes the MCP servers and deletes their configuration. The databases are not stopped." in shown
     assert "The broker refuses it while a pipeline run is alive" in shown
 
 

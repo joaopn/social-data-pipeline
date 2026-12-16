@@ -854,7 +854,6 @@ class TestDatabasePassword:
 # ── 5. destructive verbs while a run is alive ───────────────────────────────
 
 
-# `db.unsetup_mcp` among them: the CLI stops each database that has an MCP server with that server (`docker compose --profile <db> --profile <db>_mcp down`), under a run that writes into it.
 DESTRUCTIVE = [("db.reset", {"db": "mongo"}, PASSWORD), ("db.unsetup", {"db": "mongo"}, PASSWORD), ("db.unsetup_mcp", {}, PASSWORD), ("db.stop", {}, None), ("source.remove", {"name": "ok"}, PASSWORD)]
 
 

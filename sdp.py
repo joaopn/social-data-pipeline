@@ -1309,18 +1309,17 @@ def do_db_unsetup_mcp():
         print("\n  No MCP configuration found.\n")
         return 0
 
-    # Stop MCP containers
+    # Stop and remove only the MCP containers, as `db stop <db>-mcp` does
     mcp_services = _get_configured_mcp_services()
     if mcp_services:
         configured = _get_configured_db_services()
-        compose_args = []
-        for svc in configured:
-            mcp_profile = f"{svc}_mcp"
-            if mcp_profile in mcp_services:
-                compose_args += ["--profile", svc, "--profile", mcp_profile]
-        if compose_args:
+        targets = [svc for svc in configured if f"{svc}_mcp" in mcp_services]
+        if targets:
             print("  Stopping MCP containers...")
-            docker_compose(*compose_args, "down")
+        for svc in targets:
+            profiles = ["--profile", svc, "--profile", f"{svc}_mcp"]
+            docker_compose(*profiles, "stop", f"{svc}-mcp")
+            docker_compose(*profiles, "rm", "-f", f"{svc}-mcp")
 
     # Remove config file
     mcp_path.unlink()
@@ -1344,7 +1343,7 @@ def do_db_unsetup_mcp():
         print("  Updated:   .env")
 
     print("\n  MCP configuration removed. Databases are not affected.")
-    # The locally built / pulled MCP images stay on disk after `compose down`
+    # The locally built / pulled MCP images stay on disk after the MCP containers are removed
     # — no automatic prune (would remove unrelated images on a shared host).
     # Surface the manual cleanup line so the user knows the option exists.
     print("  Note: MCP images remain on disk. Run 'docker image prune' to reclaim.\n")

@@ -776,7 +776,7 @@ TABLE = _table(
     Action(
         "db.unsetup_mcp", "step_up", "Remove the MCP servers' configuration",
         form="python sdp.py db unsetup-mcp", command=lambda fields: _command("db", "unsetup-mcp"),
-        destroys=lambda fields: ("Stops each database that has an MCP server configured, together with that server (the CLI stops the two as one), and removes the MCP servers' configuration: config/db/mcp.yaml and their .env entries.", "the MCP servers' configuration, and the databases they serve stopped"),
+        destroys=lambda fields: ("Stops and removes the MCP servers and deletes their configuration. The databases are not stopped.", "the MCP servers' configuration"),
         note=_REFUSED_WHILE_A_RUN_LIVES,
     ),
     Action(

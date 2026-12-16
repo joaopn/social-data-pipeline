@@ -702,3 +702,16 @@ class TestRunId:
         assert _snapshot(project.root) == before
         assert {name: os.environ.get(name) for name in RUN_VARS + PASSWORD_VARS} == dict.fromkeys(RUN_VARS + PASSWORD_VARS)
         assert capsys.readouterr().out == ""
+
+
+# ── what three commands do ──────────────────────────────────────────────────
+
+
+@pytest.mark.usefixtures("no_running_services")
+class TestCommandEffects:
+    def test_removing_the_mcp_configuration_leaves_the_databases_running(self, project, capsys):
+        """Bug class: `db unsetup-mcp` stopping each database together with its MCP server (a compose `down` over both profiles) while it prints that the databases are not affected. Only the MCP container is stopped and removed."""
+        assert sdp.do_db_unsetup_mcp() == 0
+
+        profiles = ("--profile", "postgres", "--profile", "postgres_mcp")
+        assert _compose_calls(project.rec) == [profiles + ("stop", "postgres-mcp"), profiles + ("rm", "-f", "postgres-mcp")]

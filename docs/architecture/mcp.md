@@ -71,7 +71,7 @@ The manual agent checklist in `tests/agentic_mcp.md` exercises these tools again
 | `python sdp.py db start` | Starts the databases with `up -d --wait`, then the enabled MCP profiles of the databases being started, and reports any MCP container that exited |
 | `python sdp.py db start postgres-mcp` (or `mongo-mcp`, `starrocks-mcp`) | Starts one server; the same `up` brings its database up if it is not running |
 | `python sdp.py db stop <db>-mcp` | Stops one server; the database keeps running |
-| `python sdp.py db unsetup-mcp` | Stops the MCP containers and removes `config/db/mcp.yaml` and the MCP keys in `.env`; the images stay on disk. Its `docker compose down` names each database profile next to its MCP profile, so it stops the database too, although it prints that databases are not affected |
+| `python sdp.py db unsetup-mcp` | Stops and removes each MCP container (as `db stop <db>-mcp` does) and removes `config/db/mcp.yaml` and the MCP keys in `.env`; the databases are not stopped and the images stay on disk |
 
 ## The chat's copies with a query time limit
 

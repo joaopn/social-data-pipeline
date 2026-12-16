@@ -25,7 +25,7 @@ python sdp.py db setup                    # configure at least one database
 python sdp.py db setup-mcp                # optional: configure the per-database MCP servers
 ```
 
-**2. Configure the scheduler.** Setup asks the port, the results folder, the number of jobs that run at once, the history kept, the targets, a timeout per backend, and whether the page needs a password.
+**2. Configure the scheduler.** Setup asks the port, the results folder, the number of jobs that run at once, the history kept, the targets, a timeout per backend, and whether the page needs a password. It asks again for a results folder that starts with `-`, holds `:`, `$`, `#`, a quote or a backslash, or is `data/jobs`, holds it or lies inside `data/jobs/control`, and for a target name already given to another target; a relative results folder is written with a leading `./`.
 
 ```bash
 python sdp.py db setup-jobs               # interactive

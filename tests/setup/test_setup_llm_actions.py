@@ -203,6 +203,40 @@ def test_the_terminals_refusals_are_the_actions_and_nothing_is_written(tmp_path,
     assert _snapshot(root) == before
 
 
+def _scripted(monkeypatch, answers):
+    """Answer the jobs questionnaire's `ask*` helpers by tag: a list is one answer per time the question is asked, a missing tag takes the default as Enter does."""
+    def answer(tag, default):
+        value = answers.get(tag, default)
+        return value.pop(0) if isinstance(value, list) else value
+
+    monkeypatch.setattr(jobs_setup, "ask_bool", lambda prompt, default=True, tag=None: answer(tag, default))
+    monkeypatch.setattr(jobs_setup, "ask_int", lambda prompt, default=None, tag=None: int(answer(tag, default)))
+    monkeypatch.setattr(jobs_setup, "ask", lambda prompt, default=None, tag=None: str(answer(tag, default)))
+
+
+def test_the_terminal_asks_again_for_a_results_folder_the_browser_refuses(tmp_path, monkeypatch, capsys):
+    """Bug class: a results folder taken as typed by the terminal and written into the `/jobs_export:rw` mount of the databases: the deployment folder itself (`.`), a `:` that breaks the mount line, a relative folder without `./` that compose reads as a volume name."""
+    _point_at(monkeypatch, tmp_path)
+    _scripted(monkeypatch, {"jobs_result_root": [".", "a:b", "results"], "jobs_pg_target_name": "pg_a"})
+
+    settings = jobs_setup.run_questionnaire({"databases": ["postgres"]})
+
+    assert settings["result_root"] == "./results"
+    out = capsys.readouterr().out
+    assert jobs_setup.RESULT_ROOT_HOLDS_JOBS in out and jobs_setup.RESULT_ROOT_REFUSED in out
+
+
+def test_the_terminal_asks_again_for_a_target_name_another_target_has(tmp_path, monkeypatch, capsys):
+    """Bug class: the targets kept as one map by name, so a StarRocks target named like the PostgreSQL one silently drops the PostgreSQL target."""
+    _point_at(monkeypatch, tmp_path)
+    _scripted(monkeypatch, {"jobs_pg_target_name": "same", "jobs_sr_target_name": ["same", "sr_a"]})
+
+    settings = jobs_setup.run_questionnaire({"databases": ["postgres", "starrocks"]})
+
+    assert {name: target["backend"] for name, target in settings["targets"].items()} == {"same": "postgres", "sr_a": "starrocks"}
+    assert "'same' has the name of another target" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("call, message", [
     (lambda: sdp.do_db_setup_mcp(mongo={"port": 3000}), "MongoDB is not configured: run `python sdp.py db setup` first"),
     (lambda: sdp.do_db_setup_jobs(port=8050, result_root="./r", max_concurrent=1, history_retention=1, mongo_target={"name": "m", "timeout_hours": 0}), "MongoDB is not configured: run `python sdp.py db setup` first"),
@@ -213,8 +247,8 @@ def test_the_terminals_refusals_are_the_actions_and_nothing_is_written(tmp_path,
     (lambda: sdp.do_db_setup_jobs(port=8000, result_root="./r", max_concurrent=1, history_retention=1, postgres_target={"name": "p", "database": "d", "timeout_hours": 0}, auth_enabled=True), "the port chosen for the query scheduler is already used by the PostgreSQL MCP server: choose another one"),
     (lambda: sdp.do_db_setup_jobs(port=8443, result_root="./r", max_concurrent=1, history_retention=1, postgres_target={"name": "p", "database": "d", "timeout_hours": 0}, auth_enabled=True), "the port chosen for the query scheduler is already used by the web UI: choose another one"),
     (lambda: sdp.do_db_setup_jobs(port=8050, result_root="./r", max_concurrent=1, history_retention=1, postgres_target={"name": "p", "database": "d", "timeout_hours": 0}), sdp._JOBS_AUTH_OFF_REFUSED),
-    *[(lambda bad=bad: sdp.do_db_setup_jobs(port=8050, result_root=bad, max_concurrent=1, history_retention=1, postgres_target={"name": "p", "database": "d", "timeout_hours": 0}, auth_enabled=True), sdp._RESULT_ROOT_REFUSED) for bad in ("-x", "a:b", "$HOME/r", "r#1", " r", "r'", "a\\b")],
-    *[(lambda bad=bad: sdp.do_db_setup_jobs(port=8050, result_root=bad, max_concurrent=1, history_retention=1, postgres_target={"name": "p", "database": "d", "timeout_hours": 0}, auth_enabled=True), sdp._RESULT_ROOT_HOLDS_JOBS) for bad in (".", "data", "data/jobs", "data/jobs/control/x", "/")],
+    *[(lambda bad=bad: sdp.do_db_setup_jobs(port=8050, result_root=bad, max_concurrent=1, history_retention=1, postgres_target={"name": "p", "database": "d", "timeout_hours": 0}, auth_enabled=True), jobs_setup.RESULT_ROOT_REFUSED) for bad in ("-x", "a:b", "$HOME/r", "r#1", " r", "r'", "a\\b")],
+    *[(lambda bad=bad: sdp.do_db_setup_jobs(port=8050, result_root=bad, max_concurrent=1, history_retention=1, postgres_target={"name": "p", "database": "d", "timeout_hours": 0}, auth_enabled=True), jobs_setup.RESULT_ROOT_HOLDS_JOBS) for bad in (".", "data", "data/jobs", "data/jobs/control/x", "/")],
 ])
 def test_the_browsers_refusals_write_nothing(tmp_path, monkeypatch, capsys, call, message):
     """Bug class: a setup from the browser that the terminal path would have let through to a broken deployment: an MCP server or a target of a database that is not set up (it fails at the next start), a port that another service already publishes (database, StarRocks's fixed backend port, an MCP server chosen in the same request, the web UI's own), the scheduler page's login switched off from the browser, a results folder that breaks .env or the compose mount, or one that holds the scheduler's data folder (its control socket then stays closed, and the deployment folder or the whole disk would be mounted writable into the databases). Each is refused before anything is written."""

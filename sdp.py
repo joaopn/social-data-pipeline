@@ -903,18 +903,6 @@ def _mcp_setup_refusal(mcp_setup, db_setup):
 
 
 _JOBS_AUTH_OFF_REFUSED = "the scheduler page's login is on, and it is switched off only in a terminal: run `python sdp.py db setup-jobs` there"
-_RESULT_ROOT_REFUSED = "the results folder must not start with '-', end or start with white space, or hold ':', '$', '#', a quote or a backslash (it goes into .env and into a mount of docker-compose.override.yml)"
-_RESULT_ROOT_BAD = (":", "$", "#", '"', "'", "`", "\\")
-_RESULT_ROOT_HOLDS_JOBS = "the results folder must not be data/jobs, a folder that holds it, or inside data/jobs/control: the scheduler keeps its control socket closed then (the database servers can write into the results folder), and the Queue window does not work"
-
-
-def _result_root_text(path):
-    """The results folder as the files take it: refused when it starts with '-', has white space at an end or holds a character that breaks .env or a compose mount; a relative one written with its leading `./` (a compose mount source without it is the name of a volume, not a folder). Raises ActionError."""
-    from social_data_pipeline.setup.utils import written_path
-
-    if path.startswith("-") or path != path.strip() or any(character in path for character in _RESULT_ROOT_BAD):
-        raise ActionError(_RESULT_ROOT_REFUSED)
-    return written_path(path)
 
 
 def do_db_setup_jobs(*, port, result_root, max_concurrent, history_retention, postgres_target=None, starrocks_target=None, mongo_target=None, auth_enabled=False):
@@ -935,12 +923,10 @@ def do_db_setup_jobs(*, port, result_root, max_concurrent, history_retention, po
     existing = jobs_setup._load_existing_jobs_config()
     if isinstance(existing, dict) and bool(existing.get("auth", False)) and not auth_enabled:
         raise ActionError(_JOBS_AUTH_OFF_REFUSED)
-    root_text = _result_root_text(result_root)
-    # The scheduler's own rule for its control socket (jobs/door.py), by resolved path: the broker refuses what would keep it closed.
-    results_real = os.path.realpath(root_text if root_text.startswith("/") else jobs_setup.ROOT / root_text)
-    jobs_real = os.path.realpath(jobs_setup.ROOT / "data" / "jobs")
-    if os.path.commonpath([results_real, jobs_real]) == results_real or os.path.commonpath([results_real, os.path.join(jobs_real, "control")]) == os.path.join(jobs_real, "control"):
-        raise ActionError(_RESULT_ROOT_HOLDS_JOBS)
+    try:
+        root_text = jobs_setup.checked_result_root(result_root)
+    except ValueError as refused:
+        raise ActionError(str(refused)) from None
 
     # What the questionnaire returns for these answers (setup/jobs.py run_questionnaire), in its order.
     targets = {}

@@ -9,6 +9,7 @@ Interactive setup-jobs questionnaire. Writes:
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -29,11 +30,27 @@ from social_data_pipeline.setup.utils import (
     section_header,
     update_env_file,
     write_files,
+    written_path,
 )
 
 
 JOBS_EXPORT_CONTAINER_PATH = "/jobs_export"
 DEFAULT_RESULT_ROOT = "./data/jobs/results"
+RESULT_ROOT_REFUSED = "the results folder must not start with '-', end or start with white space, or hold ':', '$', '#', a quote or a backslash (it goes into .env and into a mount of docker-compose.override.yml)"
+RESULT_ROOT_BAD = (":", "$", "#", '"', "'", "`", "\\")
+RESULT_ROOT_HOLDS_JOBS = "the results folder must not be data/jobs, a folder that holds it, or inside data/jobs/control: the scheduler keeps its control socket closed then (the database servers can write into the results folder), and the Queue window does not work"
+
+
+def checked_result_root(path):
+    """The results folder as the files take it, a relative one written with its leading `./` (a compose mount source without it is the name of a volume, not a folder). Raises ValueError when it starts with '-', has white space at an end or holds a character that breaks .env or a compose mount, and when it is data/jobs, a folder that holds it or a folder inside data/jobs/control (the scheduler's own rule for its control socket, jobs/door.py, by resolved path)."""
+    if path.startswith("-") or path != path.strip() or any(character in path for character in RESULT_ROOT_BAD):
+        raise ValueError(RESULT_ROOT_REFUSED)
+    root_text = written_path(path)
+    results_real = os.path.realpath(root_text if root_text.startswith("/") else ROOT / root_text)
+    jobs_real = os.path.realpath(ROOT / "data" / "jobs")
+    if os.path.commonpath([results_real, jobs_real]) == results_real or os.path.commonpath([results_real, os.path.join(jobs_real, "control")]) == os.path.join(jobs_real, "control"):
+        raise ValueError(RESULT_ROOT_HOLDS_JOBS)
+    return root_text
 
 
 # ============================================================================
@@ -61,6 +78,19 @@ def _existing_targets_for(existing: dict, backend: str) -> dict:
 # ============================================================================
 # Questionnaire
 
+def _ask_target_name(default_name, targets, tag):
+    """Ask a target's name until it is not the name of a target already added: the targets are one map by name, so a repeated name would drop the earlier one."""
+    while True:
+        name = ask(
+            "  Target label (agents pass this as target=<name>)",
+            default_name,
+            tag=tag,
+        ).strip()
+        if name not in targets:
+            return name
+        print(f"    Refused: '{name}' has the name of another target.")
+
+
 def run_questionnaire(db_setup: dict) -> dict:
     existing = _load_existing_jobs_config()
     databases = set(db_setup.get("databases", []))
@@ -78,14 +108,19 @@ def run_questionnaire(db_setup: dict) -> dict:
     settings["port"] = ask_int(
         "Web UI / MCP port", existing.get("port", 8050), tag="jobs_port"
     )
-    settings["result_root"] = (
-        ask(
-            "Result root path (folder where job result files land)",
-            existing.get("result_root") or DEFAULT_RESULT_ROOT,
-            tag="jobs_result_root",
-        ).strip()
-        or DEFAULT_RESULT_ROOT
-    )
+    while True:
+        try:
+            settings["result_root"] = checked_result_root(
+                ask(
+                    "Result root path (folder where job result files land)",
+                    existing.get("result_root") or DEFAULT_RESULT_ROOT,
+                    tag="jobs_result_root",
+                ).strip()
+                or DEFAULT_RESULT_ROOT
+            )
+            break
+        except ValueError as refused:
+            print(f"    Refused: {refused}.")
     settings["max_concurrent"] = ask_int(
         "Max concurrent running jobs",
         existing.get("max_concurrent", 20),
@@ -117,11 +152,7 @@ def run_questionnaire(db_setup: dict) -> dict:
             tag="jobs_pg_target_enable",
         )
         if want_pg:
-            name = ask(
-                "  Target label (agents pass this as target=<name>)",
-                default_name,
-                tag="jobs_pg_target_name",
-            ).strip()
+            name = _ask_target_name(default_name, targets, "jobs_pg_target_name")
             db_default = (
                 (existing.get("targets") or {}).get(name, {}).get("database")
                 or pg_db_default
@@ -142,11 +173,7 @@ def run_questionnaire(db_setup: dict) -> dict:
             tag="jobs_sr_target_enable",
         )
         if want_sr:
-            name = ask(
-                "  Target label (agents pass this as target=<name>)",
-                default_name,
-                tag="jobs_sr_target_name",
-            ).strip()
+            name = _ask_target_name(default_name, targets, "jobs_sr_target_name")
             # No default database on SR targets: agents must fully-qualify
             # every table reference (e.g. `reddit.comments`). Keeps queries
             # explicit about which database they hit and avoids coupling
@@ -162,11 +189,7 @@ def run_questionnaire(db_setup: dict) -> dict:
             tag="jobs_mg_target_enable",
         )
         if want_mg:
-            name = ask(
-                "  Target label (agents pass this as target=<name>)",
-                default_name,
-                tag="jobs_mg_target_name",
-            ).strip()
+            name = _ask_target_name(default_name, targets, "jobs_mg_target_name")
             # No default database — agents always pass `database=` to
             # submit_mongo_query, discovering candidates via
             # list_mongo_databases(target). Matches the SR pattern of

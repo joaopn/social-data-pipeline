@@ -334,9 +334,7 @@ def _start_also(fields):
         name = _DATABASE_NAMES[service]
         line = f"It also starts the MCP server of {name} when one is configured, and rebuilds and starts the scheduler when one of its targets is {name}."
         if service in ("postgres", "starrocks"):
-            # `_resolve_server_data_mounts` builds the per-source mounts of the services it is given only, and keeps of the other one its setup mounts alone.
-            other = _DATABASE_NAMES["starrocks" if service == "postgres" else "postgres"]
-            line += f" Before the start, when a source is configured, it rewrites docker-compose.override.yml: it writes the per-source data mounts of {name} and removes those of {other}, which {other} then lacks until it is next started with `db start` of {other} or of every service."
+            line += " " + _MOUNTS_REWRITTEN
         return line
     if service.endswith("-mcp"):
         return f"It also starts {_DATABASE_NAMES[service[:-len('-mcp')]]} itself, with its MCP server."

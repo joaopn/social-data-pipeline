@@ -892,6 +892,34 @@ class TestResolveServerDataMountsParentAware:
         assert "/data/parsed/reddit" not in content
 
 
+class TestDbStartOneDatabaseKeepsTheOthersMounts:
+    def test_starting_postgres_keeps_starrocks_per_source_mounts(self, tmp_path, monkeypatch):
+        """Bug class: `db start <one database>` rewrites the override with the per-source mounts of that database only, so the other one loses its out-of-parent sources at its next start."""
+        import subprocess
+
+        (tmp_path / "config" / "db").mkdir(parents=True)
+        for name in ("postgres", "starrocks"):
+            (tmp_path / "config" / "db" / f"{name}.yaml").write_text("port: 1\n")
+        monkeypatch.setattr(sdp, "ROOT", tmp_path)
+        monkeypatch.setattr(sdp, "CONFIG_DIR", tmp_path / "config")
+        monkeypatch.setattr(sdp, "load_env", lambda: {})
+        monkeypatch.setattr(sdp, "_needs_admin_password", lambda: False)
+        monkeypatch.setattr(sdp, "_collect_source_info", lambda: [{
+            "name": "twitter",
+            "profiles": ["postgres_ingest", "sr_ingest"],
+            "paths": {"parsed": "/mnt/ssd/parsed/twitter", "output": "/mnt/ssd/output/twitter"},
+        }])
+        # The compose call fails at once: only the override written before it matters here.
+        monkeypatch.setattr(sdp, "docker_compose", lambda *args, **kwargs: subprocess.CompletedProcess(args, 1))
+
+        assert sdp.do_db_start(service="postgres") == 1
+
+        import yaml
+        services = yaml.safe_load((tmp_path / "docker-compose.override.yml").read_text())["services"]
+        assert "/mnt/ssd/parsed/twitter:/data/parsed/twitter:ro" in services["starrocks"]["volumes"]
+        assert "/mnt/ssd/parsed/twitter:/data/parsed/twitter:ro" in services["postgres"]["volumes"]
+
+
 class TestGetParentPaths:
     def test_uses_compose_defaults_when_env_unset(self, monkeypatch):
         # No PARSED_PATH/OUTPUT_PATH in .env → falls back to the same

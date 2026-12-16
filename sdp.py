@@ -1606,7 +1606,7 @@ def _resolve_server_data_mounts(services):
     if not sources_info:
         return
 
-    # Build the per-source mount set for every service we're starting. Shared
+    # Build the per-source mount set for every configured server. Shared
     # helper so source-add/remove drift detection and override regeneration
     # stay in lock-step. Pass parent_paths so sources whose paths fall under
     # ${PARSED_PATH}/${OUTPUT_PATH} (the default-disk case) are skipped here —
@@ -1890,7 +1890,8 @@ def do_db_start(*, service=None, admin_password=None, _ask_password=None):
             if not p.is_absolute():
                 p = ROOT / p
             p.mkdir(parents=True, exist_ok=True)
-        _resolve_server_data_mounts(mount_services)
+        # The override is rewritten whole, so rebuild the per-source mounts of every configured server that reads files, not only of the ones being started.
+        _resolve_server_data_mounts([s for s in ("postgres", "starrocks") if s in targets or s in configured])
 
     # Pre-create each target DB's data directory as the host user, so Docker
     # doesn't auto-create the bind-mount source as root:root on first start.

@@ -48,11 +48,6 @@
     Queue:        pending=0 approved=0 running=0
 
   Drift:
-    mcp: DRIFT (2 issues)
-      [mcp] postgres_mcp is enabled but .ro_credentials is missing for postgres; the MCP entrypoint will fail loud
-        Fix: sdp db recover-password --regenerate-ro
-      [mcp] mongo_mcp is enabled but .ro_credentials is missing for mongo; the MCP entrypoint will fail loud
-        Fix: sdp db recover-password --regenerate-ro
     jobs: DRIFT (1 issue)
       [jobs] jobs target 'third' has unknown backend None (expected postgres / starrocks / mongodb)
         Fix: edit config/jobs/config.local.yaml or rerun 'sdp db setup-jobs'

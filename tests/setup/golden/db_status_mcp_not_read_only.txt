@@ -39,13 +39,3 @@
     Endpoint:  http://<server_ip>:9000/mcp (type: http)
     Running:   yes
 
-  Drift:
-    mcp: DRIFT (3 issues)
-      [mcp] postgres_mcp is enabled but .ro_credentials is missing for postgres; the MCP entrypoint will fail loud
-        Fix: sdp db recover-password --regenerate-ro
-      [mcp] mongo_mcp is enabled but .ro_credentials is missing for mongo; the MCP entrypoint will fail loud
-        Fix: sdp db recover-password --regenerate-ro
-      [mcp] starrocks_mcp is enabled but .ro_credentials is missing for starrocks; the MCP entrypoint will fail loud
-        Fix: sdp db recover-password --regenerate-ro
-  Run 'sdp db verify' for a per-DB exit-code-aware report.
-

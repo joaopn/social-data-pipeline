@@ -8,8 +8,8 @@ readable messages stay consistent and a single test surface covers both.
 What we check, per database:
 
 1. Auth coherence: ``config/db/<db>.yaml auth: true`` ↔
-   ``<DB>_AUTH_ENABLED=true`` ↔ ``.ro_credentials`` exists ↔ file mode
-   0600 ↔ host-owned.
+   ``<DB>_AUTH_ENABLED=true`` ↔ ``.ro_credentials`` exists (when a
+   read-only user is set) ↔ file mode 0600 ↔ host-owned.
 2. Container env coherence (when running): the container's
    ``<DB>_AUTH_ENABLED`` env matches ``.env``; the container is
    ``healthy`` when auth is on.
@@ -20,8 +20,8 @@ What we check, per database:
 
 Cross-cutting checks (keyed under ``"mcp"`` and ``"jobs"``):
 
-4. ``config/db/mcp.yaml`` enables MCPs only for DBs that exist and have
-   ``.ro_credentials``.
+4. ``config/db/mcp.yaml`` enables MCPs only for DBs that exist and, under
+   auth with a read-only user, have ``.ro_credentials``.
 5. ``config/jobs/config.local.yaml`` targets reference currently-
    configured DBs, and ``auth: true`` in jobs is paired with at least
    one DB that has auth enabled.
@@ -99,6 +99,9 @@ def _auth_findings(db, db_yaml, env, cred_state):
 
     path = cred_state.get("path") or f"<{db} data path>/.ro_credentials"
     if not cred_state.get("exists"):
+        if not db_yaml.get("ro_username"):
+            # Auth without a read-only user is a setup the operator chose: there is no file to have.
+            return findings
         findings.append(Finding(
             category="creds",
             message=f"{db} auth enabled but {path} is missing",
@@ -222,8 +225,8 @@ def _mount_findings(db, override_data, sources_info, parent_paths=None):
 # ---------------------------------------------------------------------------
 
 
-def _mcp_findings(mcp_config, configured_dbs, cred_present):
-    """MCP-config coherence: every enabled MCP needs its DB and creds."""
+def _mcp_findings(mcp_config, configured_dbs, cred_present, db_yamls):
+    """MCP-config coherence: every enabled MCP needs its DB, and its creds when the DB has auth on with a read-only user."""
     if not mcp_config:
         return []
     findings = []
@@ -241,7 +244,8 @@ def _mcp_findings(mcp_config, configured_dbs, cred_present):
                 fix=f"sdp db setup --add {cfg_key}  # or: sdp db unsetup-mcp",
             ))
             continue
-        if not cred_present.get(cfg_key):
+        db_yaml = db_yamls.get(cfg_key) or {}
+        if db_yaml.get("auth") and db_yaml.get("ro_username") and not cred_present.get(cfg_key):
             findings.append(Finding(
                 category="mcp",
                 message=(
@@ -362,7 +366,7 @@ def compute_drift(ctx):
         db: bool((cred_states.get(db) or {}).get("exists"))
         for db in configured
     }
-    mcp = _mcp_findings(mcp_config, configured, cred_present)
+    mcp = _mcp_findings(mcp_config, configured, cred_present, db_yamls)
     if mcp:
         out["mcp"] = mcp
     jobs = _jobs_findings(jobs_config, configured, env)

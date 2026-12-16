@@ -112,7 +112,7 @@ class TestAuthCoherence:
     def test_auth_on_creds_missing(self):
         ctx = _ctx(
             configured_dbs=["postgres"],
-            db_yamls={"postgres": {"auth": True}},
+            db_yamls={"postgres": {"auth": True, "ro_username": "reader"}},
             env={"POSTGRES_AUTH_ENABLED": "true"},
             cred_file_states={"postgres": _ok_cred_state("postgres", exists=False)},
         )
@@ -293,7 +293,7 @@ class TestMcpCoherence:
         ctx = _ctx(
             configured_dbs=["postgres"],
             mcp_config={"postgres": {"enabled": True}},
-            db_yamls={"postgres": {"auth": True}},
+            db_yamls={"postgres": {"auth": True, "ro_username": "reader"}},
             env={"POSTGRES_AUTH_ENABLED": "true"},
             cred_file_states={"postgres": _ok_cred_state("postgres", exists=False)},
         )

@@ -20,9 +20,3 @@
     Running:      no
     Queue:        pending=0 approved=0 running=0
 
-  Drift:
-    starrocks: DRIFT (1 issue)
-      [creds] starrocks auth enabled but <root>/elsewhere/starrocks/.ro_credentials is missing
-        Fix: sdp db recover-password --regenerate-ro
-  Run 'sdp db verify' for a per-DB exit-code-aware report.
-

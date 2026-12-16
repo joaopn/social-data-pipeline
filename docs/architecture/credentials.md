@@ -99,7 +99,7 @@ Every guard checks the read-only user name first: no name means you chose not to
 | An action run without a terminal (for example from the web UI) and no admin password passed in | The action, before changing anything | "the database admin password is required" |
 | Wrong admin password typed at start | PostgreSQL accepts it as the new password; MongoDB fails at start when a read-only user is configured, otherwise at the first ingest; StarRocks fails, but only after its start-up wait (60 tries 5 seconds apart) and with a message that does not mention the password | - |
 
-`python sdp.py db verify` (and the drift section of `python sdp.py db status`) checks, per database, that `config/db/<db>.yaml` and `.env` agree on auth, and that `.ro_credentials` exists, is mode 0600, host-owned and readable; across databases it checks that MCP is enabled only for configured databases with a credential file. `verify` exits 1 on any finding and has a `--json` mode. It also reports two setups the other guards allow: auth on without a read-only user (as a missing `.ro_credentials`), and an MCP server without auth.
+`python sdp.py db verify` (and the drift section of `python sdp.py db status`) checks, per database, that `config/db/<db>.yaml` and `.env` agree on auth, and that `.ro_credentials` exists when a read-only user is set and is mode 0600, host-owned and readable; across databases it checks that MCP is enabled only for configured databases, with a credential file when the database has auth on and a read-only user. `verify` exits 1 on any finding and has a `--json` mode.
 
 ## Password recovery
 
@@ -125,4 +125,4 @@ With `--regenerate-ro` it also writes a fresh `.ro_credentials` for each databas
 
 **Health checks log in as the read-only user.** A database that is up but whose read-only login is broken is reported unhealthy, so the MCP servers, which wait for a healthy database, never start against broken credentials. The cost is that a broken read-only user blocks `db start` itself, not only the MCP servers.
 
-**Loud on drift, silent on "not configured".** A guard tells a read-only user you declined (no name) from one that drifted (a name without a password file), and stops only on the second; this came out of an earlier guard that refused to start databases whose operators had simply declined the read-only user. The cost is that every guard must check the name before the file, and `db verify` still reports the declined case.
+**Loud on drift, silent on "not configured".** A guard tells a read-only user you declined (no name) from one that drifted (a name without a password file), and stops only on the second; this came out of an earlier guard that refused to start databases whose operators had simply declined the read-only user. The cost is that every guard must check the name before the file.

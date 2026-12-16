@@ -42,9 +42,14 @@ NAME_NOT_VALID = "the source name is not a valid name"
 
 
 def refused_by_the_getter(scenario):
-    """The scenarios whose source name is not one path component, the empty string among them: the terminal command takes the name as typed, the getter raises."""
+    """The scenarios whose source name is the empty string: the terminal command takes it as all sources, the getter raises."""
+    return scenario.command in ("source status", "source error-logs") and scenario.args.get("name") == ""
+
+
+def refused_by_the_terminal(scenario):
+    """The scenarios whose source name is not one path component: the terminal command refuses it before any data is gathered, so no data prints its text."""
     name = scenario.args.get("name")
-    return scenario.command in ("source status", "source error-logs") and name is not None and (name == "" or "/" in name)
+    return scenario.command in ("source status", "source error-logs") and isinstance(name, str) and "/" in name
 
 
 def getter_call(scenario):
@@ -76,7 +81,7 @@ def take_deployment_away(monkeypatch, tmp_path):
     monkeypatch.setattr(sdp, "_probe_container_state", lambda service: run(["_probe_container_state"]))
 
 
-DATA_SCENARIOS = [pytest.param(scenario, id=scenario.name) for scenario in golden.SCENARIOS]
+DATA_SCENARIOS = [pytest.param(scenario, id=scenario.name) for scenario in golden.SCENARIOS if not refused_by_the_terminal(scenario)]
 
 
 # ── data and text ───────────────────────────────────────────────────────────
@@ -395,14 +400,14 @@ def test_getter_refuses_a_malformed_source_name(getter, name, tmp_path, monkeypa
     assert capsys.readouterr().out == ""
 
 
-# Names the getters refuse and the terminal takes; the last one is an absolute path under the temp folder.
+# Names the getters and the terminal refuse; the last one is an absolute path under the temp folder.
 TYPED_NAMES = ["../nosuch", "a/b", ".", "..", "a\\b", "ok\n", "{tmp}/elsewhere"]
 
 
 @pytest.mark.parametrize("command, getter", [("source status", "get_source_status"), ("source error-logs", "get_source_error_logs")])
 @pytest.mark.parametrize("typed", TYPED_NAMES)
-def test_command_takes_a_malformed_name_as_typed(command, getter, typed, tmp_path, monkeypatch, capsys):
-    """Bug class: a terminal command routed through the getter that checks the name, which would make the terminal refuse names it always took and so change the command line (the golden files pin `../x` alone). The command never calls that getter; a name that reaches no platform.yaml is answered with "not found" and exit code 0, as it was before the getters existed."""
+def test_command_refuses_a_malformed_name(command, getter, typed, tmp_path, monkeypatch, capsys):
+    """Bug class: a terminal command joining a name that is not one folder name to config/sources/ (B119), or routed through the getter instead of its own refusal (the getter raises ActionError, which the terminal command does not print). The command never calls that getter; it refuses the name with exit code 1."""
     def must_not_be_called(**kwargs):
         raise AssertionError("the terminal command called the getter that checks the name")
 
@@ -410,8 +415,8 @@ def test_command_takes_a_malformed_name_as_typed(command, getter, typed, tmp_pat
     monkeypatch.setattr(sdp, getter, must_not_be_called)
     name = typed.format(tmp=tmp_path.resolve())
 
-    assert golden.COMMANDS[command](argparse.Namespace(name=name, profile=None)) == 0
-    assert capsys.readouterr().out.endswith(f"=\n\n  Source '{name}': not found\n\n")
+    assert golden.COMMANDS[command](argparse.Namespace(name=name, profile=None)) == 1
+    assert capsys.readouterr().out == f"\n  Error: '{sdp._display_safe(name)}' is not a source folder name\n\n"
 
 
 # ── unknown database and profile ────────────────────────────────────────────

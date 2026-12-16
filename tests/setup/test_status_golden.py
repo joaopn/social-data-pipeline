@@ -1,6 +1,6 @@
 """Golden tests for the terminal text of the five read commands: `db status`, `db verify`, `source list`, `source status` and `source error-logs`.
 
-Each scenario builds a fixture deployment in code under a temp folder, points the CLI at it, runs one `cmd_*` function and compares everything it printed (standard error after a marker line, when there is any), byte for byte, with a file under `golden/`. The exit code is asserted too. The goldens pin today's text as it is, known mistakes included (the read-only user taken from the first database that has one, a source name such as `../x` read as a folder outside `config/sources/`): a change to any of them must show up as a golden diff, never slip through a refactor.
+Each scenario builds a fixture deployment in code under a temp folder, points the CLI at it, runs one `cmd_*` function and compares everything it printed (standard error after a marker line, when there is any), byte for byte, with a file under `golden/`. The exit code is asserted too. The goldens pin today's text as it is, known mistakes included (the read-only user taken from the first database that has one): a change to any of them must show up as a golden diff, never slip through a refactor.
 
 Two parts of the text depend on where and with what the test runs, and are replaced before the comparison: the temp project folder becomes `<root>`, and the message PyYAML gives for the unreadable `platform.yaml` of the fixtures becomes `<yaml error>` (its wording belongs to the installed PyYAML version; the message is taken from parsing the same broken text, so no pattern has to guess it).
 
@@ -458,9 +458,9 @@ SCENARIOS = [
     _source_status("source_status_unreadable_platform", build_sources, "broken"),
     _source_status("source_status_unknown_name", build_sources, "nosuch"),
     _source_status("source_status_folder_without_platform", build_sources, "not_a_source"),
-    # A name that is not one path component is not refused: it is joined to `config/sources/`. Without a `config/x/platform.yaml` the command says "not found"; with one it reports on a folder outside `config/sources/`. That is a known bug, filed separately, and pinned here as the behaviour of today.
-    _source_status("source_status_parent_name_not_found", build_sources, "../x"),
-    _source_status("source_status_parent_name_reads_outside_sources", build_sources_outside_folder, "../x"),
+    # A name that is not one path component is refused with exit code 1, whether or not a `config/x/platform.yaml` exists outside `config/sources/`.
+    _source_status("source_status_parent_name_not_found", build_sources, "../x", exit_code=1),
+    _source_status("source_status_parent_name_reads_outside_sources", build_sources_outside_folder, "../x", exit_code=1),
 
     _error_logs("error_logs_no_sources", build_empty, None),
     _error_logs("error_logs_none_for_named", build_errors_clean, "reddit"),
@@ -474,9 +474,9 @@ SCENARIOS = [
     _error_logs("error_logs_source_without_state_files", build_errors, "fresh"),
     _error_logs("error_logs_unreadable_platform", build_errors, "broken"),
     _error_logs("error_logs_unknown_name", build_errors, "nosuch"),
-    # The same known bug as in `source status`: `../x` is looked up as `config/x`, and when that folder has a `platform.yaml` the failures of other sources are shown under it.
-    _error_logs("error_logs_parent_name_not_found", build_errors, "../x"),
-    _error_logs("error_logs_parent_name_reads_outside_sources", build_errors_outside_folder, "../x"),
+    # As in `source status`: `../x` is refused, and a `config/x/platform.yaml` is not read.
+    _error_logs("error_logs_parent_name_not_found", build_errors, "../x", exit_code=1),
+    _error_logs("error_logs_parent_name_reads_outside_sources", build_errors_outside_folder, "../x", exit_code=1),
 ]
 
 

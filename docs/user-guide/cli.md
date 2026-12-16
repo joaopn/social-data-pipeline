@@ -74,6 +74,8 @@ With a `pipx` install (see [Install](install.md)) the same commands are `sdp <gr
 
 `source add` walks you through platform selection, file patterns, fields, indexes, and optional classifier configuration. The name decides the platform: `reddit` uses the Reddit platform, any other name a platform of your own. With `--hf`, it fetches the Hugging Face dataset's metadata (configs, fields, types) to pre-populate defaults; you still go through the full interactive setup. All per-source config is written to `config/sources/<name>/`.
 
+`source add`, `source configure`, `source add-classifiers`, `source download`, `source status` and `source error-logs` refuse a name that is not one folder name (`.` or `..`, or with `/`, `\` or a control character, or longer than 255 bytes) with exit code 1, before anything under `config/sources/` is read or written.
+
 `source status` reads pipeline state files to show ingestion progress (datasets processed, in progress, failed) without querying the database. `source error-logs` shows the full error details and the relevant mongoimport log output for failed datasets.
 
 ## Pipeline (`python sdp.py run`)

@@ -1,6 +1,3 @@
 
-  Social Data Pipeline - Source Status
-  ===================================
-
-  Source '../x': not found
+  Error: '../x' is not a source folder name
 

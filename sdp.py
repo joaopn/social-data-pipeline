@@ -5471,6 +5471,8 @@ def do_db_create_indexes(*, source, database, indexes, save=None, admin_password
 
 def cmd_source_add(args):
     """Add a new source (interactive setup)."""
+    if _source_name_refused(args.name):
+        return 1
     from social_data_pipeline.setup.source import main as source_main
     source_main(source_name=args.name, hf_dataset_id=getattr(args, 'hf_dataset', None))
     _warn_mount_drift_after_source_change()
@@ -5566,6 +5568,8 @@ def cmd_source_download(args):
     )
 
     source_name = args.name
+    if _source_name_refused(source_name):
+        return 1
     source_config = load_source_config(source_name)
     if source_config is None:
         print(f"\n  Error: Source '{source_name}' not found in config/sources/\n")
@@ -5648,6 +5652,8 @@ def cmd_source_configure(args):
     from social_data_pipeline.setup.utils import load_source_config
 
     source_name = args.name
+    if _source_name_refused(source_name):
+        return 1
     source_config = load_source_config(source_name)
     if source_config is None:
         print(f"\n  Error: Source '{source_name}' not found in config/sources/\n")
@@ -5807,6 +5813,8 @@ def get_source_classifiers():
 
 def cmd_source_add_classifiers(args):
     """Add ML classifiers for a source."""
+    if _source_name_refused(args.name):
+        return 1
     from social_data_pipeline.setup.classifiers import main as classifiers_main
     classifiers_main(source_name=args.name)
     return 0
@@ -5936,9 +5944,19 @@ def _is_one_path_component(name):
     return not any(unicodedata.category(ch) in ("Cc", "Zl", "Zp") for ch in name)
 
 
+def _source_name_refused(name):
+    """Print the terminal's refusal and return True when name is not one source folder name (`_is_one_path_component`), so that nothing under config/sources/ is joined from it."""
+    if _is_one_path_component(name):
+        return False
+    print(f"\n  Error: '{_display_safe(name)}' is not a source folder name\n")
+    return True
+
+
 def cmd_source_status(args):
     """Show source processing/ingestion status."""
     source_name = args.name
+    if source_name and _source_name_refused(source_name):
+        return 1
 
     print_source_status(_get_source_status(source_name))
     return 0
@@ -6662,6 +6680,8 @@ INGESTION_PROFILES = ["postgres_ingest", "postgres_ml", "mongo_ingest", "sr_inge
 def cmd_source_error_logs(args):
     """Show database ingestion error logs for sources."""
     source_name = args.name
+    if source_name and _source_name_refused(source_name):
+        return 1
     profile_filter = args.profile
 
     print_source_error_logs(_get_source_error_logs(source_name, profile_filter))

@@ -314,3 +314,16 @@ def test_add_classifiers_refuses_what_the_terminal_does_not_ask(tmp_path, monkey
     with pytest.raises(sdp.ActionError, match="'gpu_ids' is not asked without the profile ml"):
         sdp.do_source_add_classifiers(name="reddit", gpu_ids=[0])
     assert not (root / "config/sources/reddit/lingua.yaml.bak").exists()
+
+
+def test_the_terminal_refuses_a_source_name_that_is_not_one_folder_name(monkeypatch, capsys):
+    """Bug class (security, B119): `source configure` joining a typed name such as `../x` to config/sources/ and reading and writing beside it. Refused with exit code 1 before the source's config is read."""
+    import argparse
+
+    read = []
+    monkeypatch.setattr(utils, "load_source_config", lambda name: read.append(name))
+
+    assert sdp.cmd_source_configure(argparse.Namespace(name="../x")) == 1
+
+    assert read == []
+    assert "'../x' is not a source folder name" in capsys.readouterr().out

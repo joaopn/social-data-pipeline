@@ -23,7 +23,7 @@ from social_data_pipeline.setup.utils import (
     load_source_config,
     print_pipeline_commands, update_env_file,
     detect_compression_from_glob, derive_file_patterns,
-    get_source_profiles,
+    get_source_profiles, is_source_folder_name,
 )
 from social_data_pipeline.setup.classifiers import (
     run_questionnaire as run_classifier_questionnaire,
@@ -1018,6 +1018,9 @@ def main(source_name=None, hf_dataset_id=None):
         if not source_name:
             print("    Error: A source name is required.")
             sys.exit(1)
+    if not is_source_folder_name(source_name):
+        print(f"    Error: '{source_name}' is not a source folder name")
+        sys.exit(1)
 
     # Check if source already exists
     source_dir = CONFIG_DIR / "sources" / source_name

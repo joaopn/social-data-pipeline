@@ -480,7 +480,7 @@ The local override files (`postgresql.local.conf`, `pg_hba.local.conf`) are not 
 ```yaml
 database:
   host: mongo              # Docker service name
-  port: 27017              # Override with MONGO_PORT env var
+  port: 27017              # In-network port (the .env MONGO_PORT is the host port)
 
 processing:
   data_types: []           # Set via source config
@@ -495,7 +495,7 @@ mongo_indexes: {}           # Per-data-type index fields (set via platform confi
 | Setting | Description | Default |
 |---------|-------------|---------|
 | **database.host** | MongoDB hostname (Docker service name). | `mongo` |
-| **database.port** | MongoDB port. Overridden by `MONGO_PORT` env var. | `27017` |
+| **database.port** | MongoDB port inside the Docker network. The compose file sets it to 27017 through `MONGO_PORT`; the `.env` value of `MONGO_PORT` is the port published on the host. | `27017` |
 | **processing.data_types** | Data types to process. Set via source config. | `[]` |
 | **processing.num_insertion_workers** | Workers for `mongoimport --numInsertionWorkers`. | `4` |
 | **processing.create_indexes** | Create indexes after ingestion completes. | `true` |
@@ -521,7 +521,7 @@ Cache size is controlled via `MONGO_CACHE_SIZE_GB` env var (default: 2 GB), not 
 ```yaml
 database:
   host: starrocks          # Docker service name
-  port: 9030               # MySQL protocol port, override with STARROCKS_PORT
+  port: 9030               # MySQL protocol port inside the network (the .env STARROCKS_PORT is the host port)
   user: root               # Default StarRocks user
 
 processing:
@@ -541,7 +541,7 @@ sr_indexes: {}             # Per-data-type index fields (set via platform config
 | Setting | Description | Default |
 |---------|-------------|---------|
 | **database.host** | StarRocks hostname (Docker service name). | `starrocks` |
-| **database.port** | MySQL protocol port. Overridden by `STARROCKS_PORT` env var. | `9030` |
+| **database.port** | MySQL protocol port inside the Docker network. The compose file sets it to 9030 through `STARROCKS_PORT`; the `.env` value of `STARROCKS_PORT` is the port published on the host. | `9030` |
 | **database.user** | StarRocks user. Overridden by `STARROCKS_ROOT_PASSWORD` for auth. | `root` |
 | **processing.data_types** | Data types to process. Set via source config. | `[]` |
 | **processing.check_duplicates** | Enable `merge_condition` for conditional upsert (keeps row with higher `upsert_order_field`). | `true` |
@@ -562,7 +562,7 @@ StarRocks uses database-per-source (database name = source name). Tables are Pri
 ```yaml
 database:
   host: starrocks          # Docker service name
-  port: 9030               # MySQL protocol port, override with STARROCKS_PORT
+  port: 9030               # MySQL protocol port inside the network (the .env STARROCKS_PORT is the host port)
   user: root               # Default StarRocks user
 
 processing:
@@ -580,7 +580,7 @@ sr_ml_indexes: {}          # Per classifier table, e.g. {comments_lingua: [lang]
 | Setting | Description | Default |
 |---------|-------------|---------|
 | **database.host** | StarRocks hostname (Docker service name). | `starrocks` |
-| **database.port** | MySQL protocol port. Overridden by `STARROCKS_PORT` env var. | `9030` |
+| **database.port** | MySQL protocol port inside the Docker network. The compose file sets it to 9030 through `STARROCKS_PORT`; the `.env` value of `STARROCKS_PORT` is the port published on the host. | `9030` |
 | **database.user** | StarRocks user. Overridden by `STARROCKS_ROOT_PASSWORD` for auth. | `root` |
 | **processing.data_types** | Data types to process. Set via source config. | `[]` |
 | **processing.check_duplicates** | Enable `merge_condition` for conditional upsert (keeps row with higher `upsert_order_field`). | `true` |

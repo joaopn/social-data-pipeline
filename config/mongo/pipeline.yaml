@@ -3,7 +3,7 @@
 
 database:
   host: mongo              # Docker service name
-  port: 27017              # Override with MONGO_PORT env var
+  port: 27017              # In-network port (the .env MONGO_PORT is the host port)
 
 processing:
   data_types: []           # Override in user.yaml or set via platform config

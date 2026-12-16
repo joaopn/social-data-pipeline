@@ -81,16 +81,16 @@ The platform config, `config/sources/<name>/platform.yaml`, is not merged with a
 
 ## Environment overrides
 
-After the merge, a few environment variables from `.env` override database keys:
+After the merge, a few environment variables override database keys. Most come from `.env` through the compose file; `MONGO_PORT` and `STARROCKS_PORT` do not: the compose file sets them to the port the server listens on inside the Docker network (27017 and 9030), while the `.env` values are the ports published on the host.
 
 | Profile | Variable | Overrides |
 |---------|----------|-----------|
 | `postgres_ingest`, `postgres_ml` | `POSTGRES_PORT`, `DB_NAME` | `database.port`, `database.name` |
 | `postgres_ingest`, `postgres_ml` | `DB_SCHEMA`, when set (nothing in `sdp` or the compose file sets it) | `database.schema` |
 | `postgres_ingest`, `postgres_ml` | `POSTGRES_PASSWORD` (prompted at start) | The connection password |
-| `mongo_ingest` | `MONGO_PORT` | `database.port` |
+| `mongo_ingest` | `MONGO_PORT` (27017, set by the compose file) | `database.port` |
 | `mongo_ingest` | `MONGO_ADMIN_USER`, `MONGO_ADMIN_PASSWORD` (prompted at start) | `database.user`, the connection password |
-| `sr_ingest`, `sr_ml` | `STARROCKS_PORT`, `STARROCKS_FE_HTTP_PORT` | `database.port`, `database.fe_http_port` |
+| `sr_ingest`, `sr_ml` | `STARROCKS_PORT` (9030, set by the compose file), `STARROCKS_FE_HTTP_PORT` | `database.port`, `database.fe_http_port` |
 | `sr_ingest`, `sr_ml` | `STARROCKS_ROOT_PASSWORD` (prompted at start) | The connection password |
 
 ## Design decisions

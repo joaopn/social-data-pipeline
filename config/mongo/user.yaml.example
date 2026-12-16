@@ -4,13 +4,12 @@
 # Structure: Each key corresponds to a config file (without .yaml extension).
 # List values fully replace the base config (no merging).
 #
-# Note: Database settings can also be overridden via environment variables:
-#   MONGO_PORT
+# Note: the database port is the in-network port; the .env MONGO_PORT is the host port.
 
 # pipeline:                        # Overrides pipeline.yaml
 #   database:
 #     host: mongo                  # Docker service name or hostname
-#     port: 27017                  # Override with MONGO_PORT env var
+#     port: 27017                  # In-network port (the .env MONGO_PORT is the host port)
 #   processing:
 #     data_types:                  # Which data types to process (replaces default list)
 #       - submissions

@@ -3,7 +3,7 @@
 
 database:
   host: starrocks          # Docker service name
-  port: 9030               # MySQL protocol port, override with STARROCKS_PORT
+  port: 9030               # MySQL protocol port inside the network (the .env STARROCKS_PORT is the host port)
   user: root               # Default StarRocks user
 
 processing:

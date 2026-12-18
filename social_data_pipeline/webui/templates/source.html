@@ -154,8 +154,8 @@
       {%- if "build" in form.inputs %}
       <label class="build-box"><input type="checkbox" name="build" value="yes"> Rebuild the image first{% if offer_workers %} <span class="muted small">(this machine only)</span>{% endif %}</label>
       {%- endif %}
-      {%- if "skip_lingua_files" in form.inputs %}
-      <label><input type="checkbox" name="skip_lingua_files" value="yes"> Also skip files that already have a lingua output</label>
+      {%- if "reparse_lingua_files" in form.inputs %}
+      <label><input type="checkbox" name="reparse_lingua_files" value="yes"> Also parse files that already have a lingua output</label>
       {%- endif %}
     </div>
     <div class="rc-line"></div>

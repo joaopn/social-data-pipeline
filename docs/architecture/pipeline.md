@@ -58,7 +58,7 @@ data/
 | `dumps/` | Raw files exactly as they came from the origin; never modified | You, or `source download` (phase 1, the mirror) | Extraction (`parse`, `postgres_ingest`, `mongo_ingest`) |
 | `extracted/` | Decompressed or organized input, all original fields | Extraction (in `parse`, `mongo_ingest`, and `postgres_ingest` when it extracts), or `source download` (phase 2, organize) | Parsing, `mongo_ingest` |
 | `parsed/` | The configured fields only, with enforced types, as Parquet (default) or CSV | Parsing (in `parse`, and `postgres_ingest` when it parses) | `lingua`, `ml`, `postgres_ingest`, `sr_ingest` |
-| `output/lingua/` | Parsed rows plus `lang`, `lang_prob`, `lang2`, `lang2_prob`, `lang_chars` | `lingua` | `ml` (lingua output), `postgres_ingest` / `sr_ingest` (with `prefer_lingua`), `parse --skip-lingua-files` |
+| `output/lingua/` | Parsed rows plus `lang`, `lang_prob`, `lang2`, `lang2_prob`, `lang_chars` | `lingua` | `ml` (lingua output), `postgres_ingest` / `sr_ingest` (with `prefer_lingua`), `parse` (unless `--no-skip-lingua-files`) |
 | `output/lingua_ingest/` | Key columns plus the language columns only | `lingua`, when an ingest profile has `prefer_lingua: false` | `postgres_ml`, `sr_ml` |
 | `output/<classifier>/` | Key columns, chosen extra fields and score columns | `ml` | `postgres_ml`, `sr_ml` |
 | `database/` | Database files and state files | Database containers, ingest profiles | Databases |
@@ -125,7 +125,7 @@ Parse keeps no state file. It decides from the stage folders what is left to do:
 
 - A compressed file that already has its decompressed file in `EXTRACTED_PATH/<source>/`, or already has a parsed output, is skipped.
 - A JSON file that already has its output file (`.parquet` or `.csv`) in `PARSED_PATH/<source>/` is skipped.
-- With `--skip-lingua-files`, an input whose id already has `OUTPUT_PATH/<source>/lingua/<data_type>/<id>_lingua.{csv,parquet}` is skipped too. That lets you delete extracted and parsed copies once `lingua` has consumed them, without `parse` recreating them.
+- An input whose id already has `OUTPUT_PATH/<source>/lingua/<data_type>/<id><suffix>.{csv,parquet}` (the suffix being the source's `lingua.suffix`) is skipped too, unless `--no-skip-lingua-files` is given. That lets you delete extracted and parsed copies once `lingua` has consumed them, without `parse` recreating them.
 - `--filter "<glob>"` narrows the run to file ids matching the glob (for example `"*2024*"`); the skip checks still apply.
 
 Because extraction and parsing write to temp names and rename on success, an interrupted run leaves no file that a later run would mistake for finished work. The exception is a `.tar.gz` or `.tgz` dump: a stop while it unpacks leaves partly unpacked members under their final names, and the next run takes them as complete. Deleting an output file (or its JSON) is therefore all it takes to reprocess it.

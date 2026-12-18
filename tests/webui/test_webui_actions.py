@@ -116,7 +116,7 @@ def test_the_databases_page_offers_the_registrys_choices(client, broker):
 
 
 EXPECTED_PROFILE_INPUTS = {
-    "parse": {"build", "filter", "skip_lingua_files"},
+    "parse": {"build", "filter", "reparse_lingua_files"},
     "lingua": {"build", "filter", "classifier"},
     "ml": {"build", "filter", "classifier"},
     "postgres_ingest": {"build", "filter", "admin_password"},
@@ -306,7 +306,7 @@ def test_a_start_or_stop_without_a_service_says_every_configured_service(client,
 
 
 CONFIRMED = [
-    ("run.start", {"profile": "parse", "source": "demo", "filter": "-RS_*", "build": "yes", "skip_lingua_files": "yes"}, None, {"profile": "parse", "source": "demo", "filter": "-RS_*", "build": True, "skip_lingua_files": True}),
+    ("run.start", {"profile": "parse", "source": "demo", "filter": "-RS_*", "build": "yes", "reparse_lingua_files": "yes"}, None, {"profile": "parse", "source": "demo", "filter": "-RS_*", "build": True, "reparse_lingua_files": True}),
     ("run.start", {"profile": "mongo_ingest", "source": "demo", "admin_password": SECRET, "filter": ""}, None, {"profile": "mongo_ingest", "source": "demo", "admin_password": SECRET}),
     ("db.stop", {"service": ""}, None, {}),
     ("db.stop", {"service": "mongo"}, None, {"service": "mongo"}),

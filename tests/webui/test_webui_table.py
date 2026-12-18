@@ -233,7 +233,7 @@ def test_call_sends_what_the_table_allows():
 
 
 COMMAND_CASES = [
-    ("run.start", {"profile": "parse", "source": "demo.v2", "build": True, "filter": "-RS_2024-*", "skip_lingua_files": True}),
+    ("run.start", {"profile": "parse", "source": "demo.v2", "build": True, "filter": "-RS_2024-*", "reparse_lingua_files": True}),
     ("run.start", {"profile": "ml", "source": "Reddit_2024.v2-x", "classifier": "toxic.roberta-v1", "admin_password": actions.Hidden(SECRET)}),
     ("run.start", {"profile": "lingua", "source": "0", "filter": "[!a]*?.x", "classifier": "lead.v-1"}),
     ("run.start", {"profile": "sr_ml", "source": "x", "build": True, "admin_password": actions.Hidden(SECRET)}),

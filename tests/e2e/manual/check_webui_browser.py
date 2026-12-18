@@ -102,10 +102,10 @@ def main():
         def run_parse():
             page.goto(base + "sources/demo")
             form = "form.action-form:has(input[name=profile][value=parse])"
-            page.check(form + " input[name=skip_lingua_files]")
+            page.check(form + " input[name=reparse_lingua_files]")
             page.click(form + " button[type=submit]")
             page.wait_for_load_state("networkidle")
-            expect(path_of(page).startswith("/pending/") and "python sdp.py run parse --source=demo --skip-lingua-files" in page.inner_text("section.dialog pre.cli"), f"the run's pending page is not shown with its command: {page.url}")
+            expect(path_of(page).startswith("/pending/") and "python sdp.py run parse --source=demo --no-skip-lingua-files" in page.inner_text("section.dialog pre.cli"), f"the run's pending page is not shown with its command: {page.url}")
             confirm(page)
             page.wait_for_selector("a[href^='/runs/r']", timeout=WAIT_MS)
             page.click("a[href^='/runs/r']")

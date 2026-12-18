@@ -79,7 +79,7 @@ The classifier container on the GPU machine mounts the source's `parsed/` read-o
 
 The worker writes why in the run's state, and the run ends with that sentence: a task of another SDP version than its own; a source name that is not a single folder name, or a classifier or file filter of the wrong form; a `parsed`, `output` or configuration path that leaves the shared folder (through `..` or a link) or does not exist; a task file it cannot read.
 
-Before anything is written, `run ml --worker` on the main machine refuses a profile other than `ml`, `--build` (the worker builds its own GPU image) and `--skip-lingua-files`; a worker not added here, or one without GPUs (added before GPUs were a worker setting); a source without `ml.yaml`, or whose `parsed/` or `output/` is not inside the shared folder, or whose `parsed/` does not exist; and, last, a worker that does not answer the ping or runs another SDP version.
+Before anything is written, `run ml --worker` on the main machine refuses a profile other than `ml`, `--build` (the worker builds its own GPU image), `--skip-lingua-files` and `--no-skip-lingua-files`; a worker not added here, or one without GPUs (added before GPUs were a worker setting); a source without `ml.yaml`, or whose `parsed/` or `output/` is not inside the shared folder, or whose `parsed/` does not exist; and, last, a worker that does not answer the ping or runs another SDP version.
 
 ## Cancel and a silent worker
 

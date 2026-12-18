@@ -125,7 +125,7 @@ Each input file gives one output file named after it, `output/<classifier>/<data
 |--------|------|
 | `postgres_ml`, `sr_ml` | Each classifier's folder, loaded into a `<data_type><suffix>` table |
 | `postgres_ingest`, `sr_ingest` | `output/lingua/` instead of `parsed/` when `prefer_lingua: true` |
-| `parse --skip-lingua-files` | `output/lingua/` as proof that a file is done |
+| `parse` (unless `--no-skip-lingua-files`) | `output/lingua/` as proof that a file is done |
 
 All of them find files by classifier name and suffix, so renaming a classifier or changing its `suffix` makes existing outputs invisible.
 

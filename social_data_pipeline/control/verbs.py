@@ -118,6 +118,10 @@ def _check_run_start(fields):
         raise FieldRefused("filter", "is not accepted with the profiles sr_ingest and sr_ml")
     if fields.get("skip_lingua_files") is True and profile != "parse":
         raise FieldRefused("skip_lingua_files", "can be true only with the profile parse")
+    if fields.get("reparse_lingua_files") is True and profile != "parse":
+        raise FieldRefused("reparse_lingua_files", "can be true only with the profile parse")
+    if fields.get("reparse_lingua_files") is True and fields.get("skip_lingua_files") is True:
+        raise FieldRefused("reparse_lingua_files", "cannot be true together with skip_lingua_files")
     if "classifier" in fields and profile not in ("ml", "lingua", "sr_ml"):
         raise FieldRefused("classifier", "is accepted only with the profiles ml, lingua and sr_ml")
     # A GPU worker runs the classifiers only, and builds its GPU image on its own machine.
@@ -438,7 +442,7 @@ VERBS = _registry(
     # ---- write ----
     Verb(
         name="run.start", cls="write", cli=("run",),
-        cli_inputs={"profile", "source", "build", "filter", "skip_lingua_files", "classifier", "worker"},
+        cli_inputs={"profile", "source", "build", "filter", "skip_lingua_files", "reparse_lingua_files", "classifier", "worker"},
         prompted_inputs={"admin_password"},
         socket_inputs={
             "profile": Field(Enum(VALID_PROFILES), required=True),
@@ -447,6 +451,7 @@ VERBS = _registry(
             "build": Field(Bool()),
             "filter": Field(FileFilter()),
             "skip_lingua_files": Field(Bool()),
+            "reparse_lingua_files": Field(Bool()),
             "classifier": Field(Name()),
             # The name of a GPU worker added here (`worker add`): the run is sent to it and followed, and starts no container on this machine.
             "worker": Field(Name()),

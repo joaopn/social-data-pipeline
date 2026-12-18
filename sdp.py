@@ -6886,6 +6886,7 @@ def cmd_run(args):
             build=args.build,
             filter=args.filter,
             skip_lingua_files=getattr(args, "skip_lingua_files", False),
+            reparse_lingua_files=getattr(args, "reparse_lingua_files", False),
             classifier=getattr(args, "classifier", None),
             worker=getattr(args, "worker", None),
             _ask_password=lambda: _prompt_db_password(tag="sdp_db_password"),
@@ -6895,15 +6896,17 @@ def cmd_run(args):
         return e.exit_code
 
 
-def do_run_start(*, profile, source, build=False, filter=None, skip_lingua_files=False, classifier=None, worker=None, admin_password=None, _ask_password=None, _run_id=None):
+def do_run_start(*, profile, source, build=False, filter=None, skip_lingua_files=False, reparse_lingua_files=False, classifier=None, worker=None, admin_password=None, _ask_password=None, _run_id=None):
     """Run a pipeline profile for a source. Asks nothing itself; returns the exit code.
 
     `source` may be None, which selects the only configured source (a terminal convenience). The admin password is taken from `admin_password`, else from the `_ask_password` callback at the point where the terminal asks today, and only for a profile whose database has authentication on: a password passed otherwise is ignored.
 
     With `worker`, the name of a GPU worker added with `worker add`, the run goes to that worker instead (`_run_on_worker`): only for the profile `ml`, and nothing below is done.
+
+    The profile `parse` skips files that already have a lingua output unless `reparse_lingua_files` is given; `skip_lingua_files` (that default, said explicitly) is kept for existing scripts.
     """
     if worker is not None:
-        return _run_on_worker(profile=profile, source=source, worker=worker, build=build, filter=filter, skip_lingua_files=skip_lingua_files, classifier=classifier, run_id=_run_id)
+        return _run_on_worker(profile=profile, source=source, worker=worker, build=build, filter=filter, skip_lingua_files=skip_lingua_files, reparse_lingua_files=reparse_lingua_files, classifier=classifier, run_id=_run_id)
     from social_data_pipeline.setup.utils import resolve_source_name, load_source_config
 
     _profile_auth = {
@@ -6935,6 +6938,14 @@ def do_run_start(*, profile, source, build=False, filter=None, skip_lingua_files
 
     if skip_lingua_files and profile != "parse":
         print(f"  Error: --skip-lingua-files only applies to the 'parse' profile (got '{profile}').")
+        return 1
+
+    if reparse_lingua_files and profile != "parse":
+        print(f"  Error: --no-skip-lingua-files only applies to the 'parse' profile (got '{profile}').")
+        return 1
+
+    if skip_lingua_files and reparse_lingua_files:
+        print("  Error: --skip-lingua-files and --no-skip-lingua-files cannot be used together.")
         return 1
 
     if classifier and profile not in ("ml", "lingua", "sr_ml"):
@@ -7016,8 +7027,9 @@ def do_run_start(*, profile, source, build=False, filter=None, skip_lingua_files
     if filter:
         env_overrides["FILE_FILTER"] = filter
 
-    if skip_lingua_files:
-        env_overrides["SKIP_LINGUA_FILES"] = "1"
+    # Set for parse either way, so a SKIP_LINGUA_FILES in the operator's shell does not decide it.
+    if profile == "parse":
+        env_overrides["SKIP_LINGUA_FILES"] = "" if reparse_lingua_files else "1"
 
     if classifier:
         env_overrides["CLASSIFIER"] = classifier
@@ -7036,8 +7048,8 @@ def do_run_start(*, profile, source, build=False, filter=None, skip_lingua_files
     print(f"  Source: {source} (platform: {platform})")
     if filter:
         print(f"  Filter: {filter}")
-    if skip_lingua_files:
-        print("  Skip-lingua-files: enabled")
+    if reparse_lingua_files:
+        print("  Files with a lingua output: parsed too")
     if classifier:
         print(f"  Classifier: {classifier} (single)")
     result = docker_compose(*compose_args)
@@ -7077,7 +7089,7 @@ def _write_raw(data):
 _RUN_ON_WORKER_NOT_ADDED = "No worker named {name} was added here. Runs on a worker are started from the main machine (the one with the databases and the web UI), in its web UI (Run on) or with this command there. On the GPU machine, `python sdp.py worker start {name} --shared-folder <path>` starts the worker."
 
 
-def _run_on_worker(*, profile, source, worker, build, filter, skip_lingua_files, classifier, run_id):
+def _run_on_worker(*, profile, source, worker, build, filter, skip_lingua_files, reparse_lingua_files, classifier, run_id):
     """`run ml --worker <name>`: send the run to a GPU worker and follow it until it ends; the exit code (`worker.dispatch.follow`). Asks nothing.
 
     Refused, before anything is written, with ActionError: a profile other than `ml`, `--build`, a worker not added here, a worker added before GPUs were a worker setting (its record has no `gpus`), a source without its `ml` configuration, a source whose `parsed` or `output` folder is not inside the worker's shared folder after `os.path.realpath` (or whose parsed folder does not exist), and, last, a worker that does not answer a ping within `protocol.PING_WAIT_SECONDS` or runs another SDP version. Then the source's output folder is made when missing, the configuration snapshot is written into the run's folder in the shared folder (its copy of the source's `ml.yaml` with `gpu_classifiers.gpu_ids` set to the worker's GPUs, whatever the source's own says; the source's file is not changed), then the task. `run_id` is the id of the recorded run this call belongs to (the supervisor's `_run_id`), else a new id is made. SIGINT and SIGTERM while the run is followed write the cancel file and wait for the worker's report.
@@ -7093,6 +7105,8 @@ def _run_on_worker(*, profile, source, worker, build, filter, skip_lingua_files,
         raise ActionError("--build does not apply to a run on a worker: the worker builds its GPU image on its own machine")
     if skip_lingua_files:
         raise ActionError("--skip-lingua-files only applies to the 'parse' profile (got 'ml')")
+    if reparse_lingua_files:
+        raise ActionError("--no-skip-lingua-files only applies to the 'parse' profile (got 'ml')")
     if run_id is not None and not protocol.is_run_id(run_id):
         raise ActionError("the run id is not the id of a recorded run")
     try:
@@ -8521,11 +8535,14 @@ def build_parser():
     run_parser.add_argument("--build", action="store_true", help="Rebuild Docker image")
     run_parser.add_argument("--filter", "-f", dest="filter",
                             help="Filter files by pattern (fnmatch glob on file ID, e.g. '*2024*', 'RS_2024-*')")
-    run_parser.add_argument("--skip-lingua-files", action="store_true",
-                            dest="skip_lingua_files",
-                            help="Parse only: also skip files that already have a lingua output "
-                                 "(<OUTPUT_PATH>/lingua/<data_type>/<id>_lingua.{csv,parquet}). "
-                                 "Lets you delete old extracted/parsed files after lingua has consumed them.")
+    lingua_skip = run_parser.add_mutually_exclusive_group()
+    lingua_skip.add_argument("--skip-lingua-files", action="store_true",
+                             dest="skip_lingua_files",
+                             help="Parse only: skip files that already have a lingua output. "
+                                  "This is now the default for parse; the flag is kept so existing scripts keep working.")
+    lingua_skip.add_argument("--no-skip-lingua-files", action="store_true",
+                             dest="reparse_lingua_files",
+                             help="Parse only: also parse files that already have a lingua output.")
     run_parser.add_argument("--classifier", "-c", dest="classifier",
                             help="ml/lingua/sr_ml only: run a single classifier from the configured list "
                                  "(e.g. 'toxic_roberta') instead of all of them.")

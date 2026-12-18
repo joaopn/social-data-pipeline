@@ -224,6 +224,8 @@ def _run_start_command(fields):
         parts.append("--filter=" + _q(fields["filter"]))
     if fields.get("skip_lingua_files") is True:
         parts.append("--skip-lingua-files")
+    if fields.get("reparse_lingua_files") is True:
+        parts.append("--no-skip-lingua-files")
     if "classifier" in fields:
         parts.append("--classifier=" + _q(fields["classifier"]))
     if "worker" in fields:
@@ -249,12 +251,14 @@ def _check_setup_jobs(fields):
 
 
 def _check_run_start(fields):
-    """The cross-field rules of `run.start`, the registry's: no file filter with the StarRocks profiles, `skip_lingua_files` only with `parse`, a classifier only with `ml`, `lingua` and `sr_ml`, a GPU worker only with `ml` and never with `build` (the worker builds its GPU image itself)."""
+    """The cross-field rules of `run.start`, the registry's: no file filter with the StarRocks profiles, `skip_lingua_files` and `reparse_lingua_files` only with `parse`, a classifier only with `ml`, `lingua` and `sr_ml`, a GPU worker only with `ml` and never with `build` (the worker builds its GPU image itself)."""
     profile = fields["profile"]
     if "filter" in fields and profile in NO_FILTER_PROFILES:
         raise Refused("filter")
     if fields.get("skip_lingua_files") is True and profile != "parse":
         raise Refused("skip_lingua_files")
+    if fields.get("reparse_lingua_files") is True and profile != "parse":
+        raise Refused("reparse_lingua_files")
     if "classifier" in fields and profile not in CLASSIFIER_PROFILES:
         raise Refused("classifier")
     if "worker" in fields and profile != "ml":
@@ -722,11 +726,12 @@ TABLE = _table(
             "build": Input("bool", "Rebuild the image first"),
             "filter": Input("filter", "Only the files whose id matches"),
             "skip_lingua_files": Input("bool", "Also skip files that already have a lingua output"),
+            "reparse_lingua_files": Input("bool", "Also parse files that already have a lingua output"),
             "classifier": Input("name", "Only this classifier"),
             "worker": Input("name", "Run on the GPU worker"),
             "admin_password": Input("secret", "Database admin password"),
         },
-        form="python sdp.py run <profile> --source=<name> [--build] [--filter=<pattern>] [--skip-lingua-files] [--classifier=<name>] [--worker=<name>]",
+        form="python sdp.py run <profile> --source=<name> [--build] [--filter=<pattern>] [--skip-lingua-files | --no-skip-lingua-files] [--classifier=<name>] [--worker=<name>]",
         command=_run_start_command, terminal_asks=_ASKS_PASSWORD, check=_check_run_start,
     ),
     Action("db.stop", "write", "Stop database services", {"service": Input("enum", "Service", choices=SERVICES, absent=_ALL_SERVICES)}, form="python sdp.py db stop [<service>]", command=_service_command("stop"), note=_REFUSED_WHILE_A_RUN_LIVES, also=_stop_also),
@@ -892,12 +897,12 @@ SOURCE_VERBS = ("source.status", "source.progress", "source.size", "source.error
 
 
 def run_form_inputs(profile):
-    """The inputs of `run.start` the form of one profile offers besides the profile and the source: build always; the file filter except for `sr_ingest` and `sr_ml`; skipping the files with a lingua output for `parse`; one classifier for `ml`, `lingua` and `sr_ml`; the GPU worker to run on for `ml` (offered only when workers were added); the database admin password for the profiles that use a database."""
+    """The inputs of `run.start` the form of one profile offers besides the profile and the source: build always; the file filter except for `sr_ingest` and `sr_ml`; also parsing the files that already have a lingua output for `parse`; one classifier for `ml`, `lingua` and `sr_ml`; the GPU worker to run on for `ml` (offered only when workers were added); the database admin password for the profiles that use a database."""
     inputs = ["build"]
     if profile not in NO_FILTER_PROFILES:
         inputs.append("filter")
     if profile == "parse":
-        inputs.append("skip_lingua_files")
+        inputs.append("reparse_lingua_files")
     if profile in CLASSIFIER_PROFILES:
         inputs.append("classifier")
     if profile == "ml":

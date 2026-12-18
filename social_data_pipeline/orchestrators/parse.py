@@ -223,11 +223,10 @@ def detect_parsed_files(parsed_dir: str, data_types: List[str], file_patterns: D
     return [(f[0], f[1], f[2]) for f in files]
 
 
-def _detect_lingua_done(output_dir: str) -> set:
+def _detect_lingua_done(output_dir: str, suffix: str) -> set:
     """Return {(data_type, file_id)} for files that already have a lingua output.
 
-    Scans <output_dir>/lingua/<data_type>/<file_id>_lingua.{csv,parquet}.
-    Suffix is hardcoded to '_lingua' (the project default).
+    Scans <output_dir>/lingua/<data_type>/<file_id><suffix>.{csv,parquet}, where `suffix` is the source's `lingua.suffix` (the lingua config).
     """
     done = set()
     lingua_root = Path(output_dir) / "lingua"
@@ -239,8 +238,8 @@ def _detect_lingua_done(output_dir: str) -> set:
         for f in dt_dir.iterdir():
             if f.suffix not in (".csv", ".parquet"):
                 continue
-            if f.stem.endswith("_lingua"):
-                done.add((dt_dir.name, f.stem[: -len("_lingua")]))
+            if f.stem.endswith(suffix):
+                done.add((dt_dir.name, f.stem[: -len(suffix)]))
     return done
 
 
@@ -352,18 +351,27 @@ def run_pipeline(config_dir: str = "/app/config"):
         pending_json = [(p, fid, dt) for p, fid, dt in pending_json if fnmatch(fid, file_filter)]
         pending_parquet = [(p, fid, dt) for p, fid, dt in pending_parquet if fnmatch(fid, file_filter)]
 
-    # Optionally skip files that already have a lingua output (--skip-lingua-files)
+    # Skip files that already have a lingua output (the default of `sdp run parse`; --no-skip-lingua-files leaves SKIP_LINGUA_FILES empty)
     skip_lingua = bool(os.environ.get('SKIP_LINGUA_FILES', '').strip())
     lingua_done = set()
-    if skip_lingua:
-        lingua_done = _detect_lingua_done(output_dir)
-        print(f"[sdp] --skip-lingua-files: {len(lingua_done)} files already have lingua output")
+    if skip_lingua and (Path(output_dir) / "lingua").is_dir():
+        try:
+            lingua_suffix = load_profile_config('lingua', config_dir, source=SOURCE, quiet=True)['lingua']['suffix']
+        except (ConfigurationError, OSError, KeyError, TypeError) as e:
+            raise ConfigurationError(f"Cannot read lingua.suffix from the lingua config of source '{SOURCE}' ({e}): parse needs it to skip files that already have a lingua output") from e
+        if not isinstance(lingua_suffix, str) or not lingua_suffix:
+            raise ConfigurationError(f"lingua.suffix in the lingua config of source '{SOURCE}' is not a non-empty string: parse needs it to skip files that already have a lingua output")
+        lingua_done = _detect_lingua_done(output_dir, lingua_suffix)
+        pending_before = len(pending_dumps) + len(pending_json) + len(pending_parquet)
         pending_dumps = [(p, dt) for p, dt in pending_dumps
                          if (dt, get_file_identifier(p)) not in lingua_done]
         pending_json = [(p, fid, dt) for p, fid, dt in pending_json
                         if (dt, fid) not in lingua_done]
         pending_parquet = [(p, fid, dt) for p, fid, dt in pending_parquet
                            if (dt, fid) not in lingua_done]
+        skipped = pending_before - (len(pending_dumps) + len(pending_json) + len(pending_parquet))
+        if skipped > 0:
+            print(f"[sdp] Skipped {skipped} {'file that already has' if skipped == 1 else 'files that already have'} a lingua output (--no-skip-lingua-files parses them)")
 
     print(f"[sdp] Pending: {len(pending_dumps)} compressed, {len(pending_json)} JSON", end="")
     if pending_parquet:

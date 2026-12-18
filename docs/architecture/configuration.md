@@ -41,7 +41,7 @@ Setup writes the files once; at run time nothing asks again. `python sdp.py run`
 | `config/templates/reddit.yaml` | The project | Tracked | Starting point of Reddit's `platform.yaml`; copied at setup, not read at run time |
 | `config/db/*.yaml` | `db setup`, `db setup-mcp` | Local | Global database settings |
 | `.env` | `db setup` and others | Local | Ports, data paths, auth flags; passed into the containers |
-| The `run` environment | `python sdp.py run` | Not stored | `PLATFORM`, `SOURCE`, the data paths from `platform.yaml`, `--filter` (`FILE_FILTER`), `--skip-lingua-files` |
+| The `run` environment | `python sdp.py run` | Not stored | `PLATFORM`, `SOURCE`, the data paths from `platform.yaml`, `--filter` (`FILE_FILTER`), for parse `SKIP_LINGUA_FILES` (`1`, empty with `--no-skip-lingua-files`) |
 
 Because `python sdp.py run` refuses to start without the source's override file, `user.yaml` is reached only when a container reads another profile's config: `lingua`, for example, reads the `postgres_ingest` and `sr_ingest` settings to decide whether to write `lingua_ingest/`.
 

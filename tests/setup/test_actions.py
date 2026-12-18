@@ -705,6 +705,15 @@ class TestRunId:
         assert capsys.readouterr().out == ""
 
 
+def test_parse_skips_files_with_a_lingua_output_unless_asked_not_to(project):
+    """Bug class: parse redoing files that already have a lingua output when no flag is given, or the opt-out losing to a `SKIP_LINGUA_FILES` left in the operator's shell (compose reads the process environment). `SKIP_LINGUA_FILES` is `1` by default and set to empty with `reparse_lingua_files`, even when it was `1` before."""
+    assert sdp.do_run_start(profile="parse", source="ok") == 0
+    assert os.environ.get("SKIP_LINGUA_FILES") == "1"
+
+    assert sdp.do_run_start(profile="parse", source="ok", reparse_lingua_files=True) == 0
+    assert os.environ.get("SKIP_LINGUA_FILES") == ""
+
+
 # ── what three commands do ──────────────────────────────────────────────────
 
 

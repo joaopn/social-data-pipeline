@@ -576,9 +576,7 @@ class TransformerClassifier:
         Returns:
             Number of rows processed
         """
-        _lazy_import_deps()
-
-        from ..classifiers.lingua import _create_batched_reader, _OutputWriter
+        from ..classifiers.lingua import _check_carried_columns, _create_batched_reader, _OutputWriter
 
         start_time = time.time()
         input_path = Path(input_csv)
@@ -586,6 +584,15 @@ class TransformerClassifier:
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
         file_format = 'parquet' if input_path.suffix == '.parquet' else 'csv'
+
+        # Fail before loading any model when the input lacks a column the output must carry
+        carried = list(self.global_config.get('mandatory_fields', []))
+        for f in self.fields or []:
+            if f not in carried:
+                carried.append(f)
+        _check_carried_columns(input_csv, file_format, carried)
+
+        _lazy_import_deps()
 
         # Use temp file during writing, rename on success
         temp_path = output_path.with_suffix(output_path.suffix + '.temp')
@@ -816,15 +823,8 @@ class TransformerClassifier:
             # Plus: specified fields + classifier output columns (id2label values)
             classifier_cols = set(id2label.values())
 
-            # Start with mandatory fields (from platform config, for consistent duplicate handling)
-            mandatory_fields = self.global_config.get('mandatory_fields', [])
-            cols_to_keep = [f for f in mandatory_fields if f in df_out.columns]
-            
-            # Add configured fields (excluding mandatory to avoid duplicates)
-            if self.fields:
-                for f in self.fields:
-                    if f in df_out.columns and f not in cols_to_keep:
-                        cols_to_keep.append(f)
+            # Mandatory fields (from platform config, for consistent duplicate handling), then the configured fields; their presence was checked before the first batch, so select() raises rather than drops one
+            cols_to_keep = list(carried)
             
             # Add classifier output columns
             cols_to_keep += [c for c in df_out.columns if c in classifier_cols]

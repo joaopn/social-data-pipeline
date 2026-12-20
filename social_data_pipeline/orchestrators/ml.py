@@ -286,6 +286,10 @@ def run_pipeline(profile: str = "lingua", config_dir: str = "/app/config", targe
             cfg = {}
 
         validate_classifier_config(cfg, name, profile)
+        if profile == 'lingua' and name == 'lingua':
+            # An unknown language name stops the run here, before any file is processed.
+            from ..classifiers.lingua import check_languages
+            check_languages(cfg['languages'])
         merged_cfg = {**global_config, **cfg}
         enabled_classifiers.append((name, merged_cfg, scope))
 
@@ -340,11 +344,11 @@ def run_pipeline(profile: str = "lingua", config_dir: str = "/app/config", targe
 
     if not parsed_files:
         print("\n[sdp] No input files found. Run 'parse' profile first" + ("; use 'lingua' for language detection." if use_lingua else "."))
-        return
+        return 0
 
     if not enabled_classifiers:
         print("\n[sdp] No classifiers enabled. Exiting.")
-        return
+        return 0
     
     total_timings = {'classifiers': 0.0}
     success_count = 0
@@ -514,6 +518,8 @@ def run_pipeline(profile: str = "lingua", config_dir: str = "/app/config", targe
     print(f"[sdp] Failed: {fail_count}")
     print(f"[sdp] Timing: {total_timings['classifiers'] / 3600:.2f} hours")
 
+    return fail_count
+
 
 def main():
     """Main entry point."""
@@ -544,7 +550,8 @@ def main():
             print(f"\n[sdp] Next check in {watch_interval} minutes...")
             time.sleep(interval_seconds)
     else:
-        run_pipeline(profile=profile, config_dir=config_dir, target_classifier=target_classifier)
+        if run_pipeline(profile=profile, config_dir=config_dir, target_classifier=target_classifier):
+            sys.exit(1)
 
 
 if __name__ == "__main__":

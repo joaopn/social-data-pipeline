@@ -13,8 +13,9 @@ from typing import List, Dict
 
 import polars as pl
 
-# Note: RAYON_NUM_THREADS must be set BEFORE importing Lingua.
-# The orchestrator sets this from config before importing this module.
+from ..core.config import ConfigurationError
+
+# Note: RAYON_NUM_THREADS must be set before the first detection call; the orchestrator sets it from config before any file is processed.
 try:
     from lingua import Language, LanguageDetectorBuilder
     LINGUA_AVAILABLE = True
@@ -32,6 +33,22 @@ _cached_detector = None
 _cached_config_key = None
 
 
+def check_languages(languages: List[str]) -> List:
+    """Return Lingua's Language members for the configured names; raise ConfigurationError naming every name Lingua does not know."""
+    if not LINGUA_AVAILABLE:
+        raise ImportError("Lingua not available. Install: pip install lingua-language-detector")
+
+    unknown = [lang_code for lang_code in languages if not hasattr(Language, lang_code.upper())]
+    if unknown:
+        names = ", ".join(f"'{lang_code}'" for lang_code in unknown)
+        raise ConfigurationError(
+            f"[lingua] Unknown language(s) in the lingua 'languages' list: {names}. "
+            f"Lingua has no language of that name: remove the entry from the list. "
+            f"Do not correct its spelling instead: that would add a language to detection and change which rows existing classifier outputs should contain."
+        )
+    return [getattr(Language, lang_code.upper()) for lang_code in languages]
+
+
 def _get_detector(languages: List[str], low_accuracy: bool, num_workers: int, quiet: bool = False):
     """Get or create cached Lingua detector."""
     global _cached_detector, _cached_config_key
@@ -44,14 +61,7 @@ def _get_detector(languages: List[str], low_accuracy: bool, num_workers: int, qu
     if _cached_detector is not None and _cached_config_key == config_key:
         return _cached_detector
 
-    lang_enums = []
-    for lang_code in languages:
-        lang_upper = lang_code.upper()
-        if hasattr(Language, lang_upper):
-            lang_enums.append(getattr(Language, lang_upper))
-        else:
-            if not quiet:
-                print(f"[sdp] Warning: Unknown language '{lang_code}', skipping")
+    lang_enums = check_languages(languages)
 
     if not lang_enums:
         raise ValueError("No valid languages specified in config")
@@ -114,6 +124,23 @@ def _get_ingest_columns(config: Dict) -> List[str]:
     columns.extend(OUTPUT_COLUMNS)
 
     return columns
+
+
+def _check_carried_columns(input_path: str, file_format: str, required: List[str]) -> None:
+    """Raise when the input file lacks a column its output must carry, instead of leaving the column out of the output."""
+    if file_format == 'parquet':
+        import pyarrow.parquet as pq
+        present = set(pq.read_schema(input_path).names)
+    else:
+        present = set(pl.scan_csv(input_path).collect_schema().names())
+
+    missing = [c for c in required if c not in present]
+    if missing:
+        names = ", ".join(f"'{c}'" for c in missing)
+        raise ValueError(
+            f"Input file {input_path} has no column {names}, which the output must carry "
+            f"(a mandatory field of the platform config or an entry of the classifier's 'fields')"
+        )
 
 
 def _get_ingest_output_path(output_path: str) -> Path:
@@ -227,6 +254,13 @@ def process_csv(input_csv: str, output_csv: str, data_type: str, config: Dict) -
 
     file_format = _detect_format(input_csv)
 
+    # The full copy carries the mandatory fields; the lingua_ingest copy also carries the configured fields.
+    if output_ingest:
+        carried = [c for c in _get_ingest_columns(config) if c not in OUTPUT_COLUMNS]
+    else:
+        carried = list(config.get('mandatory_fields', []))
+    _check_carried_columns(input_csv, file_format, carried)
+
     # Get expected row count
     try:
         expected_rows = _get_expected_rows(input_csv, file_format)
@@ -339,8 +373,7 @@ def process_csv(input_csv: str, output_csv: str, data_type: str, config: Dict) -
             main_writer.write_batch(df_out)
 
             if ingest_writer and ingest_columns:
-                available_ingest_cols = [c for c in ingest_columns if c in df_out.columns]
-                df_ingest = df_out.select(available_ingest_cols)
+                df_ingest = df_out.select(ingest_columns)
                 ingest_writer.write_batch(df_ingest)
 
             total_rows += n_rows

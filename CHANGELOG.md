@@ -4,6 +4,20 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.1.1]
+
+Stops parse from silently cutting values that are longer than their column, and reports failed files in the exit code.
+
+### Fixed
+
+- Parse stops on a value longer than its `char(N)`/`varchar(N)` column, with an error that names the field and the value, instead of cutting it silently.
+- `sdp run parse`, `sr_ingest`, `sr_ml`, `mongo_ingest`, `postgres_ingest` and `postgres_ml` exit with code 1 when a file failed.
+
+### Upgrade notes from v3.1.0
+
+- Reddit comment ids have up to 13 characters from 2026-09 on. Earlier versions cut them to 7, so different comments overwrote each other: Reddit comments for 2026-09 and later that were parsed with an earlier version, and their PostgreSQL and StarRocks tables, are wrong (MongoDB loads the dumps unparsed and is not affected). With this version those dumps stop with an error until the id columns are widened in a later release.
+- Rebuild the pipeline images: `docker compose --profile parse --profile postgres_ingest --profile postgres_ml --profile sr_ingest --profile sr_ml --profile mongo_ingest build parse postgres-ingest postgres-ml sr-ingest sr-ml mongo-ingest`. Leave out the profiles and services you do not use.
+
 ## [3.1.0]
 
 Adds a web UI and an AI chat assistant for the databases. Existing `sdp` commands keep their behaviour, apart from the changes listed below.

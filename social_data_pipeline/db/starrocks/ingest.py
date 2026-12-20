@@ -387,6 +387,51 @@ def check_parquet_columns(file_path, columns_list):
         )
 
 
+_SR_INT_BITS = {'tinyint': 8, 'smallint': 16, 'int': 32, 'bigint': 64, 'largeint': 128}
+_SR_FLOAT_BITS = {'float': 32, 'double': 64}
+_SR_TEXT_RE = re.compile(r'^(char|varchar)(\(\d+\))?$')
+
+
+def _file_kind_fits(arrow_type, sr_type) -> bool:
+    """Whether a Parquet column of arrow_type loads into a table column of StarRocks type sr_type without a conversion between kinds.
+
+    Measured on StarRocks 4.2.1 (2026-12-20): strict insert mode refuses a value that does not fit its column, but it converts between kinds without a message (a float into INT is cut, an integer into BOOLEAN or VARCHAR is converted, a 64-bit integer or float into FLOAT is rounded, an unsigned integer into a signed column of the same width wraps). So an integer column takes a signed integer of any width (strict mode refuses a value out of range) or an unsigned integer strictly narrower than itself; a float column takes a float no wider than itself; BOOLEAN takes a boolean; a text column takes a string. Anything else does not fit.
+    """
+    import pyarrow as pa
+    t = normalize_sr_type(sr_type)
+    if t in _SR_INT_BITS:
+        if pa.types.is_signed_integer(arrow_type):
+            return True
+        return pa.types.is_unsigned_integer(arrow_type) and arrow_type.bit_width < _SR_INT_BITS[t]
+    if t in _SR_FLOAT_BITS:
+        return pa.types.is_floating(arrow_type) and arrow_type.bit_width <= _SR_FLOAT_BITS[t]
+    if t == 'boolean':
+        return pa.types.is_boolean(arrow_type)
+    if _SR_TEXT_RE.match(t):
+        is_string_view = getattr(pa.types, 'is_string_view', lambda _: False)
+        return pa.types.is_string(arrow_type) or pa.types.is_large_string(arrow_type) or is_string_view(arrow_type)
+    return False
+
+
+def check_parquet_column_kinds(file_path, columns_list, table_columns):
+    """Raise ValueError when a column of the load has, in the Parquet file's footer, a type of another kind than its table column (see _file_kind_fits).
+
+    table_columns are the table's (column, StarRocks type) pairs; one error names every mismatching column with both types.
+    """
+    import pyarrow.parquet as pq
+    schema = pq.read_schema(file_path)
+    table_types = dict(table_columns)
+    mismatches = []
+    for column in columns_list:
+        file_type = schema.field(column).type
+        if column not in table_types:
+            mismatches.append(f"`{column}` is {file_type} in the file, not in the table")
+        elif not _file_kind_fits(file_type, table_types[column]):
+            mismatches.append(f"`{column}` is {file_type} in the file, {table_types[column]} in the table")
+    if mismatches:
+        raise ValueError(f"{file_path}: column kinds differ from the table's: " + "; ".join(mismatches))
+
+
 def check_loaded_tables(loaded, database, host, port, user, password=None):
     """Raise ConfigurationError when a table that a state file lists loaded files for does not exist or holds no row.
 
@@ -423,15 +468,16 @@ def check_loaded_tables(loaded, database, host, port, user, password=None):
 
 def ingest_file(table, database, columns_list, file_path, file_format='parquet',
                 check_duplicates=False, order_field=None,
-                host='127.0.0.1', port=9030, user='root', password=None):
+                host='127.0.0.1', port=9030, user='root', password=None, *, table_columns):
     """Ingest a single file into a StarRocks Primary Key table.
 
-    A Parquet file whose columns are not exactly columns_list raises before the load statement runs. The load's connection sets strict insert mode and a filter ratio of 0 before the load statement, so a server or account configured otherwise cannot make the load store a value that does not fit its column (as NULL) or drop a row; a failing SET fails the file before the load statement is sent.
+    table_columns are the table's (column, StarRocks type) pairs. A Parquet file whose columns are not exactly columns_list, or one of whose columns has a type of another kind than its table column, raises before the connection is opened. The load's connection sets strict insert mode and a filter ratio of 0 before the load statement, so a server or account configured otherwise cannot make the load store a value that does not fit its column (as NULL) or drop a row; a failing SET fails the file before the load statement is sent.
 
     Returns the number of rows loaded.
     """
     if file_format == 'parquet':
         check_parquet_columns(file_path, columns_list)
+        check_parquet_column_kinds(file_path, columns_list, table_columns)
     query = get_ingest_query(table, database, columns_list, file_path,
                              file_format, check_duplicates, order_field)
 

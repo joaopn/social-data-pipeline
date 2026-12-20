@@ -340,6 +340,7 @@ def run_pipeline(config_dir: str = "/app/config"):
                 {**field_type_overrides, **column_overrides},
             )
             print(f"[sdp] Inferred {len(column_list)} columns")
+            table_columns = get_classifier_table_columns(column_list, column_types, pk_column)
 
             # Create table if not exists; an existing table must have the columns and types this run would create, or the run stops
             if table_exists(
@@ -353,7 +354,7 @@ def run_pipeline(config_dir: str = "/app/config"):
                 check_table_columns(
                     table=table_name,
                     database=database,
-                    expected_columns=get_classifier_table_columns(column_list, column_types, pk_column),
+                    expected_columns=table_columns,
                     host=db_config['host'],
                     port=db_config['port'],
                     user=db_config['user'],
@@ -394,6 +395,7 @@ def run_pipeline(config_dir: str = "/app/config"):
                         table=table_name,
                         database=database,
                         columns_list=column_list,
+                        table_columns=table_columns,
                         file_path=filepath,
                         file_format=file_format,
                         check_duplicates=check_duplicates,

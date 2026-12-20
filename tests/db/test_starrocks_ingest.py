@@ -7,9 +7,13 @@ from unittest.mock import MagicMock
 sys.modules.setdefault('mysql', MagicMock())
 sys.modules.setdefault('mysql.connector', MagicMock())
 
+import re
+from pathlib import Path
+
 import pytest
 import pyarrow as pa
 import pyarrow.parquet as pq
+import yaml
 
 from social_data_pipeline.core.config import ConfigurationError
 from social_data_pipeline.db.starrocks import ingest
@@ -702,6 +706,9 @@ class TestCheckTableColumns:
 
 # ── a Parquet file has to carry exactly the load's columns ────────────────────
 
+TABLE = [('id', 'VARCHAR(7)'), ('title', 'VARCHAR(1048576)')]
+
+
 class TestIngestFileParquetColumns:
     def test_extra_column_stops_the_load(self, tmp_path, monkeypatch):
         # Bug class: a column the file has but the load does not name was silently not loaded.
@@ -710,8 +717,85 @@ class TestIngestFileParquetColumns:
         connect = MagicMock()
         monkeypatch.setattr(ingest, '_connect', connect)
         with pytest.raises(ValueError, match='surprise'):
-            ingest.ingest_file('submissions', 'reddit', ['id', 'title'], str(f), 'parquet')
+            ingest.ingest_file('submissions', 'reddit', ['id', 'title'], str(f), 'parquet', table_columns=TABLE)
         connect.assert_not_called()
+
+
+# ── a Parquet file's column types have to be of the table's kinds ─────────────
+
+
+def _kinds_file(tmp_path, arrow_type, values):
+    f = tmp_path / 'RS_2023-06_lingua.parquet'
+    pq.write_table(pa.table({'id': pa.array(['a'] * len(values), type=pa.large_string()),
+                             'x': pa.array(values, type=arrow_type)}), str(f))
+    return str(f)
+
+
+class TestCheckParquetColumnKinds:
+    """Bug class: strict insert mode on StarRocks 4.2.1 converts between kinds without a message (a float cut into INT, an int into BOOLEAN, a uint32 wrapped in INT, a float64 rounded into FLOAT)."""
+
+    @pytest.mark.parametrize('arrow_type, values, sr_type', [
+        (pa.int32(), [1], 'INT'),
+        (pa.int64(), [1], 'INT'),
+        (pa.int64(), [1], 'BIGINT'),
+        (pa.uint16(), [1], 'INT'),
+        (pa.float32(), [0.5], 'FLOAT'),
+        (pa.float32(), [0.5], 'DOUBLE'),
+        (pa.float64(), [0.5], 'DOUBLE'),
+        (pa.bool_(), [True], 'BOOLEAN'),
+        (pa.string(), ['s'], 'VARCHAR(16)'),
+        (pa.large_string(), ['s'], 'VARCHAR(1048576)'),
+    ])
+    def test_same_kind_passes(self, tmp_path, arrow_type, values, sr_type):
+        ingest.check_parquet_column_kinds(_kinds_file(tmp_path, arrow_type, values), ['id', 'x'],
+                                          [('id', 'VARCHAR(7)'), ('x', sr_type)])
+
+    @pytest.mark.parametrize('arrow_type, values, sr_type', [
+        (pa.float64(), [3.9], 'INT'),
+        (pa.int64(), [16777217], 'FLOAT'),
+        (pa.float64(), [0.97], 'FLOAT'),
+        (pa.int32(), [2], 'BOOLEAN'),
+        (pa.bool_(), [True], 'INT'),
+        (pa.int32(), [1], 'VARCHAR(16)'),
+        (pa.string(), ['1'], 'INT'),
+        (pa.uint32(), [4_000_000_000], 'INT'),
+        (pa.uint64(), [2**63], 'BIGINT'),
+        (pa.timestamp('us'), [0], 'VARCHAR(16)'),
+    ])
+    def test_other_kind_raises_naming_the_column_and_both_types(self, tmp_path, arrow_type, values, sr_type):
+        with pytest.raises(ValueError, match=rf"column kinds differ from the table's: `x` is {re.escape(str(arrow_type))} in the file, {re.escape(sr_type)} in the table"):
+            ingest.check_parquet_column_kinds(_kinds_file(tmp_path, arrow_type, values), ['id', 'x'],
+                                              [('id', 'VARCHAR(7)'), ('x', sr_type)])
+
+    def test_refused_file_sends_no_load_statement(self, tmp_path, monkeypatch):
+        connect = MagicMock()
+        monkeypatch.setattr(ingest, '_connect', connect)
+        with pytest.raises(ValueError, match='`x` is double in the file, INT in the table'):
+            ingest.ingest_file('comments_lingua', 'reddit', ['id', 'x'], _kinds_file(tmp_path, pa.float64(), [3.9]),
+                               'parquet', table_columns=[('id', 'VARCHAR(7)'), ('x', 'INT')])
+        connect.assert_not_called()
+
+    def test_reddit_template_columns_pass_with_the_widths_parse_writes(self, tmp_path):
+        with open(Path(__file__).resolve().parents[2] / 'config' / 'templates' / 'reddit.yaml') as fh:
+            platform = yaml.safe_load(fh)
+        arrow_of = {'integer': pa.int32(), 'bigint': pa.int64(), 'float': pa.float32(), 'boolean': pa.bool_()}
+        for data_type in platform['data_types']:
+            columns = get_column_list(data_type, platform, file='RS_2023-06_lingua.parquet')
+            table_columns = ingest.get_create_table_columns(columns, platform, platform['primary_key'])
+            types = platform['field_types']
+            f = tmp_path / f'{data_type}.parquet'
+            pq.write_table(pa.table({c: pa.array([None], type=arrow_of.get(str(types[c]), pa.large_string())) for c in columns}), str(f))
+            ingest.check_parquet_column_kinds(str(f), columns, table_columns)
+
+    def test_classifier_file_with_64_bit_retrieved_utc_passes_against_int(self, tmp_path):
+        f = tmp_path / 'RC_2023-06_toxic.parquet'
+        pq.write_table(pa.table({'id': pa.array(['a'], type=pa.large_string()),
+                                 'retrieved_utc': pa.array([1_700_000_000], type=pa.int64()),
+                                 'toxicity': pa.array([0.5], type=pa.float32())}), str(f))
+        columns, types, _ = infer_classifier_schema(str(f), column_overrides={'id': 'VARCHAR(1048576)', 'retrieved_utc': 'INT'})
+        table_columns = ingest.get_classifier_table_columns(columns, types, 'id')
+        assert dict(table_columns)['retrieved_utc'] == 'INT'
+        ingest.check_parquet_column_kinds(str(f), columns, table_columns)
 
 
 # ── the load sets its own strictness ──────────────────────────────────────────
@@ -727,7 +811,7 @@ class TestIngestFileStrictness:
     def test_strictness_is_set_on_the_load_connection_before_the_insert(self, monkeypatch):
         cursor = MagicMock()
         self._connect(monkeypatch, cursor)
-        ingest.ingest_file('submissions', 'reddit', ['id', 'title'], '/data/parsed/RS_2024-01.csv', 'csv')
+        ingest.ingest_file('submissions', 'reddit', ['id', 'title'], '/data/parsed/RS_2024-01.csv', 'csv', table_columns=TABLE)
         sent = [c.args[0] for c in cursor.execute.call_args_list]
         assert sent[:2] == ["SET enable_insert_strict = true", "SET insert_max_filter_ratio = 0"]
         assert len(sent) == 3 and sent[2].startswith("INSERT INTO")
@@ -737,7 +821,7 @@ class TestIngestFileStrictness:
         cursor.execute.side_effect = RuntimeError("Unknown system variable")
         self._connect(monkeypatch, cursor)
         with pytest.raises(RuntimeError, match="Unknown system variable"):
-            ingest.ingest_file('submissions', 'reddit', ['id', 'title'], '/data/parsed/RS_2024-01.csv', 'csv')
+            ingest.ingest_file('submissions', 'reddit', ['id', 'title'], '/data/parsed/RS_2024-01.csv', 'csv', table_columns=TABLE)
         assert [c.args[0] for c in cursor.execute.call_args_list] == ["SET enable_insert_strict = true"]
 
 

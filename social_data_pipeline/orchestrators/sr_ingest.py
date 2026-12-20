@@ -266,6 +266,7 @@ def run_pipeline(config_dir: str = "/app/config"):
         # Get columns from first file (to detect lingua columns)
         first_file = type_files[0][0]
         columns_list = get_column_list(data_type, platform_config, file=first_file)
+        table_columns = get_create_table_columns(columns_list, platform_config, pk_column)
 
         # Create table if not exists. pk_column may be None (no source PK):
         # get_create_table_query handles that by emitting the Duplicate Key
@@ -282,7 +283,7 @@ def run_pipeline(config_dir: str = "/app/config"):
             check_table_columns(
                 table=data_type,
                 database=database,
-                expected_columns=get_create_table_columns(columns_list, platform_config, pk_column),
+                expected_columns=table_columns,
                 host=db_config['host'],
                 port=db_config['port'],
                 user=db_config['user'],
@@ -318,6 +319,7 @@ def run_pipeline(config_dir: str = "/app/config"):
                     table=data_type,
                     database=database,
                     columns_list=columns_list,
+                    table_columns=table_columns,
                     file_path=parsed_path,
                     file_format=file_format,
                     check_duplicates=check_duplicates,

@@ -782,3 +782,19 @@ class TestCheckLoadedTables:
     def test_table_holding_rows_passes(self, monkeypatch):
         self._db(monkeypatch, {'comments': [(1,)]})
         ingest.check_loaded_tables({'comments': (self.STATE, 3)}, 'reddit', 'h', 9030, 'root')
+
+
+class TestDottedFieldType:
+    """A dotted field is typed under its last segment, the key the parse stage uses, unless field_types names the full field."""
+
+    def test_last_segment_types_a_dotted_field(self):
+        config = {'field_types': {'dataset': 'text', 'bio': 'text'}}
+        assert ingest.get_create_table_columns(['dataset', 'profile.bio'], config, None) == [('dataset', 'VARCHAR(1048576)'), ('profile.bio', 'VARCHAR(1048576)')]
+
+    def test_full_name_wins_over_the_last_segment(self):
+        config = {'field_types': {'score': 'integer', 'stats.score': 'float'}}
+        assert ingest.get_create_table_columns(['stats.score'], config, None) == [('stats.score', 'FLOAT')]
+
+    def test_dotted_field_without_either_key_raises(self):
+        with pytest.raises(ConfigurationError, match="profile.bio"):
+            ingest.get_create_table_columns(['profile.bio'], {'field_types': {'dataset': 'text'}}, None)

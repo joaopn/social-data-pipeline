@@ -100,13 +100,17 @@ def yaml_type_to_sr_sql(type_def, column=None) -> str:
 
 
 def _column_sr_type(column, field_types) -> str:
-    """StarRocks type of one column from the platform's field_types; a column with no entry raises."""
-    if column not in field_types:
+    """StarRocks type of one column from the platform's field_types; a column with no entry raises.
+
+    A dotted field is typed under its full name when field_types has it, else under its last segment, the key the parse stage uses.
+    """
+    key = column if column in field_types else column.split('.')[-1]
+    if key not in field_types:
         raise ConfigurationError(
             f"Column '{column}' has no type in field_types. "
             f"Add it to field_types in the source's platform config."
         )
-    return yaml_type_to_sr_sql(field_types[column], column=column)
+    return yaml_type_to_sr_sql(field_types[key], column=column)
 
 
 def get_create_table_columns(columns_list, platform_config, pk_column):

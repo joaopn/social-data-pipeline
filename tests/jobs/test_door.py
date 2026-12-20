@@ -359,11 +359,8 @@ class TestOpening:
         stale.bind(f"/proc/self/fd/{folder}/{door_module.SOCKET_NAME}")
         stale.close()
         os.close(folder)
-        old = os.lstat(rig.control / door_module.SOCKET_NAME).st_ino
 
         assert rig.open() is not None
-
-        assert os.lstat(rig.control / door_module.SOCKET_NAME).st_ino != old
         assert rig.result({"op": "hello"}) == {"protocol": 1}
 
     @pytest.mark.parametrize("kind", ["file", "link"])

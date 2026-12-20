@@ -26,6 +26,29 @@ Usage:
         --platform-config config/sources/reddit/platform.yaml \
         --lingua-dir /mnt/datasets/sdp/output/reddit/lingua \
         --suffix _emotions_en
+
+Two further modes compare classifier outputs with a new language detection run made from a corrected parse, and carry its ids, authors and subreddits into the classifier outputs. They are chosen by the first argument; the scores, `dataset`, `retrieved_utc`, the column order and every column's type of a classifier file stay as they are.
+
+`reparse-report` changes nothing on disk. For each classifier file it prints one line: its row count, how many of its ids the new language detection file lacks (with up to 5 examples), how many rows differ from the new file in `author`, `subreddit` and `retrieved_utc` (an empty text against null is a difference, counted again in its own sub-count), how many rows now have a `lang` outside `--languages`, and, with `--old-lingua-dir`, how many rows of the two language detection files have a different `lang` and how many of them moved into or out of `--languages`. Then its columns with their Arrow types, and a total line. It exits with 0 whatever it finds.
+
+`reparse-repair` writes a repaired copy of each classifier file (all of the folder, or the files named after the output folder). A row agrees with a row of the new language detection file when both have the same `author` and `subreddit` (an empty text in the classifier file equals null) and the same `retrieved_utc` (null equals null). A row whose id is in the new file must agree with that file's row, and then takes its `author` and `subreddit`. A row whose id is not there takes `id`, `author` and `subreddit` from the one row of the new file whose id starts with it and agrees with it. A row whose id is in the new file but which does not agree with it, a row with no such longer match or with several, two rows taking the same new id, or a new id another row already holds stops the file: nothing is written for it, up to 5 such rows are named, and the run exits with 1 at the end. Outputs go to a separate folder, existing outputs are skipped and row counts are checked after every write.
+
+Both modes read only the columns they need, in hash buckets of the ids, so memory follows the bucket size, not the file size. Two integer columns of different widths (`retrieved_utc` as a 64-bit integer in a classifier file and a 32-bit one in a new file) are compared by value; any other type difference between the two files is not compared in the report and stops the file in the repair.
+
+Usage:
+    python repair_classifier_outputs.py reparse-report \
+        /mnt/datasets/sdp/output/reddit/go_emotions \
+        --lingua-dir /mnt/datasets/sdp/output/reddit/lingua \
+        --suffix _emotions_en \
+        --languages en \
+        --old-lingua-dir /mnt/datasets/sdp/output/reddit/lingua_old
+
+    python repair_classifier_outputs.py reparse-repair \
+        /mnt/datasets/sdp/output/reddit/go_emotions \
+        /mnt/datasets/sdp/output/reddit/go_emotions_reparsed \
+        --lingua-dir /mnt/datasets/sdp/output/reddit/lingua \
+        --suffix _emotions_en \
+        RC_2026-09_emotions_en.parquet
 """
 
 import argparse
@@ -34,6 +57,7 @@ import time
 from pathlib import Path
 
 import polars as pl
+import pyarrow as pa
 import pyarrow.parquet as pq
 import yaml
 
@@ -361,5 +385,465 @@ def main() -> int:
     return 1 if failures else 0
 
 
+# ---------------------------------------------------------------------------
+# Re-parse modes: reparse-report and reparse-repair
+# ---------------------------------------------------------------------------
+
+REPARSE_MODES = ("reparse-report", "reparse-repair")
+COMPARED_COLUMNS = ("author", "subreddit", "retrieved_utc")
+TEXT_COLUMNS = ("author", "subreddit")
+# Largest file's rows per hash bucket of the ids. Each bucket is one pass over the needed columns of every file involved; memory follows this number, not the file size.
+BUCKET_ROWS = 10_000_000
+EXAMPLES = 5
+
+
+_INTEGER_KINDS = {"Int8": (True, 8), "Int16": (True, 16), "Int32": (True, 32), "Int64": (True, 64),
+                  "UInt8": (False, 8), "UInt16": (False, 16), "UInt32": (False, 32), "UInt64": (False, 64)}
+
+
+def _common_type(a: pl.DataType, b: pl.DataType):
+    """The type two columns are compared in: their own when equal; for two integer types of different widths, the wider one when it holds every value of the other; None for any other difference. Polars reads Parquet `string`, `large_string` and `string_view` all as String, so those never differ here."""
+    if a == b:
+        return a
+    ka, kb = _INTEGER_KINDS.get(str(a)), _INTEGER_KINDS.get(str(b))
+    if ka is None or kb is None:
+        return None
+    (signed_a, bits_a), (signed_b, bits_b) = ka, kb
+    if signed_a == signed_b:
+        return a if bits_a > bits_b else b
+    if signed_a and bits_a > bits_b:
+        return a
+    if signed_b and bits_b > bits_a:
+        return b
+    return None
+
+
+def _widen(df: pl.DataFrame, types: dict) -> pl.DataFrame:
+    """Cast the columns whose type differs from their comparison type (a lossless integer widening, see _common_type)."""
+    casts = [pl.col(c).cast(t, strict=True) for c, t in types.items() if c in df.columns and df.schema[c] != t]
+    return df.with_columns(casts) if casts else df
+
+
+def _bucket_count(paths, bucket_rows: int | None) -> int:
+    rows = max(parquet_row_count(p) for p in paths)
+    bucket_rows = bucket_rows or BUCKET_ROWS
+    return max(1, -(-rows // bucket_rows))
+
+
+def _read_bucket(path: Path, columns, k: int, n: int, row_index: bool = False) -> pl.DataFrame:
+    """Read `columns` of the rows whose id falls in hash bucket k of n (with their row number in `_row` when asked)."""
+    lf = pl.scan_parquet(path, row_index_name="_row" if row_index else None)
+    lf = lf.select((["_row"] if row_index else []) + list(columns))
+    if n > 1:
+        lf = lf.filter(pl.col("id").hash(seed=0) % n == k)
+    return lf.collect(engine="streaming")
+
+
+def _in_list(col: str, languages) -> pl.Expr:
+    """True when the language is in the list; a null language is not in it."""
+    return pl.col(col).is_not_null() & pl.col(col).is_in(list(languages))
+
+
+def _paired_files(classifier_dir: Path, lingua_dir: Path, suffix: str, lingua_suffix: str):
+    """Return (classifier file, language detection file or None) pairs, matched by name as the retype mode matches them."""
+    pairs = []
+    for data_type in sorted(p.name for p in classifier_dir.iterdir() if p.is_dir()):
+        for f in sorted((classifier_dir / data_type).glob("*.parquet")):
+            if not f.stem.endswith(suffix):
+                pairs.append((f, None))
+                continue
+            base = f.stem[: -len(suffix)]
+            pairs.append((f, lingua_dir / data_type / f"{base}{lingua_suffix}.parquet"))
+    return pairs
+
+
+def report_file(clf: Path, new_lingua: Path, languages=None, old_lingua: Path | None = None,
+                bucket_rows: int | None = None) -> dict:
+    """Compare one classifier file with its new language detection file (and the older one, if given). Changes nothing on disk."""
+    pf = pq.ParquetFile(clf)
+    res = {
+        "rows": pf.metadata.num_rows,
+        "columns": [(f.name, str(f.type)) for f in pf.schema_arrow],
+        "missing": 0, "missing_examples": [],
+        "diff": {}, "empty_vs_null": {},
+        "outside": None, "lang_changed": None, "moved_in": None, "moved_out": None,
+        "notes": [],
+    }
+    clf_schema = pl.scan_parquet(clf).collect_schema()
+    new_schema = pl.scan_parquet(new_lingua).collect_schema()
+    for name, schema in ((clf.name, clf_schema), (new_lingua.name, new_schema)):
+        if "id" not in schema:
+            raise ValueError(f"no id column in {name}")
+
+    compared, types = [], {}
+    for c in COMPARED_COLUMNS:
+        if c not in clf_schema or c not in new_schema:
+            res["notes"].append(f"{c} not compared (not in both files)")
+        elif _common_type(clf_schema[c], new_schema[c]) is None:
+            res["notes"].append(f"{c} not compared (type {clf_schema[c]} here, {new_schema[c]} in the new file)")
+        else:
+            compared.append(c)
+            types[c] = _common_type(clf_schema[c], new_schema[c])
+            res["diff"][c] = 0
+            if c in TEXT_COLUMNS:
+                res["empty_vs_null"][c] = 0
+
+    want_lang = bool(languages) or old_lingua is not None
+    if want_lang and "lang" not in new_schema:
+        raise ValueError(f"no lang column in {new_lingua.name}")
+    if old_lingua is not None and "lang" not in pl.scan_parquet(old_lingua).collect_schema():
+        raise ValueError(f"no lang column in {old_lingua.name}")
+    if languages:
+        res["outside"] = 0
+    if old_lingua is not None:
+        res["lang_changed"] = 0
+        if languages:
+            res["moved_in"] = res["moved_out"] = 0
+
+    paths = [clf, new_lingua] + ([old_lingua] if old_lingua is not None else [])
+    n = _bucket_count(paths, bucket_rows)
+    multi_rows = 0
+    for k in range(n):
+        c = _widen(_read_bucket(clf, ["id"] + compared, k, n, row_index=True), types)
+        new = _widen(_read_bucket(new_lingua, ["id"] + compared + (["lang"] if want_lang else []), k, n), types)
+
+        missing = c.join(new.select("id"), on="id", how="anti")
+        res["missing"] += len(missing)
+        need = EXAMPLES - len(res["missing_examples"])
+        if need > 0:
+            res["missing_examples"] += missing.sort("_row")["id"].head(need).to_list()
+
+        j = c.join(new, on="id", how="inner", suffix="_new").unique()
+        multi_rows += j.filter(pl.col("_row").is_duplicated())["_row"].n_unique()
+        for col in compared:
+            a, b = pl.col(col), pl.col(f"{col}_new")
+            res["diff"][col] += j.select(a.ne_missing(b).sum()).item()
+            if col in TEXT_COLUMNS:
+                ev = (a.eq_missing("") & b.is_null()) | (a.is_null() & b.eq_missing(""))
+                res["empty_vs_null"][col] += j.select(ev.sum()).item()
+        if languages:
+            res["outside"] += j.select((~_in_list("lang", languages)).sum()).item()
+
+        if old_lingua is not None:
+            old = _read_bucket(old_lingua, ["id", "lang"], k, n).unique()
+            jj = new.select("id", "lang").unique().join(old, on="id", how="inner", suffix="_old")
+            jj = jj.filter(pl.col("lang").ne_missing(pl.col("lang_old")))
+            res["lang_changed"] += len(jj)
+            if languages:
+                in_new, in_old = _in_list("lang", languages), _in_list("lang_old", languages)
+                res["moved_in"] += jj.select((in_new & ~in_old).sum()).item()
+                res["moved_out"] += jj.select((~in_new & in_old).sum()).item()
+
+    if multi_rows:
+        res["notes"].append(f"{multi_rows:,} rows match an id held by several different rows of the new file (each pair compared)")
+    return res
+
+
+def _format_report_line(res: dict) -> str:
+    parts = [f"rows {res['rows']:,}"]
+    ex = f" (e.g. {', '.join(map(str, res['missing_examples']))})" if res["missing_examples"] else ""
+    parts.append(f"ids not in new {res['missing']:,}{ex}")
+    for col in COMPARED_COLUMNS:
+        if col not in res["diff"]:
+            parts.append(f"{col} -")
+        elif col in res["empty_vs_null"]:
+            parts.append(f"{col} {res['diff'][col]:,} (''/null {res['empty_vs_null'][col]:,})")
+        else:
+            parts.append(f"{col} {res['diff'][col]:,}")
+    if res["outside"] is not None:
+        parts.append(f"lang outside list {res['outside']:,}")
+    if res["lang_changed"] is not None:
+        moved = f" (into list {res['moved_in']:,}, out of list {res['moved_out']:,})" if res["moved_in"] is not None else ""
+        parts.append(f"lang changed vs old {res['lang_changed']:,}{moved}")
+    parts += res["notes"]
+    parts.append("columns " + " ".join(f"{name}:{typ}" for name, typ in res["columns"]))
+    return " | ".join(parts)
+
+
+def run_report(args) -> int:
+    languages = [x.strip() for x in args.languages.split(",") if x.strip()] if args.languages else None
+    if not args.classifier_dir.is_dir():
+        print(f"Error: {args.classifier_dir} is not a folder")
+        return 1
+    pairs = _paired_files(args.classifier_dir, args.lingua_dir, args.suffix, args.lingua_suffix)
+    total = {"files": 0, "rows": 0, "missing": 0, "diff": {}, "empty_vs_null": {},
+             "outside": 0, "lang_changed": 0, "moved_in": 0, "moved_out": 0,
+             "no_lingua": 0, "no_old_lingua": 0, "unreadable": 0}
+    for f, lingua_file in pairs:
+        label = f"{f.parent.name}/{f.name}"
+        if lingua_file is None:
+            print(f"{label}: name does not end with '{args.suffix}', not compared")
+            continue
+        if not lingua_file.is_file():
+            print(f"{label}: no language detection file ({lingua_file})")
+            total["no_lingua"] += 1
+            continue
+        old = None
+        if args.old_lingua_dir is not None:
+            old = args.old_lingua_dir / lingua_file.parent.name / lingua_file.name
+            if not old.is_file():
+                total["no_old_lingua"] += 1
+                old_missing, old = old, None
+        try:
+            res = report_file(f, lingua_file, languages, old)
+        except Exception as e:
+            print(f"{label}: could not be compared: {e}")
+            total["unreadable"] += 1
+            continue
+        if args.old_lingua_dir is not None and old is None:
+            res["notes"].append(f"no older language detection file ({old_missing})")
+        print(f"{label}: {_format_report_line(res)}")
+        total["files"] += 1
+        total["rows"] += res["rows"]
+        total["missing"] += res["missing"]
+        for key in ("diff", "empty_vs_null"):
+            for col, v in res[key].items():
+                total[key][col] = total[key].get(col, 0) + v
+        for key in ("outside", "lang_changed", "moved_in", "moved_out"):
+            total[key] += res[key] or 0
+
+    parts = [f"{total['files']} files compared", f"rows {total['rows']:,}", f"ids not in new {total['missing']:,}"]
+    for col in COMPARED_COLUMNS:
+        if col in total["diff"]:
+            sub = f" (''/null {total['empty_vs_null'][col]:,})" if col in total["empty_vs_null"] else ""
+            parts.append(f"{col} {total['diff'][col]:,}{sub}")
+    if languages:
+        parts.append(f"lang outside list {total['outside']:,}")
+    if args.old_lingua_dir is not None:
+        moved = f" (into list {total['moved_in']:,}, out of list {total['moved_out']:,})" if languages else ""
+        parts.append(f"lang changed vs old {total['lang_changed']:,}{moved}")
+    parts.append(f"{total['no_lingua']} without a language detection file")
+    if args.old_lingua_dir is not None:
+        parts.append(f"{total['no_old_lingua']} without an older one")
+    parts.append(f"{total['unreadable']} not comparable")
+    print("TOTAL: " + " | ".join(parts))
+    return 0
+
+
+class RepairRefused(ValueError):
+    """A classifier file whose rows cannot all be matched; nothing is written for it."""
+
+
+def _refuse(reason: str, rows: pl.DataFrame, total: int | None = None) -> RepairRefused:
+    shown = rows.sort("_row").head(EXAMPLES)
+    lines = [f"{len(rows) if total is None else total:,} rows {reason}"]
+    for r in shown.iter_rows(named=True):
+        line = "    row {_row}: id={id!r} author={author!r} subreddit={subreddit!r} retrieved_utc={retrieved_utc!r}".format(**r)
+        if "author_new" in r:
+            line += " | new file: author={author_new!r} subreddit={subreddit_new!r} retrieved_utc={retrieved_utc_new!r}".format(**r)
+        lines.append(line)
+    return RepairRefused("\n".join(lines))
+
+
+def _same_as_new() -> pl.Expr:
+    """True when a classifier row agrees with the new row joined to it (columns suffixed `_new`): same author and subreddit, the classifier file's empty text equal to null, and same retrieved_utc, null equal to null."""
+    def blank_is_null(c):
+        return pl.when(pl.col(c) == "").then(None).otherwise(pl.col(c))
+    return (blank_is_null("author").eq_missing(pl.col("author_new"))
+            & blank_is_null("subreddit").eq_missing(pl.col("subreddit_new"))
+            & pl.col("retrieved_utc").eq_missing(pl.col("retrieved_utc_new")))
+
+
+def reparse_repair_file(clf: Path, new_lingua: Path, out_path: Path, bucket_rows: int | None = None,
+                        batch_rows: int = 1_000_000, compression: str = "zstd") -> dict:
+    """Write a copy of one classifier file with `id`, `author` and `subreddit` taken from the new language detection file. Raises RepairRefused, writing nothing, when a row cannot be matched to exactly one new row."""
+    need = ["id", *COMPARED_COLUMNS]
+    clf_schema = pl.scan_parquet(clf).collect_schema()
+    new_schema = pl.scan_parquet(new_lingua).collect_schema()
+    types = {}
+    for c in need:
+        for name, schema in ((clf.name, clf_schema), (new_lingua.name, new_schema)):
+            if c not in schema:
+                raise ValueError(f"no {c} column in {name}")
+        types[c] = _common_type(clf_schema[c], new_schema[c])
+        if types[c] is None:
+            raise ValueError(f"{c} is {clf_schema[c]} in {clf.name} but {new_schema[c]} in {new_lingua.name}")
+    for c in ("id", *TEXT_COLUMNS):
+        if clf_schema[c] != pl.String:
+            raise ValueError(f"{c} is {clf_schema[c]} in {clf.name}, text expected")
+
+    n = _bucket_count([clf, new_lingua], bucket_rows)
+    changes, unmatched = [], []
+    multi, multi_n, differing, differing_n = [], 0, [], 0
+    for k in range(n):
+        c = _widen(_read_bucket(clf, need, k, n, row_index=True), types)
+        new = _widen(_read_bucket(new_lingua, need, k, n), types)
+        j = c.join(new, on="id", how="inner", suffix="_new").unique()
+        several = j.filter(pl.col("_row").is_duplicated()).unique("_row")
+        multi_n += len(several)
+        multi.append(several.sort("_row").head(EXAMPLES).select("_row", *need))
+        j = j.filter(pl.col("_row").is_unique())
+        # A row whose id is in the new file is accepted only when it agrees with the new row; it never falls through to prefix matching.
+        other = j.filter(~_same_as_new())
+        differing_n += len(other)
+        differing.append(other.sort("_row").head(EXAMPLES))
+        changed = j.filter(pl.col("author").ne_missing(pl.col("author_new"))
+                           | pl.col("subreddit").ne_missing(pl.col("subreddit_new")))
+        changes.append(changed.select("_row", "id", author="author_new", subreddit="subreddit_new"))
+        unmatched.append(c.join(new.select("id"), on="id", how="anti"))
+
+    if multi_n:
+        raise _refuse("have an id held by several different rows of the new file", pl.concat(multi), multi_n)
+    if differing_n:
+        raise _refuse("have their id in the new file with another author, subreddit or retrieval time", pl.concat(differing), differing_n)
+
+    u = pl.concat(unmatched)
+    restored = 0
+    if len(u):
+        cands = []
+        for length in sorted(x for x in u["id"].str.len_chars().unique().to_list() if x):
+            prefixes = u.filter(pl.col("id").str.len_chars() == length)["id"].unique()
+            cands.append(_widen(
+                pl.scan_parquet(new_lingua).select(need)
+                .filter((pl.col("id").str.len_chars() > length) & pl.col("id").str.slice(0, length).is_in(prefixes.implode()))
+                .with_columns(_prefix=pl.col("id").str.slice(0, length))
+                .collect(engine="streaming"), types))
+        cand = pl.concat(cands).unique() if cands else pl.DataFrame(schema={**types, "_prefix": pl.String})
+        m = u.join(cand, left_on="id", right_on="_prefix", how="inner", suffix="_new").filter(_same_as_new())
+        counts = u.join(m.group_by("_row").len(), on="_row", how="left")
+        none = counts.filter(pl.col("len").is_null())
+        if len(none):
+            raise _refuse("are not in the new file and match no longer id there", none)
+        several = counts.filter(pl.col("len") > 1)
+        if len(several):
+            raise _refuse("are not in the new file and match several longer ids there", several)
+
+        taken = m.select("_row", id="id_new", author="author_new", subreddit="subreddit_new")
+        twice = taken.filter(pl.col("id").is_duplicated())
+        if len(twice):
+            raise _refuse("would take the same new id", u.join(twice.select("_row"), on="_row"))
+        held = (pl.scan_parquet(clf, row_index_name="_row").select("_row", *need)
+                .filter(pl.col("id").is_in(taken["id"].implode())).collect(engine="streaming"))
+        if len(held):
+            clash = u.join(taken.join(held.select("id"), on="id").select("_row"), on="_row")
+            raise _refuse("would take a new id another row of the file already holds", clash)
+        changes.append(taken)
+        restored = len(taken)
+
+    changes = pl.concat(changes).sort("_row")
+    rows_col = changes["_row"]
+
+    pf = pq.ParquetFile(clf)
+    schema = pf.schema_arrow
+    replaced = ["id", *TEXT_COLUMNS]
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    temp_path = out_path.with_suffix(".parquet.temp")
+    temp_path.unlink(missing_ok=True)
+    writer = None
+    rows_out = 0
+    try:
+        writer = pq.ParquetWriter(temp_path, schema, compression=compression)
+        for batch in pf.iter_batches(batch_size=batch_rows):
+            table = pa.Table.from_batches([batch], schema=schema)
+            lo = rows_col.search_sorted(rows_out, side="left")
+            hi = rows_col.search_sorted(rows_out + len(table), side="left")
+            if hi > lo:
+                sub = changes.slice(lo, hi - lo).with_columns(_hit=pl.lit(True))
+                df = (pl.from_arrow(table.select(replaced))
+                      .with_row_index("_row", offset=rows_out)
+                      .join(sub, on="_row", how="left", suffix="_new", maintain_order="left"))
+                for name in replaced:
+                    col = df.select(pl.when(pl.col("_hit")).then(pl.col(f"{name}_new")).otherwise(pl.col(name)))
+                    field = schema.field(name)
+                    table = table.set_column(schema.get_field_index(name), field,
+                                             col.to_series().to_arrow().cast(field.type))
+            writer.write_table(table)
+            rows_out += len(table)
+        writer.close()
+        writer = None
+        rows_in = parquet_row_count(clf)
+        if rows_in != rows_out or parquet_row_count(temp_path) != rows_in:
+            raise ValueError(f"Row count mismatch for {clf.name}: {rows_in} in, {rows_out} out")
+        temp_path.rename(out_path)
+    except BaseException:
+        if writer is not None:
+            writer.close()
+        temp_path.unlink(missing_ok=True)
+        raise
+    return {"rows": rows_out, "ids_restored": restored, "rows_changed": len(changes)}
+
+
+def run_repair(args) -> int:
+    if not args.classifier_dir.is_dir():
+        print(f"Error: {args.classifier_dir} is not a folder")
+        return 1
+    if args.output_dir.resolve() == args.classifier_dir.resolve():
+        print("Error: output_dir must differ from classifier_dir (files are never repaired in place).")
+        return 1
+    pairs = _paired_files(args.classifier_dir, args.lingua_dir, args.suffix, args.lingua_suffix)
+    if args.files:
+        wanted = {Path(x).name for x in args.files}
+        unknown = sorted(wanted - {f.name for f, _ in pairs})
+        if unknown:
+            print(f"Error: not in {args.classifier_dir}: {', '.join(unknown)}")
+            return 1
+        pairs = [(f, lf) for f, lf in pairs if f.name in wanted]
+
+    failures = []
+    done = skipped = 0
+    start = time.time()
+    for f, lingua_file in pairs:
+        label = f"{f.parent.name}/{f.name}"
+        out_path = args.output_dir / f.parent.name / f.name
+        if out_path.exists():
+            print(f"  {label}: output exists, skipped")
+            skipped += 1
+            continue
+        if lingua_file is None:
+            print(f"  {label}: does not end with '{args.suffix}', skipping")
+            continue
+        if not lingua_file.is_file():
+            failures.append(label)
+            print(f"  {label}: FAILED — no language detection file ({lingua_file})")
+            continue
+        t0 = time.time()
+        try:
+            st = reparse_repair_file(f, lingua_file, out_path)
+        except Exception as e:
+            failures.append(label)
+            print(f"  {label}: FAILED, nothing written — {e}")
+            continue
+        done += 1
+        print(f"  {label}: {st['rows']:,} rows, {st['ids_restored']:,} ids restored, "
+              f"{st['rows_changed']:,} rows changed, in {time.time() - t0:.1f}s")
+
+    print(f"\nDone in {(time.time() - start) / 60:.1f} min: {done} written, {skipped} already done, {len(failures)} failed")
+    if failures:
+        print("\nFailed files:")
+        for label in failures:
+            print(f"  {label}")
+    return 1 if failures else 0
+
+
+def reparse_main(argv) -> int:
+    ap = argparse.ArgumentParser(prog="repair_classifier_outputs.py", description="Compare classifier outputs with a new language detection run and carry its ids, authors and subreddits into them.")
+    sub = ap.add_subparsers(dest="mode", required=True)
+
+    def common(p):
+        p.add_argument("classifier_dir", type=Path, help="Classifier output folder with <data_type>/ subfolders (e.g. .../output/reddit/go_emotions)")
+
+    def lingua(p):
+        p.add_argument("--lingua-dir", type=Path, required=True, help="New language detection output folder, made from the corrected parse")
+        p.add_argument("--suffix", required=True, help="Classifier file name suffix (e.g. _emotions_en), stripped to find the language detection file")
+        p.add_argument("--lingua-suffix", default="_lingua", help="Language detection file name suffix (default: _lingua)")
+
+    rep = sub.add_parser("reparse-report", help="Print what differs between each classifier file and its new language detection file; changes nothing.")
+    common(rep)
+    lingua(rep)
+    rep.add_argument("--languages", help="Comma-separated languages the classifier supports (e.g. en,de): count the rows whose new lang is outside them")
+    rep.add_argument("--old-lingua-dir", type=Path, help="Older language detection output folder: count the rows whose lang changed")
+
+    rpr = sub.add_parser("reparse-repair", help="Write copies of the classifier files with ids, authors and subreddits from the new language detection files.")
+    common(rpr)
+    rpr.add_argument("output_dir", type=Path, help="Destination folder; <data_type>/ structure is mirrored. Must differ from classifier_dir.")
+    rpr.add_argument("files", nargs="*", help="Classifier file names to repair (default: every file of the folder)")
+    lingua(rpr)
+
+    args = ap.parse_args(argv)
+    return run_report(args) if args.mode == "reparse-report" else run_repair(args)
+
+
 if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] in REPARSE_MODES:
+        sys.exit(reparse_main(sys.argv[1:]))
     sys.exit(main())

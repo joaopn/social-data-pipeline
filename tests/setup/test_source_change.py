@@ -302,6 +302,19 @@ def test_a_folder_of_another_source_is_refused_and_the_sources_own_are_not(tmp_p
     assert _written(root, "forum") == before
 
 
+def test_two_fields_sharing_a_last_part_with_different_types_stop_the_reconfigure(tmp_path, monkeypatch):
+    """Bug class: two fields that need different types (one typed by hand under its dotted name, which the parse stage never looks up) written under one key, so one of them is silently stored as the other's type."""
+    root = _project(tmp_path / "project")
+    _add(monkeypatch, root, HW_NONE, **FORUM)
+    platform = root / "config/sources/forum/platform.yaml"
+    platform.write_text(platform.read_text().replace("field_types:\n", "field_types:\n  stats.score: float\n", 1))
+    before = _files(root, "forum")
+
+    with pytest.raises(sdp.ActionError, match="'score' and 'stats.score'"):
+        sdp.do_source_configure(name="forum", profiles=FORUM["profiles"], fields={"posts": ["id", "score"], "replies": ["stats.score"]})
+    assert _files(root, "forum") == before
+
+
 def test_add_classifiers_refuses_what_the_terminal_does_not_ask(tmp_path, monkeypatch):
     """Bug class: classifier answers accepted for a source whose profiles do not ask them (the terminal writes nothing for a source without lingua or ml), or Reddit's fixed text columns overridden."""
     root = _project(tmp_path / "project")

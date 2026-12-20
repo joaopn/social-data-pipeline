@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 import sdp
+from social_data_pipeline.core.config import validate_platform_types
 from social_data_pipeline.setup import classifiers, reddit, source, utils
 
 REPO = Path(sdp.__file__).resolve().parent
@@ -286,6 +287,17 @@ def test_an_answer_the_terminal_would_not_take_or_ask_is_refused(deployment, ext
     _refused(_minimal(**extra), match)
 
     assert not (deployment / "config" / "sources" / "fresh").exists()
+
+
+def test_a_field_outside_the_generic_types_is_given_text_and_parse_accepts_the_config(deployment, capsys):
+    """Bug class: a selected field the generic types do not name (`user.name`) written without a type, so the parse stage refuses the new source at its first run."""
+    assert sdp.do_source_add(**_minimal(fields={"posts": ["id", "score", "user.name", "body"]})) == 0
+
+    config = utils.load_source_config("fresh")
+    assert config["field_types"]["name"] == "text" and config["field_types"]["body"] == "text" and config["field_types"]["score"] == "integer"
+    validate_platform_types(config, config["data_types"], "fresh")
+    out = capsys.readouterr().out
+    assert out.count("Given the type text: user.name, body (change it in the source's platform.yaml before the first parse)") == 1
 
 
 def test_without_a_database_setup_nothing_is_written(tmp_path, monkeypatch):

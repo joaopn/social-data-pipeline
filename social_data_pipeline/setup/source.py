@@ -7,6 +7,7 @@ override files.
 Each source is independent and self-contained.
 """
 
+import re
 import sys
 
 try:
@@ -24,7 +25,9 @@ from social_data_pipeline.setup.utils import (
     print_pipeline_commands, update_env_file,
     detect_compression_from_glob, derive_file_patterns,
     get_source_profiles, is_source_folder_name,
+    check_platform_yaml,
 )
+from social_data_pipeline.core.config import ConfigurationError, parse_field_type
 from social_data_pipeline.setup.classifiers import (
     run_questionnaire as run_classifier_questionnaire,
     generate_lingua_user_yaml,
@@ -45,6 +48,70 @@ def compute_defaults(hw, profiles):
     d["pg_prefer_lingua"] = "lingua" in profiles
     d["sr_prefer_lingua"] = "lingua" in profiles
     return d
+
+
+# The field types a new source of your own files starts from; a selected field none of them types is given text (`type_custom_fields`).
+GENERIC_FIELD_TYPES = {
+    # Common field types — add or modify as needed
+    "dataset": "text",
+    "id": "text",
+    "created_at": "integer",
+    "timestamp": "integer",
+    "text": "text",
+    "content": "text",
+    "author": "text",
+    "title": "text",
+    "url": "text",
+    "score": "integer",
+    "count": "integer",
+    # Lingua language detection fields (added by lingua profile)
+    "lang": ["varchar", 2],
+    "lang_prob": "float",
+    "lang2": ["varchar", 2],
+    "lang2_prob": "float",
+    "lang_chars": "integer",
+}
+
+# The field types as they are typed at the Hugging Face questionnaire's "enter custom type".
+FIELD_TYPE_TEXT_FORMS = "integer, bigint, float, boolean, text, char(N) or varchar(N) with N a positive whole number"
+
+
+def field_type_from_text(text):
+    """The field_types entry for a type as typed: one of the five plain names as it is, `char(N)` or `varchar(N)` as the list [name, N]. Raises ValueError for anything else."""
+    match = re.fullmatch(r"(char|varchar)\(([1-9][0-9]*)\)", text) if isinstance(text, str) else None
+    type_def = [match.group(1), int(match.group(2))] if match else text
+    parse_field_type(type_def)
+    return type_def
+
+
+def type_custom_fields(custom_fields, field_types):
+    """Give every selected field of a source of your own files a type, written under the key the parse stage looks it up by (the last part of a dotted name).
+
+    A field's type is the one `field_types` holds under its full name, else under that key, else text. Returns (the field types to write, the fields given text). Raises ValueError naming both fields when two fields share a key but need different types."""
+    typed = dict(field_types)
+    needed = {}
+    given_text = []
+    for fields in custom_fields.values():
+        for field in fields:
+            key = field.split(".")[-1]
+            if field in field_types:
+                type_def = field_types[field]
+            elif key in field_types:
+                type_def = field_types[key]
+            else:
+                type_def = "text"
+                if field not in given_text:
+                    given_text.append(field)
+            if key in needed and needed[key][1] != type_def:
+                raise ValueError(f"the fields '{needed[key][0]}' and '{field}' both take their type from '{key}' (the last part of a dotted name) but need different types ({needed[key][1]} and {type_def}): select only one of them, or give them one type in the source's platform.yaml")
+            needed.setdefault(key, (field, type_def))
+            typed[key] = type_def
+    return typed, given_text
+
+
+def given_text_line(given_text):
+    """The one line that says which fields were given the type text."""
+    return f"  Given the type text: {', '.join(given_text)} (change it in the source's platform.yaml before the first parse)"
 
 
 # ============================================================================
@@ -140,11 +207,19 @@ def _run_hf_config_grouping(hf_defaults):
                 selected_set.add(f["name"])
                 group_field_types[f["name"]] = "text"
             elif choice == "enter custom type":
-                custom_type = ask(f"    SQL type for '{f['name']}'", tag=f"hf_custom_type_{f['name']}")
-                if custom_type:
+                while True:
+                    custom_type = ask(f"    Field type for '{f['name']}'", tag=f"hf_custom_type_{f['name']}")
+                    if not custom_type:
+                        break
+                    try:
+                        type_def = field_type_from_text(custom_type)
+                    except ValueError:
+                        print(f"    Not a field type. Enter one of: {FIELD_TYPE_TEXT_FORMS}")
+                        continue
                     selected.append(f["name"])
                     selected_set.add(f["name"])
-                    group_field_types[f["name"]] = custom_type
+                    group_field_types[f["name"]] = type_def
+                    break
 
         all_selected_fields[dt_name] = selected
 
@@ -548,9 +623,14 @@ def run_questionnaire(hw, source_name, db_setup, hf_defaults=None):
                         break
                     print(f"    Error: at least one field is required for '{dt}'.")
                 settings["custom_fields"][dt] = fields
-            # Field types are not asked: on a reconfigure, the ones in platform.yaml (refined there by hand) are kept.
-            if existing.get("custom_field_types"):
-                settings["custom_field_types"] = existing["custom_field_types"]
+            # Field types are not asked: on a reconfigure, the ones in platform.yaml (refined there by hand) are kept, else the generic ones; a field neither types is given text.
+            try:
+                settings["custom_field_types"], given_text = type_custom_fields(settings["custom_fields"], existing.get("custom_field_types") or GENERIC_FIELD_TYPES)
+            except ValueError as e:
+                print(f"    Error: {e}")
+                sys.exit(1)
+            if given_text:
+                print(given_text_line(given_text))
 
         if has_mongo:
             print()
@@ -720,7 +800,7 @@ def generate_platform_yaml(settings):
     if settings.get("sr_buckets") is not None:
         config["sr_buckets"] = settings["sr_buckets"]
 
-    # Field types: use HF-derived types if available, otherwise generic defaults.
+    # Field types: the ones setup gave the fields (HF-derived, or typed by `type_custom_fields`), otherwise the generic ones.
     # `dataset` is always present (the custom parser prepends it as a per-dump
     # lineage column), so emit a type for it in both branches.
     if settings.get("custom_field_types"):
@@ -735,26 +815,7 @@ def generate_platform_yaml(settings):
             "lang_chars": "integer",
         })
     else:
-        field_types = {
-            # Common field types — add or modify as needed
-            "dataset": "text",
-            "id": "text",
-            "created_at": "integer",
-            "timestamp": "integer",
-            "text": "text",
-            "content": "text",
-            "author": "text",
-            "title": "text",
-            "url": "text",
-            "score": "integer",
-            "count": "integer",
-            # Lingua language detection fields (added by lingua profile)
-            "lang": ["varchar", 2],
-            "lang_prob": "float",
-            "lang2": ["varchar", 2],
-            "lang2_prob": "float",
-            "lang_chars": "integer",
-        }
+        field_types = dict(GENERIC_FIELD_TYPES)
     config["field_types"] = field_types
 
     # Fields are populated either by the HF metadata flow or by the per-data-type
@@ -775,7 +836,10 @@ def generate_platform_yaml(settings):
     # mismatch and SR silently drops the column from the table.
     config["mandatory_fields"] = ["dataset"]
 
-    return yaml.dump(config, default_flow_style=False, sort_keys=False)
+    content = yaml.dump(config, default_flow_style=False, sort_keys=False)
+    # The last check: never write a config the parse stage would refuse.
+    check_platform_yaml(content, settings["source_name"])
+    return content
 
 
 def generate_reddit_platform_yaml(settings):
@@ -798,7 +862,10 @@ def generate_reddit_platform_yaml(settings):
     }
     if settings.get("sr_buckets") is not None:
         base_config["sr_buckets"] = settings["sr_buckets"]
-    return yaml.dump(base_config, default_flow_style=False, sort_keys=False)
+    content = yaml.dump(base_config, default_flow_style=False, sort_keys=False)
+    # The last check: never write a config the parse stage would refuse.
+    check_platform_yaml(content, settings["source_name"])
+    return content
 
 
 def generate_parse_yaml(settings):
@@ -1076,17 +1143,21 @@ def main(source_name=None, hf_dataset_id=None):
     source_config_dir = CONFIG_DIR / "sources" / source_name
     files_to_write = []
 
-    # Platform config
-    if settings["platform"] == "reddit":
-        files_to_write.append((
-            source_config_dir / "platform.yaml",
-            generate_reddit_platform_yaml(settings),
-        ))
-    elif settings["platform"].startswith("custom/"):
-        files_to_write.append((
-            source_config_dir / "platform.yaml",
-            generate_platform_yaml(settings),
-        ))
+    # Platform config (refused, before anything is written, when the parse stage would refuse it)
+    try:
+        if settings["platform"] == "reddit":
+            files_to_write.append((
+                source_config_dir / "platform.yaml",
+                generate_reddit_platform_yaml(settings),
+            ))
+        elif settings["platform"].startswith("custom/"):
+            files_to_write.append((
+                source_config_dir / "platform.yaml",
+                generate_platform_yaml(settings),
+            ))
+    except ConfigurationError as e:
+        print(f"\n  Error: {e}\n")
+        sys.exit(1)
 
     # Profile override files
     if "parse" in profiles:

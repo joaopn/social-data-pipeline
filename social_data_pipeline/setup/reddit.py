@@ -16,8 +16,9 @@ from social_data_pipeline.setup.utils import (
     ROOT, CONFIG_DIR,
     ask, ask_bool, ask_list, ask_multi_select,
     section_header, print_pipeline_commands,
-    get_source_profiles,
+    get_source_profiles, check_platform_yaml,
 )
+from social_data_pipeline.core.config import ConfigurationError
 
 
 # ============================================================================
@@ -170,7 +171,7 @@ def apply_overrides_to_platform_yaml(source_name, override_yaml):
     """Apply Reddit overrides directly into config/sources/<name>/platform.yaml.
 
     Instead of writing a separate user.yaml, deep-merges overrides into the
-    existing platform.yaml in the source directory.
+    existing platform.yaml in the source directory. Raises ConfigurationError, and writes nothing, when the parse stage would refuse the result.
     """
     source_platform_path = CONFIG_DIR / "sources" / source_name / "platform.yaml"
     if not source_platform_path.exists():
@@ -186,7 +187,9 @@ def apply_overrides_to_platform_yaml(source_name, override_yaml):
         else:
             base[key] = value
 
-    source_platform_path.write_text(yaml.dump(base, default_flow_style=False, sort_keys=False))
+    content = yaml.dump(base, default_flow_style=False, sort_keys=False)
+    check_platform_yaml(content, source_name)
+    source_platform_path.write_text(content)
 
 
 def main(source_name):
@@ -224,7 +227,11 @@ def main(source_name):
         sys.exit(0)
 
     print()
-    apply_overrides_to_platform_yaml(source_name, reddit_yaml)
+    try:
+        apply_overrides_to_platform_yaml(source_name, reddit_yaml)
+    except ConfigurationError as e:
+        print(f"  Error: {e}\n")
+        sys.exit(1)
     print(f"  Updated:   config/sources/{source_name}/platform.yaml")
 
     print("\n  Done! Reddit platform configuration has been updated.")

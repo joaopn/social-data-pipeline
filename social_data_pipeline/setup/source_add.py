@@ -9,6 +9,7 @@ A Hugging Face dataset (`hf_dataset`) comes with `hf_groups`, the answers of the
 
 import os
 
+from social_data_pipeline.core.config import ConfigurationError
 from social_data_pipeline.setup import classifiers, reddit, source, utils
 
 REDDIT_DATA_TYPES = ["submissions", "comments"]
@@ -258,7 +259,11 @@ def _hf_grouping(answers, settings):
         if excluded:
             excluded_by_type[data_type] = excluded
         for field in group["fields"]:
-            fname, ftype = field["name"], field["sql_type"]
+            fname = field["name"]
+            try:
+                ftype = source.field_type_from_text(field["sql_type"])
+            except ValueError:
+                raise Refused(f"the type of the field '{fname}' is not a field type: use one of {source.FIELD_TYPE_TEXT_FORMS}") from None
             if fname in field_types and field_types[fname] != ftype:
                 print(f"    Warning: type conflict for '{fname}': {field_types[fname]} vs {ftype} (keeping first)")
             else:
@@ -318,9 +323,13 @@ def _custom_files(answers, settings, data_types, existing):
         if not chosen:
             raise Refused("at least one field is required for every data type")
         settings["custom_fields"][dt] = _list_items("fields", chosen)
-    # Field types are not asked: on a reconfigure the source's current ones are kept, as the terminal keeps them.
-    if existing.get("custom_field_types"):
-        settings["custom_field_types"] = existing["custom_field_types"]
+    # Field types are not asked: on a reconfigure the source's current ones are kept, else the generic ones, and a field neither types is given text, as the terminal does.
+    try:
+        settings["custom_field_types"], given_text = source.type_custom_fields(settings["custom_fields"], existing.get("custom_field_types") or source.GENERIC_FIELD_TYPES)
+    except ValueError as e:
+        raise Refused(str(e)) from None
+    if given_text:
+        print(source.given_text_line(given_text))
 
 
 def _custom_databases(answers, settings, name, data_types, has_postgres, has_mongo, has_starrocks, existing):
@@ -477,7 +486,11 @@ def files_to_write(settings):
     profiles = settings["profiles"]
     folder = utils.CONFIG_DIR / "sources" / settings["source_name"]
     generate = source.generate_reddit_platform_yaml if settings["platform"] == "reddit" else source.generate_platform_yaml
-    files = [(folder / "platform.yaml", generate(settings))]
+    try:
+        files = [(folder / "platform.yaml", generate(settings))]
+    except ConfigurationError as e:
+        # The last check of the generators: a config the parse stage would refuse is not written.
+        raise Refused(str(e)) from None
     for profile, filename, generator in (
         ("parse", "parse.yaml", source.generate_parse_yaml),
         ("postgres_ingest", "postgres.yaml", source.generate_postgres_yaml),
@@ -536,7 +549,10 @@ def add_source(answers, hw=None):
         utils.update_env_file({"HF_TOKEN": classifier_settings["hf_token"]})
         print("  Updated:   .env (HF_TOKEN)")
     if reddit_yaml is not None:
-        reddit.apply_overrides_to_platform_yaml(name, reddit_yaml)
+        try:
+            reddit.apply_overrides_to_platform_yaml(name, reddit_yaml)
+        except ConfigurationError as e:
+            raise Refused(str(e)) from None
         print(f"  Updated:   config/sources/{name}/platform.yaml (Reddit fields and indexes, as source configure does)")
     print_folders(folders)
     print(f"\n  Done! Source '{name}' has been configured.", flush=True)

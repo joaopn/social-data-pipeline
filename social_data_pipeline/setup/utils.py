@@ -289,6 +289,14 @@ def load_source_config(source_name):
     return config
 
 
+def check_platform_yaml(content, source_name):
+    """Refuse the text of a source's platform.yaml that the parse stage would refuse, before it is written: `validate_platform_types` for every data type the text names. Raises ConfigurationError with that check's message."""
+    from social_data_pipeline.core.config import validate_platform_types
+
+    config = yaml.safe_load(content) or {}
+    validate_platform_types(config, config.get("data_types") or [], source_name)
+
+
 # Map override filenames to profile names: a profile is set up for a source exactly when its file exists.
 SOURCE_PROFILE_FILES = {
     "parse.yaml": "parse",

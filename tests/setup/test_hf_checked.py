@@ -170,7 +170,7 @@ def test_a_hugging_face_add_writes_the_terminals_files_for_the_same_grouping(tmp
         # Schema A: every config, the suggested name, the fields id and lang, embedding cast to text.
         ("Select", ""), ("Data type name", ""), ("Select", "1,3"), ("Choice", "2"),
         # Schema B: the config, named people, every field, avatar as a custom type.
-        ("Select", ""), ("Data type name", "people"), ("Select", ""), ("Choice", "3"), ("SQL type for 'avatar'", "bigint"),
+        ("Select", ""), ("Data type name", "people"), ("Select", ""), ("Choice", "3"), ("Field type for 'avatar'", "bigint"),
         ("Dumps directory", "./data/dumps/bsky"), ("Extracted directory", "./data/extracted/bsky"), ("Parsed directory", "./data/parsed/bsky"), ("Output directory", "./data/output/bsky"),
         ("Choice", "parquet"), ("row-group", ""),
         ("Select", "1,4,6"),
@@ -218,6 +218,7 @@ def test_a_hugging_face_add_writes_the_terminals_files_for_the_same_grouping(tmp
     ({"hf_groups": [{**HF_GROUPS[0], "fields": []}, HF_GROUPS[1]]}, "at least one field"),
     ({"hf_groups": [{**HF_GROUPS[0], "excluded": ["lang"]}, HF_GROUPS[1]]}, "both chosen and left out"),
     ({"data_types": ["people", "posts"]}, "names of the Hugging Face groups"),
+    ({"hf_groups": [{**HF_GROUPS[0], "fields": [{"name": "id", "sql_type": "jsonb"}]}, HF_GROUPS[1]]}, "the type of the field 'id' is not a field type: use one of integer, bigint, float, boolean, text, char(N) or varchar(N)"),
 ])
 def test_a_grouping_the_terminal_cannot_make_is_refused_before_anything_is_written(tmp_path, monkeypatch, change, line):
     """Bug class: a Hugging Face add with answers the terminal's grouping never produces (a custom question it does not ask, a group without configs or fields, a config in two data types, a field both kept and excluded, data types out of the groups' order) written as a config the pipeline then misreads."""
@@ -230,6 +231,23 @@ def test_a_grouping_the_terminal_cannot_make_is_refused_before_anything_is_writt
 
     assert line in exc.value.message
     assert not (root / "config" / "sources" / "bsky").exists()
+
+
+def test_a_custom_type_is_stored_in_the_configs_form_and_one_that_is_not_a_field_type_is_asked_again(monkeypatch, capsys):
+    """Bug class: the text typed at "enter custom type" stored as it is (`varchar(255)`, `jsonb`), which the parse stage refuses at the source's first run."""
+    hf_defaults = {
+        "schema_groups": [{"configs": [{"name": "default", "num_rows": 3}], "field_names": ["id", "tags"]}],
+        "fields_by_group": [[{"name": "id", "sql_type": "text", "mappable": True, "hf_type": "string"}, {"name": "tags", "sql_type": None, "mappable": False, "hf_type": "sequence<string>"}]],
+        "field_types_by_group": [{"id": "text"}],
+    }
+    script = Script([("Select", ""), ("Data type name", ""), ("Select", ""), ("Choice", "3"), ("Field type for 'tags'", "jsonb"), ("Field type for 'tags'", "varchar(255)")])
+    monkeypatch.setattr("builtins.input", script)
+
+    _, _, fields, field_types, _ = source._run_hf_config_grouping(hf_defaults)
+
+    assert script.steps == []
+    assert fields == {"default": ["id", "tags"]} and field_types == {"id": "text", "tags": ["varchar", 255]}
+    assert "Not a field type. Enter one of: integer, bigint, float, boolean, text, char(N) or varchar(N)" in capsys.readouterr().out
 
 
 # ── the download ────────────────────────────────────────────────────────────

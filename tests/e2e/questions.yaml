@@ -726,7 +726,7 @@ mcp_write_files:
 # hf_data_type_name_{gi}:    Name for the SDP data type
 # hf_select_fields_{gi}:     Multi-select fields from mappable fields
 # hf_unmappable_{field_name}: Action for unmappable field (skip/cast/custom)
-# hf_custom_type_{field_name}: SQL type for unmappable field (if "enter custom type")
+# hf_custom_type_{field_name}: Field type for unmappable field (if "enter custom type"), e.g. text or varchar(255)
 
 # ===========================================================================
 # sdp webui setup / unsetup

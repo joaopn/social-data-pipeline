@@ -3,6 +3,7 @@
 import pytest
 import yaml
 
+from social_data_pipeline.core.config import ConfigurationError
 from social_data_pipeline.setup.classifiers import generate_ml_user_yaml
 from social_data_pipeline.setup.source import (
     carry_over_unprompted,
@@ -43,24 +44,21 @@ class TestGeneratePlatformYaml:
     def test_writes_fields_when_provided(self):
         """Happy path: explicit fields land in the generated YAML."""
         settings = _base_settings(
-            custom_fields={"events": ["timestamp", "user.name", "score"]}
+            custom_fields={"events": ["timestamp", "user.author", "score"]}
         )
         config = yaml.safe_load(generate_platform_yaml(settings))
-        assert config["fields"]["events"] == ["timestamp", "user.name", "score"]
+        assert config["fields"]["events"] == ["timestamp", "user.author", "score"]
 
-    def test_raises_when_no_fields(self):
-        """Regression: empty/missing fields used to silently produce an
-        empty fields list, breaking parse with "No fields configured for
-        data type". Now the generator refuses.
-        """
-        settings = _base_settings()  # no custom_fields
-        with pytest.raises(ValueError, match="No fields configured"):
+    def test_refuses_a_field_without_a_type(self):
+        """Bug class: a platform.yaml written that the parse stage refuses at its first run (a selected field with no entry in field_types)."""
+        settings = _base_settings(custom_fields={"events": ["id", "user.name"]})
+        with pytest.raises(ConfigurationError, match="'user.name' of events has no type"):
             generate_platform_yaml(settings)
 
-    def test_raises_when_fields_dict_empty(self):
-        """Defensive: a dict with no entries is also rejected."""
-        settings = _base_settings(custom_fields={})
-        with pytest.raises(ValueError, match="No fields configured"):
+    def test_refuses_a_type_that_is_not_a_field_type(self):
+        """Bug class: a type the parse stage does not know (an SQL name typed at setup) written, which parse refuses at its first run."""
+        settings = _base_settings(custom_fields={"events": ["id"]}, custom_field_types={"id": "jsonb"})
+        with pytest.raises(ConfigurationError, match="field_types.id is 'jsonb'"):
             generate_platform_yaml(settings)
 
 
@@ -441,7 +439,7 @@ class TestGeneratePlatformYamlConditionalWrites:
     """
 
     def _custom(self, **overrides):
-        s = _base_settings(custom_fields={"events": ["a", "b"]})
+        s = _base_settings(custom_fields={"events": ["id", "text"]})
         s.update(overrides)
         return s
 
@@ -667,7 +665,7 @@ class TestUnpromptedCarryOver:
             "custom_ml_indexes": {"events_lingua": ["lang"]},
             "custom_sr_ml_indexes": {"events_lingua": ["lang"]},
         }
-        settings = carry_over_unprompted(existing, _base_settings(custom_fields={"events": ["a"]}))
+        settings = carry_over_unprompted(existing, _base_settings(custom_fields={"events": ["id"]}))
         config = yaml.safe_load(generate_platform_yaml(settings))
         assert config["ml_indexes"] == {"events_lingua": ["lang"]}
         assert config["sr_ml_indexes"] == {"events_lingua": ["lang"]}

@@ -12,6 +12,7 @@ The web UI reaches these through the broker (`sdp.do_source_configure`, `sdp.do_
 import contextlib
 import io
 
+from social_data_pipeline.core.config import ConfigurationError
 from social_data_pipeline.setup import classifiers, reddit, source, source_add, utils
 from social_data_pipeline.setup.source_add import CLASSIFIER_CUSTOM, CSV_DELIMITERS, LINGUA_ONLY, ML_ONLY, REDDIT_KINDS, STAGES, Refused
 
@@ -63,7 +64,10 @@ def configure_source(answers, hw=None):
     utils.remove_unwritten_profile_files(folder, [path for path, _ in files])
     _token(classifier_settings)
     if reddit_yaml is not None:
-        reddit.apply_overrides_to_platform_yaml(name, reddit_yaml)
+        try:
+            reddit.apply_overrides_to_platform_yaml(name, reddit_yaml)
+        except ConfigurationError as e:
+            raise Refused(str(e)) from None
         print(f"  Updated:   config/sources/{name}/platform.yaml (Reddit schema, fields and indexes, as source configure reddit does)")
     source_add.print_folders(folders)
     print(f"\n  Done! Source '{name}' has been configured.", flush=True)

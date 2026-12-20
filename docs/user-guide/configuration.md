@@ -544,10 +544,10 @@ sr_indexes: {}             # Per-data-type index fields (set via platform config
 | **database.port** | MySQL protocol port inside the Docker network. The compose file sets it to 9030 through `STARROCKS_PORT`; the `.env` value of `STARROCKS_PORT` is the port published on the host. | `9030` |
 | **database.user** | StarRocks user. Overridden by `STARROCKS_ROOT_PASSWORD` for auth. | `root` |
 | **processing.data_types** | Data types to process. Set via source config. | `[]` |
-| **processing.check_duplicates** | Enable `merge_condition` for conditional upsert (keeps row with higher `upsert_order_field`). | `true` |
+| **processing.check_duplicates** | Enable `merge_condition` for conditional upsert (keeps the row with the higher `upsert_order_field`; the exact rules are in [Repeated ids in StarRocks](databases.md#repeated-ids-in-starrocks)). With an `upsert_order_field` set, that field must be one of the data type's columns, or every file of the data type fails. | `true` |
 | **processing.create_indexes** | Create indexes after ingestion completes. | `true` |
 | **processing.index_poll_interval** | Seconds between `SHOW ALTER TABLE COLUMN` polls while waiting for an index build to finish. | `10` |
-| **processing.prefer_lingua** | If `true`, ingest only the lingua-enriched files; if `false`, the original parsed files. Strict either/or with no fallback: with `true` and no lingua output, ingest finds zero files. | `true` |
+| **processing.prefer_lingua** | If `true`, ingest only the lingua-enriched files; if `false`, the original parsed files. Strict either/or with no fallback: with `true` and no lingua output, ingest finds zero files, and a lingua config that cannot be read stops the run. It must be set (the shipped config sets it); `sr_ml` reads it from here too. | `true` |
 | **processing.watch_interval** | Poll for new files every N minutes (`0` = run once). | `0` |
 | **sr_indexes** | Index fields per data type. Plain list = bitmap, or `{bitmap: [...], bloomfilter: [...]}`. Falls back to `indexes` from platform config, which is read list-only since postgres_ingest shares it. See [Choosing a StarRocks Index Type](databases.md#choosing-a-starrocks-index-type). | `{}` |
 
@@ -583,7 +583,7 @@ sr_ml_indexes: {}          # Per classifier table, e.g. {comments_lingua: [lang]
 | **database.port** | MySQL protocol port inside the Docker network. The compose file sets it to 9030 through `STARROCKS_PORT`; the `.env` value of `STARROCKS_PORT` is the port published on the host. | `9030` |
 | **database.user** | StarRocks user. Overridden by `STARROCKS_ROOT_PASSWORD` for auth. | `root` |
 | **processing.data_types** | Data types to process. Set via source config. | `[]` |
-| **processing.check_duplicates** | Enable `merge_condition` for conditional upsert (keeps row with higher `upsert_order_field`). | `true` |
+| **processing.check_duplicates** | Enable `merge_condition` for conditional upsert (keeps the row with the higher `upsert_order_field`; see [Repeated ids in StarRocks](databases.md#repeated-ids-in-starrocks)). A classifier table without that column keeps the row loaded last, and the run says so. | `true` |
 | **processing.parallel_ingestion** | Process submissions and comments concurrently. | `true` |
 | **processing.type_inference_rows** | Number of CSV rows to sample for column type inference. | `1000` |
 | **processing.create_indexes** | Create indexes on classifier tables after ingestion completes. | `true` |
@@ -593,7 +593,7 @@ sr_ml_indexes: {}          # Per classifier table, e.g. {comments_lingua: [lang]
 
 Only tables that ingested at least one file in the current run are indexed; tables build in parallel (capped at 8), fields within a table serially. Use `python sdp.py db create-indexes` to add indexes to tables that are already fully ingested.
 
-Classifier tables (e.g., `submissions_lingua`, `comments_toxicity_en`) are created in the same database as base tables. Schema is auto-inferred from Parquet metadata or CSV sampling. `prefer_lingua` is read from the `sr_ingest` profile config.
+Classifier tables (e.g., `submissions_lingua`, `comments_toxicity_en`) are created in the same database as base tables. Schema is auto-inferred from Parquet metadata or CSV sampling. `prefer_lingua` is read from the `sr_ingest` profile config; `sr_ml` stops when that config cannot be read or does not set it, and when the source's ml config (or, with `prefer_lingua: false`, its lingua config) cannot be read.
 
 `sr_ml` resolves classifier runs (name, suffix, `data_types` scope) from the source's ml/lingua profile config, the same way `postgres_ml` does. `config/sr_ml/services.yaml` (and the per-source `config/sources/<name>/sr_ml.yaml`) holds optional ingestion-only overrides — see *Ingestion Overrides* under PostgreSQL ML above for the schema.
 
@@ -627,11 +627,11 @@ Each source has a `platform.yaml` in `config/sources/<name>/` that defines the p
 | `sr_indexes` | Index fields per data type (used by sr_ingest). Plain list = bitmap, or `{bitmap: [...], bloomfilter: [...]}`. Falls back to `indexes` (read list-only). |
 | `sr_ml_indexes` | Index fields per classifier table (used by sr_ml). Keyed by data type + classifier suffix. Same shapes as `sr_indexes`. No fallback. |
 | `sr_buckets` | StarRocks buckets (tablets) per table: one number for every table, or a `{data_type: N}` mapping. Asked during `source add` only when the source uses `sr_ingest`; when absent, StarRocks picks the bucket count. |
-| `field_types` | The type of each field, by name: `integer` (32-bit), `bigint`, `float` (32-bit), `boolean`, `text`, `['char', N]` or `['varchar', N]`. Every column parse writes (`mandatory_fields` plus the data type's `fields`, a dotted field under its last segment) needs one; parse refuses the source otherwise, and refuses any other type. See [How parse checks every row](parsing.md#how-parse-checks-every-row). |
+| `field_types` | The type of each field, by name: `integer` (32-bit), `bigint`, `float` (32-bit), `boolean`, `text`, `['char', N]` or `['varchar', N]`. Every column parse writes (`mandatory_fields` plus the data type's `fields`, a dotted field under its last segment) needs one; parse refuses the source otherwise, and refuses any other type. `sr_ingest` and `sr_ml` stop as well on a type name they do not know, and `sr_ingest` on a column without a type. See [How parse checks every row](parsing.md#how-parse-checks-every-row). |
 | `fields` | Fields to extract per data type. |
 | `mandatory_fields` | Columns placed before `fields` in every data type (NOT NULL in PostgreSQL, kept as key columns in classifier outputs). Reddit: `dataset`, `id`; custom platforms: `dataset`, which setup always writes. |
 | `primary_key` | Column unique per row. PostgreSQL makes it the primary key and upserts on it; StarRocks uses a Primary Key table. When absent, PostgreSQL appends without deduplication and StarRocks uses a Duplicate Key table. Reddit: `id`; custom platforms: optional, asked during `source add`. |
-| `upsert_order_field` | When an ingested row has the same primary key as a stored one, the row with the higher value in this column is kept. Reddit: `retrieved_utc`; optional. |
+| `upsert_order_field` | When an ingested row has the same primary key as a stored one, the row with the higher value in this column is kept (StarRocks: see [Repeated ids in StarRocks](databases.md#repeated-ids-in-starrocks)). With `check_duplicates: true`, `sr_ingest` needs it among the data type's columns. Reddit: `retrieved_utc`; optional. |
 | `state_field` | Column whose value, after the data type's `prefix`, gives the dump's file id; postgres_ingest and sr_ingest use it to rebuild the list of ingested files from the database when their state lists no ingested files. Reddit: `dataset`. |
 | `paths` | Optional per-source data paths (overrides global `DUMPS_PATH`, etc.). |
 

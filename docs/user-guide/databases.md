@@ -66,7 +66,7 @@ python sdp.py source error-logs         # Show error details for failed datasets
 
 Run them in this order:
 
-1. **`lingua` before `postgres_ingest` / `sr_ingest`**, when `prefer_lingua: true` (the default). These profiles then read only the lingua output folder; if lingua has not run, they find no files to load. With `prefer_lingua: false` they read the original parsed files, and the lingua columns go to a separate table through `postgres_ml` / `sr_ml`.
+1. **`lingua` before `postgres_ingest` / `sr_ingest`**, when `prefer_lingua: true` (the default). These profiles then read only the lingua output folder; if lingua has not run, they find no files to load. With `prefer_lingua: false` they read the original parsed files, and the lingua columns go to a separate table through `postgres_ml` / `sr_ml`. With `true`, `sr_ingest` stops with an error when the source's lingua config cannot be read (see [When a StarRocks load stops](#when-a-starrocks-load-stops)).
 2. **`postgres_ml` after `postgres_ingest`**, and **`sr_ml` after `sr_ingest`**. `postgres_ml` adds a foreign key to the main table by default (`use_foreign_key: true`), which needs the main table to exist.
 
 All ingest profiles accept `--filter` (`-f`) to restrict processing to files whose file id matches an fnmatch glob. The state-based skip still applies; `--filter` narrows the file set before the state check:
@@ -75,7 +75,7 @@ All ingest profiles accept `--filter` (`-f`) to restrict processing to files who
 python sdp.py run postgres_ingest --filter "*2024*"   # Only ingest 2024 months
 ```
 
-Every ingest profile tracks which files it has loaded, so a rerun continues where the last one stopped (see [Reprocessing](#reprocessing) to load files again).
+Every ingest profile tracks which files it has loaded, so a rerun continues where the last one stopped (see [Reprocessing](#reprocessing) to load files again). The StarRocks loads check before they load anything that each table their state lists loaded files for exists and holds rows, and they stop rather than adapt when a table, a file and the config do not agree: see [When a StarRocks load stops](#when-a-starrocks-load-stops).
 
 ## Checking for drift: `db verify`
 
@@ -420,10 +420,10 @@ Which classifiers are ingested, and each one's `suffix` and `data_types` scope, 
 | Port | `database.port` | `9030` | MySQL protocol port |
 | User | `database.user` | `root` | |
 | Data types | `processing.data_types` | `[]` | Falls back to platform config |
-| Check duplicates | `processing.check_duplicates` | `true` | Use `merge_condition` for conditional upsert |
+| Check duplicates | `processing.check_duplicates` | `true` | Use `merge_condition` for conditional upsert (see [Repeated ids in StarRocks](#repeated-ids-in-starrocks)). With an `upsert_order_field` set, that field must be one of the data type's columns |
 | Create indexes | `processing.create_indexes` | `true` | Create indexes after ingestion |
 | Index poll interval | `processing.index_poll_interval` | `10` | Seconds between alter-job status polls during an index build |
-| Prefer lingua | `processing.prefer_lingua` | `true` | Ingest only the lingua-enriched files (includes the lang columns); strict either/or, no fallback |
+| Prefer lingua | `processing.prefer_lingua` | `true` | Ingest only the lingua-enriched files (includes the lang columns); strict either/or, no fallback. It must be set (the shipped config sets it); `sr_ml` reads it from here too. With `true`, a lingua config that cannot be read stops the run |
 | Watch interval | `processing.watch_interval` | `0` | Minutes between checks (0 = run once) |
 | Index fields | `sr_indexes` | `{}` | Per data type. Plain list = bitmap, or `{bitmap: [...], bloomfilter: [...]}`. Falls back to `indexes`, which is read list-only (bitmap) since postgres_ingest shares it |
 
@@ -437,7 +437,7 @@ Which classifiers are ingested, and each one's `suffix` and `data_types` scope, 
 | Port | `database.port` | `9030` | MySQL protocol port |
 | User | `database.user` | `root` | |
 | Data types | `processing.data_types` | `[]` | Falls back to platform config |
-| Check duplicates | `processing.check_duplicates` | `true` | Use `merge_condition` for conditional upsert |
+| Check duplicates | `processing.check_duplicates` | `true` | Use `merge_condition` for conditional upsert. A classifier table without the `upsert_order_field` column keeps the row loaded last, and the run says so |
 | Parallel ingestion | `processing.parallel_ingestion` | `true` | Process data types concurrently |
 | Type inference rows | `processing.type_inference_rows` | `1000` | CSV rows to sample for type inference |
 | Create indexes | `processing.create_indexes` | `true` | Create indexes on classifier tables after ingestion |
@@ -502,6 +502,8 @@ Reset stops the database and its MCP server and deletes:
 
 Afterwards, `python sdp.py db start <db>` brings the database back up with the kept `.ro_credentials` (the read-only user is re-created from it), ready for `python sdp.py run <db>_ingest`. Reset refuses to run while an ingest container is running against the target database.
 
+Because reset removes the state files with the data, the next load starts from an empty state and loads every file. If you drop a StarRocks database or table yourself (or make its tables again) and keep the state files, the next `sr_ingest` or `sr_ml` run stops before loading anything and names each such table and its state file: see [When a StarRocks load stops](#when-a-starrocks-load-stops).
+
 Before deleting, `db reset` and `db unsetup` make your user account the owner of the database's data folder and of its tablespace folders or storage paths, and of nothing above them. When `db unsetup` has emptied one of these folders but cannot remove it because the folder that holds it is not writable, it leaves the empty folder, names it, and carries on; remove it with `sudo rmdir <folder>`.
 
 | To | Use |
@@ -550,7 +552,28 @@ mysql -h 127.0.0.1 -P 9030 -u root -e "DROP TABLE reddit.comments_toxicity_en;"
 
 For a classifier table you can instead delete the whole `*_ml_{data_type}.json` file; then every classifier of that data type is ingested again on the next run.
 
+Drop the table and clear its state together. A StarRocks table dropped while its state file still lists loaded files stops the next `sr_ingest` or `sr_ml` run (see [When a StarRocks load stops](#when-a-starrocks-load-stops)); for Reddit, an `sr_ingest` state file removed while its table still holds rows is rebuilt from the datasets in the table, so those files are not loaded again.
+
 Indexes are rebuilt with the table: the next run recreates them from `indexes` / `sr_indexes` for base tables and `ml_indexes` / `sr_ml_indexes` for classifier tables. This is also how to apply an index that was configured after everything had been ingested, since a plain re-run skips files already processed and therefore indexes nothing. (`python sdp.py db create-indexes` adds an index without reloading.)
+
+## When a StarRocks load stops
+
+`sr_ingest` and `sr_ml` stop instead of adapting when a table, a file and the config do not agree. A stop takes one of two forms:
+
+- **The run stops** with an error, and no file is loaded into the table it names. The error ends the run (in watch mode, the run is tried again at the next interval).
+- **One file fails**: it is recorded as failed with the error, nothing of it is stored, the other files go on, and the run ends with exit code 1. `python sdp.py source error-logs` shows the error, and the next run tries the file again.
+
+Seven cases:
+
+| Case | What you see | What to do |
+|------|--------------|------------|
+| **A field type the loader does not know, or a column without a type** | The run stops with `Column '<name>': unknown type ... in field_types`, followed by the known types, or `Column '<name>' has no type in field_types`. `sr_ingest` checks the columns of each data type it has files for; `sr_ml` checks every `field_types` entry when it starts | Give the column one of the [field types](custom-data.md#field-types) under `field_types` in the source's `platform.yaml` |
+| **An existing table differs from what the config would create** | The run stops with `Table <database>.<table> does not match the columns the current config builds:` and one line per differing column, both sides: `` column 3: table has `<name>` <type>, config builds `<name>` <type> `` (`(no column)` where one side has none). Column names, their order and their types are compared; buckets, indexes and compression are not. It follows a change to `fields`, `field_types` or `prefer_lingua` (the language columns) after the table was made, or classifier outputs whose columns changed | Change the config back to what the table was made with, or make the table again: drop it and clear its state (see [Reprocessing](#reprocessing)), so that every file is loaded into the new columns |
+| **A Parquet file's columns are not the load's column list** | The file fails before its load statement runs: `<file>: columns differ from the load's column list; missing from the file: [...]; extra in the file: [...]`. For `sr_ingest` the list is `mandatory_fields`, then the data type's `fields` (and the language columns for lingua files); for `sr_ml` it is the columns of the first pending file of that classifier and data type | Make the file again with the current config (remove it and rerun the profile that wrote it: `parse`, `lingua` or the classifier), or change the config back |
+| **The order column is not among the loaded columns** | With `check_duplicates: true` and an `upsert_order_field` set, every file of that data type fails in `sr_ingest`: `upsert_order_field '<field>' is not among the columns of <file> loaded into <database>.<table> (...)`. In `sr_ml` a classifier table without that column still loads, and the run prints `<table> has no '<field>' column: on a repeated key the row loaded last wins` | Add the field to the data type's `fields` and parse again (an existing table then differs, see above), or remove `upsert_order_field` from the source's `platform.yaml` (PostgreSQL reads it too), so that the row loaded last wins |
+| **A language detection or classifier config cannot be read** | The run stops before loading anything, with an error that names the config: `[sr_ingest] prefer_lingua is on, but the lingua config of source '<name>' could not be read` (or has no `lingua.suffix`), `The ml classifier config of source '<name>' could not be read` (`sr_ml`; the lingua config too when `prefer_lingua: false`), or `processing.prefer_lingua is not set`. `sr_ml` reads `prefer_lingua` from the source's `sr_ingest` config, which must be readable too | Fix the file the error names, or run `python sdp.py source configure <name>`. For `sr_ingest`, `prefer_lingua: false` also ends it, if you want the original parsed files |
+| **A value does not fit its column** | Every load runs in strict insert mode with a filter ratio of 0, whatever the server's own default. A value that does not fit its column fails the whole file with the error StarRocks returns, and nothing of the file is stored | Find the value from the error. Fix the data, or widen the column's type in `field_types` (an existing table then differs, see above); then run the profile again |
+| **A state file lists loaded files for a table that does not exist or is empty** | The database was dropped, or its tables were made again, while the state files stayed. Before loading anything, the run stops with `The state of earlier loads does not match the database:` and one line per table: `table <database>.<table> does not exist, but the state file <path> lists N file(s) as loaded into it` (`is empty` for a table without rows). The path is the one inside the container, `/data/database/state_tracking/...`, which is `$STARROCKS_DATA_PATH/state_tracking/...` on the host | For each table named: remove the state file or move it aside, so that every file it lists is loaded again; or restore the table, so that it holds what the state file says. An `sr_ml` state file is shared by all classifiers of a data type: removing it loads all of them again, while removing only that classifier's entries reloads only its table (see [Reprocessing](#reprocessing)) |
 
 ## Database schema
 
@@ -570,6 +593,20 @@ PostgreSQL and StarRocks use the platform's `primary_key` column as the table's 
 | Blank (common for HF datasets without a natural unique field) | No PK constraint | Duplicate Key model with `DISTRIBUTED BY RANDOM` |
 
 Without a primary key, re-runs append rows: there is no source-level dedup and no `merge_condition` upsert.
+
+### Repeated ids in StarRocks
+
+A StarRocks table with a primary key holds one row per key. Which row stays when a key is loaded again depends on whether the load compares the order column, the platform's `upsert_order_field` (Reddit: `retrieved_utc`). It does with `check_duplicates: true` and an `upsert_order_field` set, for the main tables and for each classifier table that has that column. These rules were measured on StarRocks 4.2.1:
+
+| Case | Row kept |
+|------|----------|
+| With the order column: a loaded row and a stored row with the same key, both with an order value | The loaded row when its order value is greater than or equal to the stored one; otherwise the stored row |
+| With the order column: the loaded row's order value is empty, the stored row's is not | The stored row: a row with an empty order value never replaces one that has a value |
+| With the order column: the stored row's order value is empty | The loaded row, whatever its order value |
+| With the order column: several rows with the same key in one file | The row with the greatest order value; on a tie, the later row in the file |
+| Without the order column | The row loaded last |
+
+PostgreSQL differs on a tie: there a loaded row replaces the stored one only when its order value is strictly greater.
 
 ## MCP servers
 

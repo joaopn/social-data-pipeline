@@ -52,7 +52,7 @@ All profiles run with `python sdp.py run <profile> --source <name>`. `--filter` 
 | Namespace | One schema per source (`db_schema` in `platform.yaml`), in the `datasets` database (`DB_NAME`) | Database from `mongo_db_name`, or the legacy `mongo_db_name_template` (default `{platform}_{data_type}`) | One database named after the source |
 | What is loaded | Parsed or lingua-enriched records, typed by `field_types` | Raw extracted records, whole (HF Parquet minus `mongo_exclude_fields`) | Parsed or lingua-enriched records, typed by `field_types` |
 | Load mechanism | Server-side `COPY` (CSV, or Parquet through `pg_parquet`) | `mongoimport` from the ingest container; Parquet converted to NDJSON first | `INSERT INTO ... SELECT ... FROM FILES()`, read by the StarRocks BE |
-| Duplicate handling | `ON CONFLICT (pk) DO UPDATE`; the newer `upsert_order_field` (Reddit: `retrieved_utc`) wins, NULL counts as oldest | None: every import inserts | Primary Key table replaces on load; `merge_condition` keeps the newer `upsert_order_field` |
+| Duplicate handling | `ON CONFLICT (pk) DO UPDATE`; the newer `upsert_order_field` (Reddit: `retrieved_utc`) wins, NULL counts as oldest | None: every import inserts | Primary Key table replaces on load; `merge_condition` lets a row replace the stored one when its `upsert_order_field` is greater or equal, and an empty value never replaces a real one (see [Duplicates in StarRocks](#duplicates-in-starrocks)) |
 | First load of a table | Fast load: no PK, blind COPY, dedup, then add the PK | Same as any load | Same as any load |
 | Without a primary key | Append-only, `check_duplicates: false` | Always append | Duplicate Key table, append-only |
 | Classifier outputs | `postgres_ml`: one table per classifier and data type, with a foreign key to the base table by default (`use_foreign_key: true`) | Not loaded | `sr_ml`: one table per classifier and data type, no foreign key |
@@ -92,7 +92,7 @@ An index added to the config after everything is loaded is therefore built by `p
 | Language columns | `lang`, `lang_prob`, `lang2`, `lang2_prob`, `lang_chars` directly in the main table; no separate lingua table is needed | Ingested separately by `postgres_ml`, from the `lingua_ingest` folder |
 | Missing lingua output | No fallback to the original parsed files: a file without lingua output is not ingested, and with no lingua output at all the run finds zero files and exits with "No files to process" | Not needed |
 
-The original parsed files are used with `true` only when the lingua profile config itself cannot be loaded. Decide the value before the first load, because it fixes the base table's columns. `sr_ingest` follows the same rule. The lingua profile writes the `lingua_ingest` copy when either `postgres_ingest` or `sr_ingest` of the source has `prefer_lingua: false`.
+The original parsed files are used with `true` only when the lingua profile config itself cannot be loaded. Decide the value before the first load, because it fixes the base table's columns. `sr_ingest` follows the same either/or, with two differences: `prefer_lingua` must be set, and with `true` a lingua config that cannot be read, or that has no `lingua.suffix`, stops the run instead of falling back to the original parsed files. The lingua profile writes the `lingua_ingest` copy when either `postgres_ingest` or `sr_ingest` of the source has `prefer_lingua: false`.
 
 ### Standard ingestion (ON CONFLICT)
 
@@ -141,7 +141,7 @@ There is no table partitioning. Reddit-wide queries that are not bounded to a fe
 
 ### Classifier resolution
 
-What ingestion runs comes from the source's ml and lingua profile config, not from a separate declaration. For each classifier in `config/sources/<name>/ml.yaml`'s `pipeline.gpu_classifiers` (and lingua through `cpu_classifiers`), `postgres_ml` reads the merged profile config for its `suffix` and `data_types` scope; source overrides win over the global `gpu_classifiers.yaml` defaults. `config/postgres_ml/services.yaml` and the per-source `postgres_ml.yaml` only carry ingestion-only overrides. `suffix` is not one of them: it lives in the ml/lingua profile so that the run and the ingest always agree on file names.
+What ingestion runs comes from the source's ml and lingua profile config, not from a separate declaration. For each classifier in `config/sources/<name>/ml.yaml`'s `pipeline.gpu_classifiers` (and lingua through `cpu_classifiers`), `postgres_ml` reads the merged profile config for its `suffix` and `data_types` scope; source overrides win over the global `gpu_classifiers.yaml` defaults. `config/postgres_ml/services.yaml` and the per-source `postgres_ml.yaml` only carry ingestion-only overrides. `suffix` is not one of them: it lives in the ml/lingua profile so that the run and the ingest always agree on file names. An ml config that cannot be read, or a lingua config that cannot be read while lingua is loaded as its own table (`prefer_lingua: false`), stops `postgres_ml` and `sr_ml` with an error naming it and `python sdp.py source configure <name>`; it is never read as "no classifiers".
 
 ### prefer_lingua interaction
 
@@ -170,12 +170,13 @@ Once the table has a primary key, later ingestions use ON CONFLICT. A classifier
 
 ### How it works
 
-1. **Creates the database**: one database per source (for example `reddit`, `twitter_academic`), like MongoDB's database-per-source pattern.
-2. **Creates the tables**: columns and types come from the `platform.yaml` field definitions. With a `primary_key`: a Primary Key table with `DISTRIBUTED BY HASH(pk)` and `enable_persistent_index = true`, deduplicating on insert. Without one: the Duplicate Key model with `DISTRIBUTED BY RANDOM`, append-only, and `check_duplicates` is forced off so no `merge_condition` is emitted.
-3. **Ingests the files**: `INSERT INTO ... SELECT FROM FILES()` reads Parquet or CSV directly from the StarRocks BE's filesystem mount. The ingest container sends SQL; the BE reads the files itself.
-4. **Conditional upsert**: with `check_duplicates: true`, `merge_condition` keeps the row with the higher `upsert_order_field` (for example `retrieved_utc`).
-5. **Creates indexes**: bitmap and/or bloom filter, for the columns in `sr_indexes`, keyed by data type (see [Index builds](#index-builds)), on the tables that received files.
-6. **Runs ANALYZE**: collects statistics for the query optimizer.
+1. **Checks the state against the database**: before loading anything, every table whose state file lists loaded files must exist and hold at least one row (see [Load checks](#load-checks)).
+2. **Creates the database**: one database per source (for example `reddit`, `twitter_academic`), like MongoDB's database-per-source pattern.
+3. **Creates or checks the tables**: columns and types come from the `platform.yaml` field definitions; a type name the loader does not know, or a column without a type, is an error. With a `primary_key`: a Primary Key table with `DISTRIBUTED BY HASH(pk)` and `enable_persistent_index = true`, deduplicating on insert. Without one: the Duplicate Key model with `DISTRIBUTED BY RANDOM`, append-only, and `check_duplicates` is forced off so no `merge_condition` is emitted. A table that already exists is compared with what the current config would create (column names, order and types) and the run stops on any difference.
+4. **Ingests the files**: `INSERT INTO ... SELECT FROM FILES()` reads Parquet or CSV directly from the StarRocks BE's filesystem mount. The ingest container sends SQL; the BE reads the files itself. A Parquet file's columns are read from its footer first and must be exactly the load's column list. Each load's connection sets `enable_insert_strict = true` and `insert_max_filter_ratio = 0` before the statement.
+5. **Conditional upsert**: with `check_duplicates: true`, `merge_condition` compares the `upsert_order_field` (for example `retrieved_utc`), which must then be among the loaded columns (see [Duplicates in StarRocks](#duplicates-in-starrocks)).
+6. **Creates indexes**: bitmap and/or bloom filter, for the columns in `sr_indexes`, keyed by data type (see [Index builds](#index-builds)), on the tables that received files.
+7. **Runs ANALYZE**: collects statistics for the query optimizer.
 
 New tables get the `compression` codec from `config/db/starrocks.yaml`, or the per-source `pipeline.database.compression`. The bucket count, `sr_buckets` in `platform.yaml`, is fixed when a table is created.
 
@@ -189,23 +190,53 @@ New tables get the `compression` codec from `config/db/starrocks.yaml`, or the p
 | Primary key | Defined when the table is created; no deferred PK |
 | Indexes | Two mechanisms, bitmap and bloom filter, instead of B-tree |
 
+### Load checks
+
+`sr_ingest` and `sr_ml` stop instead of adapting when a table, a file and the config do not agree. What each check compares, and whether it stops the run or fails one file (a failed file is recorded in the state with its error and retried on the next run; the run exits with code 1):
+
+| Check | Compares | On a mismatch |
+|-------|----------|---------------|
+| State against tables | Every table that a state file lists loaded files for (for `sr_ml`, the `<classifier>/` entries of each data type's state map to `<data_type><suffix>`) must exist and hold a row. The query names no database, so a dropped database reads as missing tables | The run stops before loading anything; one error names every such table, its state file and the number of files listed, and the two ways out: remove or move the state file so that everything it lists is loaded again, or restore the table |
+| Column types | Each `sr_ingest` column needs a `field_types` entry with a known type name (`integer`, `bigint`, `float`, `boolean`, `text`, `['char', N]`, `['varchar', N]`); `sr_ml` maps every `field_types` entry at start | The run stops, naming the column and the type |
+| Existing table against config | The table's columns from `information_schema.columns`, position by position, against the columns `CREATE TABLE` would write now: names, order and types. Both sides go through one spelling first (the server reports `int(11)`, `tinyint(1)` for BOOLEAN, `varchar(65533)` for STRING, as StarRocks 4.2.1 does). Buckets, indexes, compression and other properties are not compared | The run stops, listing each differing position with both sides; nothing is loaded into that table |
+| Parquet file against column list | The names in the file's footer against the load's column list, before the load statement runs | The file fails, listing the missing and the extra columns |
+| Order column | With `check_duplicates` and an `upsert_order_field`, `sr_ingest`'s column list must hold that field. `sr_ml` passes it only to classifier tables that have the column; one without it loads without `merge_condition`, and the run prints that the row loaded last wins | `sr_ingest`: each file of the data type fails |
+| Value against column | Each load's connection sets `enable_insert_strict = true` and `insert_max_filter_ratio = 0` before the statement, whatever the server's or the account's defaults; a failing `SET` fails the file before the load is sent | The file fails with StarRocks' error, and nothing of it is stored |
+| Language detection and classifier configs | `sr_ingest` with `prefer_lingua: true` reads the lingua config's `lingua.suffix`; `sr_ml` reads `prefer_lingua` from the `sr_ingest` config and resolves its classifier runs from the ml config (and the lingua config with `prefer_lingua: false`) | The run stops, naming the config and `python sdp.py source configure <name>` |
+
+What the user sees and does in each case is on [Databases](../user-guide/databases.md#when-a-starrocks-load-stops).
+
+### Duplicates in StarRocks
+
+With a `primary_key`, a load replaces the stored row with the same key. With `check_duplicates: true` and an `upsert_order_field` among the table's columns, the load statement carries `PROPERTIES("merge_condition" = "<upsert_order_field>")`. Measured on StarRocks 4.2.1:
+
+| Case | Row kept |
+|------|----------|
+| With `merge_condition`, both rows have an order value | The loaded row when its value is greater than or equal to the stored one; otherwise the stored row |
+| With `merge_condition`, the loaded row's value is empty and the stored row's is not | The stored row |
+| With `merge_condition`, the stored row's value is empty | The loaded row, whatever its value |
+| With `merge_condition`, several rows with one key in one file | The row with the greatest value; on a tie, the later row in the file |
+| Without `merge_condition` | The row loaded last |
+
+This is not quite PostgreSQL's rule: there a loaded row replaces the stored one only when its value is strictly greater, so on a tie the stored row stays.
+
 ## sr_ml
 
 `sr_ml` ingests classifier outputs (lingua, toxic_roberta, go_emotions) into separate StarRocks tables. It has feature parity with `postgres_ml` but is simpler: no fast-load/standard-load branching, no foreign keys, one ingestion path.
 
 ### How it works
 
-1. **Resolves the classifier runs** from the source's ml and lingua profile config, as `postgres_ml` does. The source's `ml.yaml` decides which classifiers run and their `data_types` scope; `suffix` comes from the merged ml/lingua config. `config/sr_ml/services.yaml` and `config/sources/<name>/sr_ml.yaml` add the optional ingestion-only overrides.
-2. **Detects the classifier output files** in `/data/output/{source_dir}/{data_type}/`, restricted to each classifier's `data_types` scope.
+1. **Resolves the classifier runs** from the source's ml and lingua profile config, as `postgres_ml` does; a config that cannot be read stops the run. The source's `ml.yaml` decides which classifiers run and their `data_types` scope; `suffix` comes from the merged ml/lingua config. `config/sr_ml/services.yaml` and `config/sources/<name>/sr_ml.yaml` add the optional ingestion-only overrides.
+2. **Checks the state against the database** before loading anything, as `sr_ingest` does (see [Load checks](#load-checks)), then **detects the classifier output files** in `/data/output/{source_dir}/{data_type}/`, restricted to each classifier's `data_types` scope.
 3. **Infers the schema** from the first file per data type:
    - **Parquet**: reads the typed schema from the file metadata (no sampling).
    - **CSV**: samples N rows and infers types (INT > FLOAT > BOOLEAN > STRING).
-4. **Creates the classifier tables** as Primary Key tables (for example `submissions_lingua`, `comments_toxicity_en`), in the same database as the base tables.
-5. **Ingests the files** through `INSERT INTO ... SELECT FROM FILES()`, with an optional `merge_condition`.
+4. **Creates the classifier tables** as Primary Key tables (for example `submissions_lingua`, `comments_toxicity_en`), in the same database as the base tables. A table that already exists must have the columns and types inferred now, or the run stops.
+5. **Ingests the files** through `INSERT INTO ... SELECT FROM FILES()`, with the same Parquet column check and strict settings as `sr_ingest`, and with `merge_condition` only for a table that has the `upsert_order_field` column.
 6. **Runs ANALYZE** on each classifier table after ingestion.
 7. **Creates indexes** on the classifier tables from `sr_ml_indexes`, bitmap and/or bloom filter.
 
-Lingua follows the `prefer_lingua` rule, read from the `sr_ingest` profile: with `true` (default), the lingua columns are already in the base tables through `sr_ingest`, so the lingua classifier is skipped. With `false`, the lingua data is ingested from `lingua_ingest/` into separate tables.
+Lingua follows the `prefer_lingua` rule, read from the `sr_ingest` profile, which must be readable and set it: with `true` (default), the lingua columns are already in the base tables through `sr_ingest`, so the lingua classifier is skipped. With `false`, the lingua data is ingested from `lingua_ingest/` into separate tables.
 
 ### Differences from postgres_ml
 
@@ -298,12 +329,15 @@ The rebuild from table contents holds for Reddit, whose file patterns carry a `p
 | Run interrupted in the middle of a file | The stale in-progress mark is cleared and the file is retried from the start. MongoDB may already hold part of the file, and `mongoimport` inserts blindly, so the retry can duplicate documents |
 | PostgreSQL first load interrupted before the primary key was added | The next `postgres_ingest` run notices the table has no primary key, deletes duplicates and adds it |
 | Start over for one database | `python sdp.py db reset --db <name>` wipes its data and state files but keeps all configuration |
+| StarRocks database dropped, or a table made again, while the state files stayed | `sr_ingest` and `sr_ml` stop before loading anything and name each table that is missing or empty, with its state file |
 
 ## Design decisions
 
 **StarRocks is the primary analytics store; PostgreSQL is legacy.** Full-dataset Reddit queries touch billions of rows and hundreds of monthly datasets, and a columnar engine answers them far faster than PostgreSQL, which also needed tablespaces and long index builds at that size. The cost is two SQL paths to keep correct: PostgreSQL still gets bug fixes, though no new features.
 
-**StarRocks deduplicates through Primary Key tables.** Its Primary Key tables replace rows with the same key on load, and `merge_condition` keeps the version with the higher `upsert_order_field`, so `sr_ingest` and `sr_ml` have a single code path with no fast-load or repair logic. The cost is that the key and bucket count are fixed at table creation: changing them means reloading the table.
+**StarRocks deduplicates through Primary Key tables.** Its Primary Key tables replace rows with the same key on load, and `merge_condition` keeps the version with the greater or equal `upsert_order_field`, so `sr_ingest` and `sr_ml` have a single code path with no fast-load or repair logic. The cost is that the key and bucket count are fixed at table creation: changing them means reloading the table.
+
+**StarRocks loads stop rather than adapt.** A guess at a mismatch (a wide text column for an unknown type, a column left out of the load, no classifiers for a config that cannot be read, a skipped reload for a stale state file) leaves a table that looks complete and is not, so every mismatch is an error that names both sides, and each load sends its own strict settings so that the server's defaults cannot change what is stored. The cost is that a config change after the first load, or a database dropped without its state files, needs a deliberate step (change the config back, rebuild the table, clear the state) before the next load runs.
 
 **The database reads the files itself.** PostgreSQL `COPY` and StarRocks `FILES()` read the parsed files server-side from mounted folders, so gigabytes never pass through the ingest container or a Python process. The cost is that both servers must mount the parsed and output folders, which is why sources outside the default parents need the generated override file and a restart.
 

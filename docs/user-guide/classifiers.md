@@ -55,6 +55,8 @@ How lingua output reaches the databases is set by `prefer_lingua` in the ingesti
 
 Lingua writes the `lingua_ingest` copy when either ingestion profile of the source has `prefer_lingua: false`. So with `prefer_lingua: true`, run `lingua` before `postgres_ingest` or `sr_ingest`.
 
+With `prefer_lingua: true`, `sr_ingest` stops with an error when the source's lingua config cannot be read; `postgres_ingest` then loads the original parsed files instead. `sr_ml` and `postgres_ml` stop when the source's ml config, or with `prefer_lingua: false` its lingua config, cannot be read. See [When a StarRocks load stops](databases.md#when-a-starrocks-load-stops).
+
 ### Lingua configuration
 
 **Config file:** `config/lingua/cpu_classifiers.yaml`

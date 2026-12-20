@@ -33,6 +33,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **BREAKING:** A name in lingua's `languages` list that Lingua does not know stops the run before any file is processed, instead of being skipped with a warning. Remove the entry; do not correct its spelling, since a corrected name adds a language and changes which rows existing classifier outputs should contain.
 - **BREAKING:** Lingua stores no language whose confidence is 0.0. For a text without letters (only emoji, digits or punctuation) `lang`, `lang_prob`, `lang2` and `lang2_prob` are empty and `lang_chars` keeps the text's length; when only the second confidence is 0.0, `lang2` and `lang2_prob` are empty. Such texts got an arbitrary language with a confidence of 0.0, different from one run to the next, and counted as detected in the per-file summary.
 - `requirements.txt` and `requirements-starrocks.txt` name one version per package: polars 2.2.0, pyarrow 26.0.1, pyyaml 6.0.5, lingua-language-detector 2.2.0, psycopg 3.3.10, mysql-connector-python 26.10.0.
+- **BREAKING:** `sr_ingest` and `sr_ml` stop on a type name in `field_types` that they do not know, and `sr_ingest` on a column without a type, instead of making it a `VARCHAR(1048576)` column.
+- **BREAKING:** An existing StarRocks table whose column names, order or types differ from what the current config would create stops the load, and the error lists the differing columns with both sides. Buckets, indexes and compression are not compared.
+- **BREAKING:** A Parquet file with a missing or an extra column fails before it is loaded, instead of being loaded without its extra column.
+- **BREAKING:** With `check_duplicates` and an `upsert_order_field` set, `sr_ingest` fails the files of a data type whose columns do not include that field. `sr_ml` still loads a classifier table without it, and says that on a repeated key the row loaded last wins.
+- **BREAKING:** A language detection or classifier config that cannot be read is an error: `sr_ingest` with `prefer_lingua: true` no longer falls back to the plain parsed files, and `sr_ml` and `postgres_ml` no longer end as a success having loaded nothing. `prefer_lingua` must be set for `sr_ingest` (the shipped config sets it).
+- **BREAKING:** Every StarRocks load sets strict insert mode and a filter ratio of 0 on its own connection, whatever the server's default: a value that does not fit its column fails the whole file, and nothing of it is stored.
+- **BREAKING:** `sr_ingest` and `sr_ml` stop before loading anything when a state file lists loaded files for a table that does not exist or is empty. The error names each table and its state file; remove or move the state file to load its files again, or restore the table.
 
 ### Fixed
 
@@ -52,6 +59,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - On a GPU worker, update its clone and run `worker start` again: the next run rebuilds the GPU image there.
 - Language detection outputs (`output/lingua/`, `output/lingua_ingest/`) written before this change hold an arbitrary language with a confidence of 0.0 for texts without letters, and a second language with a confidence of 0.0 for texts given entirely to one language. To make them again, remove them and run `lingua`.
 - Before the next `lingua` run, check that every entry of the source's `languages` list is a language Lingua knows; remove any that is not.
+- Rebuild the StarRocks load image, which `sr_ingest` and `sr_ml` share: `docker compose --profile sr_ingest --profile sr_ml build sr-ingest sr-ml`. If you use `postgres_ml`, rebuild its image too: `docker compose --profile postgres_ml build postgres-ml`.
+- A StarRocks table made with other `fields`, `field_types` or `prefer_lingua` than the current config, or a database dropped while its state files stayed, now stops the next load. What to do in each case is in the docs: Databases, "When a StarRocks load stops".
 
 ## [3.2.0]
 

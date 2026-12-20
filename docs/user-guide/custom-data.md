@@ -166,6 +166,8 @@ Every column parse writes needs a type in `field_types`: `dataset` and every fie
 
 These seven forms are the only ones parse accepts: any other entry in `field_types` makes it refuse the source. With JSON input nothing is converted: a value of another kind (a number given as text, for example) fails the file. A field the record does not have is stored empty, whatever its type.
 
+Every column a data type loads needs one of these types under `field_types`: each name in `mandatory_fields` and in the data type's `fields`, and for lingua-enriched files the language columns `lang`, `lang_prob`, `lang2`, `lang2_prob` and `lang_chars` (`python sdp.py source add` writes their types). `sr_ingest` stops with an error naming the column when a column has no type or a type name not in this table, and `sr_ml` stops on a type name not in this table.
+
 ## Hugging Face datasets
 
 Datasets hosted on [Hugging Face](https://huggingface.co/datasets) can be added as custom sources, with the setup pre-filled from the HF API.

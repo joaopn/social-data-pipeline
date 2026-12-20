@@ -40,6 +40,7 @@ from ..db.starrocks.ingest import (
     get_classifier_create_table_query,
     get_classifier_table_columns,
     check_table_columns,
+    check_loaded_tables,
     yaml_type_to_sr_sql,
 )
 
@@ -86,6 +87,24 @@ def detect_classifier_csvs(
                 files.append((str(filepath), data_type, file_id))
 
     return sorted(files, key=lambda x: x[0])
+
+
+def loaded_classifier_tables(classifier_runs, data_types, states):
+    """Map each classifier table that a state lists loaded files for to (state file path, number of those files).
+
+    A file id in a data type's state is `<classifier>/<stem>` (detect_classifier_csvs); the ids of one classifier in the state of data type dt count for the table `<dt><suffix>`, for the data types in the classifier's scope.
+    """
+    loaded = {}
+    for run in classifier_runs:
+        scope = run['data_types']
+        prefix = f"{run['name']}/"
+        for dt in data_types:
+            if scope is not None and dt not in scope:
+                continue
+            count = sum(1 for fid in states[dt].state['processed'] if fid.startswith(prefix))
+            if count:
+                loaded[f"{dt}{run['suffix']}"] = (str(states[dt].state_file), count)
+    return loaded
 
 
 # Platform and source selection via environment variables
@@ -228,6 +247,18 @@ def run_pipeline(config_dir: str = "/app/config"):
         if interrupted_file:
             print(f"[sdp] Found interrupted file: {interrupted_file} (will be retried)")
             states[dt].clear_in_progress()
+
+    # A state that lists loaded files for a classifier table that is missing or empty (database dropped, tables made again) stops the run before anything is loaded
+    loaded = loaded_classifier_tables(classifier_runs, data_types, states)
+    if loaded:
+        check_loaded_tables(
+            loaded,
+            database=database,
+            host=db_config['host'],
+            port=db_config['port'],
+            user=db_config['user'],
+            password=password,
+        )
 
     # Apply file filter if FILE_FILTER env var is set (fnmatch on the full ID or its file stem)
     file_filter = os.environ.get('FILE_FILTER', '')

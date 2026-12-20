@@ -712,3 +712,73 @@ class TestIngestFileParquetColumns:
         with pytest.raises(ValueError, match='surprise'):
             ingest.ingest_file('submissions', 'reddit', ['id', 'title'], str(f), 'parquet')
         connect.assert_not_called()
+
+
+# ── the load sets its own strictness ──────────────────────────────────────────
+
+class TestIngestFileStrictness:
+    """Bug class: a server or account with enable_insert_strict off stored a value that does not fit its column as NULL, without an error."""
+
+    def _connect(self, monkeypatch, cursor):
+        conn = MagicMock()
+        conn.cursor.return_value = cursor
+        monkeypatch.setattr(ingest, '_connect', lambda *a, **k: conn)
+
+    def test_strictness_is_set_on_the_load_connection_before_the_insert(self, monkeypatch):
+        cursor = MagicMock()
+        self._connect(monkeypatch, cursor)
+        ingest.ingest_file('submissions', 'reddit', ['id', 'title'], '/data/parsed/RS_2024-01.csv', 'csv')
+        sent = [c.args[0] for c in cursor.execute.call_args_list]
+        assert sent[:2] == ["SET enable_insert_strict = true", "SET insert_max_filter_ratio = 0"]
+        assert len(sent) == 3 and sent[2].startswith("INSERT INTO")
+
+    def test_a_failing_set_fails_the_file_and_sends_no_insert(self, monkeypatch):
+        cursor = MagicMock()
+        cursor.execute.side_effect = RuntimeError("Unknown system variable")
+        self._connect(monkeypatch, cursor)
+        with pytest.raises(RuntimeError, match="Unknown system variable"):
+            ingest.ingest_file('submissions', 'reddit', ['id', 'title'], '/data/parsed/RS_2024-01.csv', 'csv')
+        assert [c.args[0] for c in cursor.execute.call_args_list] == ["SET enable_insert_strict = true"]
+
+
+# ── a state that says "loaded" needs a table that holds rows ──────────────────
+
+class TestCheckLoadedTables:
+    """Bug class: after the database was dropped or the tables made again, the old state files made the run load nothing and exit 0, leaving the tables empty."""
+
+    STATE = '/data/database/state_tracking/reddit_sr_ingest_comments.json'
+
+    def _db(self, monkeypatch, tables):
+        """tables maps a table name to its rows, or to None when the table does not exist."""
+        class Cursor:
+            def execute(self, sql, params=None):
+                self.sql, self.params = sql, params
+
+            def fetchone(self):
+                return (0 if tables.get(self.params[1]) is None else 1,)
+
+            def fetchall(self):
+                return tables[self.sql.split('`')[3]]
+
+            def close(self):
+                pass
+
+        conn = MagicMock()
+        conn.cursor.return_value = Cursor()
+        monkeypatch.setattr(ingest, '_connect', lambda *a, **k: conn)
+
+    def test_empty_table_raises_naming_table_and_state_file(self, monkeypatch):
+        self._db(monkeypatch, {'comments': []})
+        with pytest.raises(ConfigurationError, match=r"reddit\.comments is empty.*reddit_sr_ingest_comments\.json") as e:
+            ingest.check_loaded_tables({'comments': (self.STATE, 3)}, 'reddit', 'h', 9030, 'root')
+        assert 'move it aside' in str(e.value) and 'restore the table' in str(e.value)
+
+    def test_missing_table_raises_and_every_stale_table_is_named(self, monkeypatch):
+        self._db(monkeypatch, {'comments': [], 'submissions': None})
+        with pytest.raises(ConfigurationError, match=r"(?s)reddit\.comments is empty.*reddit\.submissions does not exist"):
+            ingest.check_loaded_tables({'comments': (self.STATE, 3), 'submissions': ('/s.json', 2)},
+                                       'reddit', 'h', 9030, 'root')
+
+    def test_table_holding_rows_passes(self, monkeypatch):
+        self._db(monkeypatch, {'comments': [(1,)]})
+        ingest.check_loaded_tables({'comments': (self.STATE, 3)}, 'reddit', 'h', 9030, 'root')

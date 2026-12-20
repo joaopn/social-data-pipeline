@@ -34,6 +34,7 @@ from ..db.starrocks.ingest import (
     get_create_table_columns,
     get_create_table_query,
     check_table_columns,
+    check_loaded_tables,
     ingest_file,
     analyze_table,
     apply_sr_index_plan,
@@ -172,6 +173,22 @@ def run_pipeline(config_dir: str = "/app/config"):
 
     print(f"[sdp] Previously processed: {total_processed} files")
     print(f"[sdp] Previously failed: {total_failed} files")
+
+    # A state that lists loaded files for a table that is missing or empty (database dropped, tables made again) stops the run before anything is loaded
+    loaded = {}
+    for dt in data_types:
+        count = states[dt].get_stats()['processed_count']
+        if count:
+            loaded[dt] = (str(states[dt].state_file), count)
+    if loaded:
+        check_loaded_tables(
+            loaded,
+            database=database,
+            host=db_config['host'],
+            port=db_config['port'],
+            user=db_config['user'],
+            password=password,
+        )
 
     # Detect parsed files
     parsed_dir = "/data/parsed"

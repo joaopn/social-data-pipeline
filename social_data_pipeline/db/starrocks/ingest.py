@@ -383,12 +383,46 @@ def check_parquet_columns(file_path, columns_list):
         )
 
 
+def check_loaded_tables(loaded, database, host, port, user, password=None):
+    """Raise ConfigurationError when a table that a state file lists loaded files for does not exist or holds no row.
+
+    loaded maps each table name to (state file path, number of files that state file lists as loaded into the table). Every table is checked before the error is raised, so one error names every such table. The connection names no database, so a dropped database reads as missing tables instead of a failed connection.
+    """
+    stale = []
+    conn = _connect(host, port, user, password)
+    cursor = conn.cursor()
+    try:
+        for table, (state_file, count) in loaded.items():
+            cursor.execute(
+                "SELECT COUNT(*) FROM information_schema.tables "
+                "WHERE table_schema = %s AND table_name = %s",
+                (database, table),
+            )
+            if cursor.fetchone()[0] == 0:
+                problem = "does not exist"
+            else:
+                cursor.execute(f"SELECT 1 FROM `{database}`.`{table}` LIMIT 1")
+                if cursor.fetchall():
+                    continue
+                problem = "is empty"
+            stale.append(f"  table {database}.{table} {problem}, but the state file {state_file} lists {count} file(s) as loaded into it")
+    finally:
+        cursor.close()
+        conn.close()
+    if stale:
+        raise ConfigurationError(
+            "The state of earlier loads does not match the database:\n"
+            + "\n".join(stale)
+            + "\nNothing was loaded. For each table above, either remove its state file or move it aside, so that every file the state file lists is loaded again, or restore the table so that it holds what the state file says."
+        )
+
+
 def ingest_file(table, database, columns_list, file_path, file_format='parquet',
                 check_duplicates=False, order_field=None,
                 host='127.0.0.1', port=9030, user='root', password=None):
     """Ingest a single file into a StarRocks Primary Key table.
 
-    A Parquet file whose columns are not exactly columns_list raises before the load statement runs.
+    A Parquet file whose columns are not exactly columns_list raises before the load statement runs. The load's connection sets strict insert mode and a filter ratio of 0 before the load statement, so a server or account configured otherwise cannot make the load store a value that does not fit its column (as NULL) or drop a row; a failing SET fails the file before the load statement is sent.
 
     Returns the number of rows loaded.
     """
@@ -400,6 +434,8 @@ def ingest_file(table, database, columns_list, file_path, file_format='parquet',
     conn = _connect(host, port, user, password, database)
     cursor = conn.cursor()
     try:
+        cursor.execute("SET enable_insert_strict = true")
+        cursor.execute("SET insert_max_filter_ratio = 0")
         cursor.execute(query)
         row_count = cursor.rowcount
         conn.commit()

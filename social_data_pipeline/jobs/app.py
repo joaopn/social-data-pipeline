@@ -99,6 +99,8 @@ def build_app(cfg: JobsConfig | None = None) -> FastAPI:
     STATIC_DIR.mkdir(parents=True, exist_ok=True)
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
+    # A mount alone answers `/mcp` with a redirect to `/mcp/` at this server's own address, which a client behind a gateway may not reach; so the MCP endpoint, the one route of `mcp_app`, also answers at `/mcp` itself.
+    app.add_route("/mcp", mcp_app.routes[0].endpoint, include_in_schema=False)
     app.mount("/mcp", mcp_app)
     if assistant is not None:
         _mcp, gate, assistant_app = assistant

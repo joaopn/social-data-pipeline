@@ -125,9 +125,13 @@ field_types:
   active: boolean
   is_deleted: boolean
   removal_type: text
+  is_edited: boolean
+  edited_on: integer
+  is_ad: boolean
   num_comments: integer
   upvote_ratio: float
   num_crossposts: integer
+  crosspost_parent: text
   subreddit_subscribers: integer
   locked: boolean
   quarantine: boolean
@@ -163,6 +167,9 @@ field_types:
 #   - is_deleted: computed via waterfall algorithm (see platforms/reddit/parser.py)
 #   - removal_type: the removal's name (deleted, removed, moderator, reddit, automod_filtered, etc.); null when not removed
 #   - id10: Reddit ID converted from base 36 to base 10 (bigint)
+#   - is_edited: true when edited is true or a time, or _meta.is_edited is true; false when edited is false; null otherwise
+#   - edited_on: the time of edited when it is a time in whole seconds; null otherwise (a time with a fraction fails the file)
+#   - is_ad: true when promoted or is_created_from_ads_ui is true, or the record carries the key promoted at all; false otherwise
 #   - subreddit, author: lowercased when present
 #   - created_utc, upvote_ratio, parent_id, controversiality: named conversions (see NAMED_CONVERSIONS in platforms/reddit/parser.py)
 fields:
@@ -175,6 +182,7 @@ fields:
     - upvote_ratio
     - num_comments
     - num_crossposts
+    - crosspost_parent
     - total_awards_received
   # subreddit
     - subreddit
@@ -188,6 +196,9 @@ fields:
     - over_18
     - is_deleted
     - removal_type
+    - is_ad
+    - is_edited
+    - edited_on
   # author
     - author
     - author_flair_text
@@ -216,6 +227,8 @@ fields:
     - distinguished
     - is_deleted
     - removal_type
+    - is_edited
+    - edited_on
   # author
     - author
     - author_flair_text

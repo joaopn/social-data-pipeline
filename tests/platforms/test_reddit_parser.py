@@ -9,7 +9,7 @@ from collections import Counter
 import pytest
 import yaml
 
-from social_data_pipeline.core.parser import RowTypeError
+from social_data_pipeline.core.parser import RowTypeError, WrongKind
 from social_data_pipeline.platforms.reddit.parser import (
     base36_to_int,
     determine_removal_status,
@@ -386,6 +386,44 @@ class TestRedditValues:
         assert counter["retrieved_2nd_on_zero"] == zeros
 
 
+class TestEditedAdAndCrosspost:
+    """Bug classes: a category stored as a number code (edited as 0/1), a missing edited given a value, a time with a fraction cut to whole seconds, an ad mark lost because its value is false."""
+
+    @pytest.mark.parametrize("meta", [{}, {"_meta": {"is_edited": True}}], ids=["no_meta", "meta_is_edited"])
+    @pytest.mark.parametrize("edited, plain, with_meta", [
+        ({"edited": False}, (False, None), (True, None)),
+        ({"edited": True}, (True, None), (True, None)),
+        ({"edited": 1600000000}, (True, 1600000000), (True, 1600000000)),
+        ({"edited": 1600000000.0}, (True, 1600000000), (True, 1600000000)),
+        ({}, (None, None), (True, None)),
+        ({"edited": None}, (None, None), (True, None)),
+    ], ids=["false", "true", "int", "float_whole", "missing", "null"])
+    def test_is_edited_and_edited_on(self, edited, plain, with_meta, meta):
+        result = transform_json({"id": "abc", **edited, **meta}, "2024-01", ["is_edited", "edited_on"])
+        expected = with_meta if meta else plain
+        assert result[2:] == list(expected)
+        assert [type(value) for value in result[2:]] == [type(value) for value in expected]
+
+    @pytest.mark.parametrize("meta", [{}, {"_meta": {"is_edited": True}}], ids=["no_meta", "meta_is_edited"])
+    @pytest.mark.parametrize("edited", [1600000000.5, "1600000000"], ids=["float_fraction", "text"])
+    def test_edited_of_another_kind_is_refused(self, edited, meta):
+        with pytest.raises(WrongKind, match="edited"):
+            transform_json({"id": "abc", "edited": edited, **meta}, "2024-01", ["is_edited", "edited_on"])
+
+    @pytest.mark.parametrize("record, expected", [
+        ({"promoted": True, "is_created_from_ads_ui": False}, True),
+        ({"is_created_from_ads_ui": True}, True),
+        ({"promoted": False}, True),
+        ({}, False),
+    ], ids=["promoted_true", "from_ads_ui", "promoted_key_only", "none"])
+    def test_is_ad_levels(self, record, expected):
+        assert transform_json({"id": "abc", **record}, "2024-01", ["is_ad"])[2] is expected
+
+    @pytest.mark.parametrize("record, expected", [({"crosspost_parent": "t3_abc"}, "t3_abc"), ({}, None)])
+    def test_crosspost_parent_passes_through(self, record, expected):
+        assert transform_json({"id": "abc", **record}, "2024-01", ["crosspost_parent"])[2] == expected
+
+
 # ============================================================================
 # parse_to_csv end-to-end: comments to CSV
 # ============================================================================
@@ -603,6 +641,18 @@ class TestRowTypeCheckAtEndOfFile:
         with pytest.raises(RowTypeError, match="2 values"):
             process_single_file(input_file, str(tmp_path / "RC_2024-01.parquet"), "comments", _CHECK_TYPES, ["controversiality"], file_format="parquet")
         assert any("controversiality" in line and "0 or 1" in line and "2 (id a1)" in line for line in capsys.readouterr().out.splitlines())
+
+    def test_an_edited_time_with_a_fraction_fails_the_file(self, tmp_path, capsys):
+        input_file = _write_dump(tmp_path, [
+            {"id": "a1", "edited": 1600000000.5},
+            {"id": "a2", "edited": 1600000000},
+            {"id": "a3", "edited": 1600000001.25},
+        ])
+        types = {**_CHECK_TYPES, "is_edited": "boolean", "edited_on": "integer"}
+        with pytest.raises(RowTypeError, match="2 values"):
+            process_single_file(input_file, str(tmp_path / "RC_2024-01.parquet"), "comments", types, ["is_edited", "edited_on"], file_format="parquet")
+        assert any(line.split()[1:3] == ["edited", "float"] and "1600000000.5 (id a1)" in line for line in capsys.readouterr().out.splitlines())
+        assert sorted(p.name for p in tmp_path.iterdir()) == ["in"]
 
 
 # ============================================================================

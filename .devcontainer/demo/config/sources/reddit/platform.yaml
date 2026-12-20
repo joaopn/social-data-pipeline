@@ -86,9 +86,13 @@ field_types:
   active: boolean
   is_deleted: boolean
   removal_type: text
+  is_edited: boolean
+  edited_on: integer
+  is_ad: boolean
   num_comments: integer
   upvote_ratio: float
   num_crossposts: integer
+  crosspost_parent: text
   subreddit_subscribers: integer
   locked: boolean
   quarantine: boolean
@@ -114,6 +118,7 @@ fields:
     - upvote_ratio
     - num_comments
     - num_crossposts
+    - crosspost_parent
     - total_awards_received
     - subreddit
     - subreddit_subscribers
@@ -125,6 +130,9 @@ fields:
     - over_18
     - is_deleted
     - removal_type
+    - is_ad
+    - is_edited
+    - edited_on
     - author
     - author_flair_text
     - author_created_utc
@@ -148,6 +156,8 @@ fields:
     - distinguished
     - is_deleted
     - removal_type
+    - is_edited
+    - edited_on
     - author
     - author_flair_text
     - author_created_utc

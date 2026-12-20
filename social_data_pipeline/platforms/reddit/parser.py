@@ -11,6 +11,7 @@ This module contains Reddit-specific parsing logic including:
 
 import os
 import logging
+import math
 import re
 from collections import Counter
 from pathlib import Path
@@ -264,6 +265,52 @@ def determine_retrieved_utc(data: Dict, counter: Optional[Counter] = None):
     return None
 
 
+def determine_edited(data: Dict) -> Tuple[Optional[bool], Optional[int]]:
+    """
+    The record's (is_edited, edited_on), from the raw field edited (false, true, or a time as an integer or a float) and _meta.is_edited (from 2023-11, true when the text changed between the dump's two retrievals).
+
+    is_edited, first match wins: edited is a number or true gives True; _meta.is_edited is true gives True; edited is false gives False; otherwise (edited missing or null) None.
+
+    edited_on: edited when it is an integer, or a float with no fractional part as an integer; otherwise None.
+
+    Raises WrongKind for an edited that is a float with a fractional part or not finite, or of any kind other than a boolean, a number or null, and for a _meta.is_edited that is not a boolean or null.
+    """
+    edited = data.get('edited')
+    edited_on = None
+    if _is_plain_int(edited):
+        edited_on = edited
+    elif isinstance(edited, float):
+        if not math.isfinite(edited) or not edited.is_integer():
+            raise _wrong_kind('edited', edited, 'a time in whole seconds')
+        edited_on = int(edited)
+    elif edited is not None and not isinstance(edited, bool):
+        raise _wrong_kind('edited', edited, 'a boolean or a time')
+
+    meta = _get_meta(data)
+    meta_is_edited = meta.get('is_edited') if meta is not None else None
+    if meta_is_edited is not None and not isinstance(meta_is_edited, bool):
+        raise _wrong_kind('_meta.is_edited', meta_is_edited, 'a boolean')
+
+    if edited_on is not None or edited is True:
+        return True, edited_on
+    if meta_is_edited is True:
+        return True, None
+    if edited is False:
+        return False, None
+    return None, None
+
+
+def determine_is_ad(data: Dict) -> bool:
+    """
+    Whether a submission is an advertising record, first match wins: promoted is true; is_created_from_ads_ui is true; the record carries the key promoted at all (whatever its value); otherwise False.
+
+    Raises WrongKind for a promoted or is_created_from_ads_ui that is not a boolean or null.
+    """
+    promoted = _flag_is_set('promoted', data.get('promoted'))
+    from_ads_ui = _flag_is_set('is_created_from_ads_ui', data.get('is_created_from_ads_ui'))
+    return promoted or from_ads_ui or 'promoted' in data
+
+
 def get_all_columns(data_type: str, fields_to_extract: List[str]) -> List[str]:
     """
     Get the full column list for CSV header.
@@ -283,6 +330,7 @@ def transform_json(data: Dict, dataset: str, fields_to_extract: List[str], file_
 
     - retrieved_utc comes from determine_retrieved_utc; a _meta.retrieved_2nd_on of 0 is counted in counter when one is given
     - is_deleted and removal_type come from the removal waterfall (determine_removal_status)
+    - is_edited and edited_on come from determine_edited, is_ad from determine_is_ad, each only when requested
     - the extracted fields named in NAMED_CONVERSIONS go through their conversion
     - subreddit and author are lowercased when they are text
     """
@@ -294,6 +342,17 @@ def transform_json(data: Dict, dataset: str, fields_to_extract: List[str], file_
     # Add deletion status to data
     data['is_deleted'] = is_deleted
     data['removal_type'] = removal_type
+
+    # is_edited, edited_on and is_ad only when requested in field list
+    if 'is_edited' in fields_to_extract or 'edited_on' in fields_to_extract:
+        is_edited, edited_on = determine_edited(data)
+        if 'is_edited' in fields_to_extract:
+            data['is_edited'] = is_edited
+        if 'edited_on' in fields_to_extract:
+            data['edited_on'] = edited_on
+
+    if 'is_ad' in fields_to_extract:
+        data['is_ad'] = determine_is_ad(data)
 
     # Compute id10 only if requested in field list (base 36 id to base 10)
     if 'id10' in fields_to_extract:

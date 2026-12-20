@@ -609,7 +609,7 @@ Each source has a `platform.yaml` in `config/sources/<name>/` that defines the p
 |-----|-------------|
 | `db_schema` | Database schema name for this source. |
 | `data_types` | List of data types this source supports. |
-| `file_format` | Output format: `parquet` (default) or `csv` (alternate, for external tool compatibility). |
+| `file_format` | Output format: `parquet` (setup's default) or `csv` (alternate, for external tool compatibility). Required: parse refuses a source without it. |
 | `parquet_row_group_size` | Rows per row group in the parsed Parquet files. Optional; default 1,000,000. |
 | `input_format` | Input file format: `ndjson` (default), `csv`, or `parquet`. CSV input uses Polars for robust parsing. Parquet is auto-set when using `--hf`. Custom platforms only. |
 | `input_csv_delimiter` | Delimiter for CSV input files (default: `,`). Supports tab (`\t`), pipe (`|`), etc. Only used when `input_format: csv`. |
@@ -627,7 +627,7 @@ Each source has a `platform.yaml` in `config/sources/<name>/` that defines the p
 | `sr_indexes` | Index fields per data type (used by sr_ingest). Plain list = bitmap, or `{bitmap: [...], bloomfilter: [...]}`. Falls back to `indexes` (read list-only). |
 | `sr_ml_indexes` | Index fields per classifier table (used by sr_ml). Keyed by data type + classifier suffix. Same shapes as `sr_indexes`. No fallback. |
 | `sr_buckets` | StarRocks buckets (tablets) per table: one number for every table, or a `{data_type: N}` mapping. Asked during `source add` only when the source uses `sr_ingest`; when absent, StarRocks picks the bucket count. |
-| `field_types` | Type definitions for each field (integer, text, boolean, etc.). |
+| `field_types` | The type of each field, by name: `integer` (32-bit), `bigint`, `float` (32-bit), `boolean`, `text`, `['char', N]` or `['varchar', N]`. Every column parse writes (`mandatory_fields` plus the data type's `fields`, a dotted field under its last segment) needs one; parse refuses the source otherwise, and refuses any other type. See [How parse checks every row](parsing.md#how-parse-checks-every-row). |
 | `fields` | Fields to extract per data type. |
 | `mandatory_fields` | Columns placed before `fields` in every data type (NOT NULL in PostgreSQL, kept as key columns in classifier outputs). Reddit: `dataset`, `id`; custom platforms: `dataset`, which setup always writes. |
 | `primary_key` | Column unique per row. PostgreSQL makes it the primary key and upserts on it; StarRocks uses a Primary Key table. When absent, PostgreSQL appends without deduplication and StarRocks uses a Duplicate Key table. Reddit: `id`; custom platforms: optional, asked during `source add`. |
@@ -683,12 +683,12 @@ fields:
     - created_utc
     - id10
     - score
-    # ... 26 fields total ...
+    # ... 30 fields total ...
   comments:
     - retrieved_utc
     - created_utc
     - link_id
-    # ... 18 fields total ...
+    # ... 20 fields total ...
 ```
 
 ### Custom platforms: `config/sources/<name>/platform.yaml`

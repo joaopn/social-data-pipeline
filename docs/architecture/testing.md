@@ -109,8 +109,8 @@ Unit tests target **silent-failure code**: config merge, dispatch, dedup SQL, au
 
 | File | What it covers |
 |---|---|
-| `test_config.py` | YAML config loading, deep merge (overlay rules, list replacement), `get_required` strictness, `validate_processing_config` and `validate_classifier_config` |
-| `test_parser.py` | Type enforcement, CSV escaping, null-byte stripping, nested dot-notation field access |
+| `test_config.py` | YAML config loading, deep merge (overlay rules, list replacement), `get_required` strictness, `validate_processing_config`, `validate_classifier_config` and `validate_platform_types` |
+| `test_parser.py` | The row type check (exact kinds, bounds, counts per field and kind, the end-of-file table), CSV escaping, null-byte stripping, nested dot-notation field access |
 | `test_state.py` | Pipeline state JSON resume and recovery, atomic temp-rename, the state file's shape |
 | `test_decompress.py` | `.zst`, `.gz`, `.xz` and `.tar.gz` round trips; marked `slow` |
 | `test_classifier_scope.py` | `normalize_classifier_entries`: the per-classifier `data_types` scope |
@@ -210,7 +210,7 @@ The scheduler's database drivers and FastAPI are replaced by stand-ins (`tests/j
 | Folder | Files | What they cover |
 |---|---|---|
 | `orchestrators/` | `test_parse_orchestrator.py` | File detection: pattern matching across compressed, extracted and parsed file lists, data-type routing |
-| `platforms/` | `test_reddit_parser.py`, `test_custom_parser.py` | Base-36 ids, the deletion waterfall, field extraction, format drift (`retrieved_on`, `retrieved_utc`, `_meta.retrieved_2nd_on`); NDJSON, CSV and Parquet input, dot-notation and array-index access, type enforcement |
+| `platforms/` | `test_reddit_parser.py`, `test_custom_parser.py` | Base-36 ids, the deletion waterfall, field extraction, format drift (`retrieved_on`, `retrieved_utc`, `_meta.retrieved_2nd_on`); the named conversions, removal names, `is_edited`, `edited_on` and `is_ad`, lines that cannot be read; NDJSON, CSV and Parquet input, dot-notation and array-index access, the row type check and the strict cast |
 | `classifiers/` | `test_lingua_io.py` | Lingua's batched file readers, without the lingua backend |
 | `webui/` | 22 files, `test_webui_*.py` | The request checks and headers, login and sessions, the pages, the table of actions against the registry, how an action travels and is confirmed, the output view, the Management, Queue and Chat windows, the setup forms of the MCP servers and the scheduler and the restart, the Add source wizard (a Hugging Face dataset and its download included), reconfiguring a source and its classifiers, the database setup in steps and its change, the index picker, the entry point's settings, error sentences, the statement escapes and hints, log cleaning, the prose renderer, the pure parts. Route tests run the whole application with a stand-in broker that records every call, and check after every test that each call is in the web UI's table |
 | `gateway/` | `test_gateway_server.py`, `test_gateway_table.py`, `test_gateway_secret.py` | The gateway against stand-in upstreams with raw bytes for the hostile cases: the credential never leaking, nothing outside the table forwarded, request smuggling refused, header allow-lists, model bodies checked, limits; its config and command line; the queue listener's secret file and header |

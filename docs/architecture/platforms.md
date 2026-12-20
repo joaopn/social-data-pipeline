@@ -43,8 +43,8 @@ The parse profile delegates to a platform-specific parser based on the `PLATFORM
 
 | Platform | Parser | What it does |
 |----------|--------|--------------|
-| `reddit` (default) | `social_data_pipeline/platforms/reddit/parser.py` | Deletion detection, base-36 id conversion, retrieval-time format compatibility, lowercased `author` and `subreddit` (below) |
-| `custom/<name>` | `social_data_pipeline/platforms/custom/parser.py` | JSON, CSV and Parquet parsing with configurable field extraction and type enforcement; Parquet input is used for Hugging Face datasets |
+| `reddit` (default) | `social_data_pipeline/platforms/reddit/parser.py` | Deletion detection and removal names, base-36 id conversion, retrieval-time format compatibility, the split of `edited`, the advertising mark, four named conversions, lowercased `author` and `subreddit` (below) |
+| `custom/<name>` | `social_data_pipeline/platforms/custom/parser.py` | JSON, CSV and Parquet parsing with configurable field extraction, the row type check for JSON input and a strict cast for CSV and Parquet input; Parquet input is used for Hugging Face datasets |
 
 | | Reddit | Custom | Hugging Face |
 |---|---|---|---|
@@ -52,73 +52,93 @@ The parse profile delegates to a platform-specific parser based on the `PLATFORM
 | Parser | `platforms/reddit/parser.py` | `platforms/custom/parser.py` | The custom parser with `input_format: parquet` |
 | Input | NDJSON dumps `RS_YYYY-MM.*` and `RC_YYYY-MM.*` in `submissions/` and `comments/` | NDJSON, CSV or Parquet, names matching the patterns set at setup | Parquet files fetched by `python sdp.py source download` |
 | `dataset` column | The month from the file name (`RC_2024-01` gives `2024-01`) | The file's name without extension | The file's name without extension |
-| Computed fields | `is_deleted`, `removal_type`, `id10`; `retrieved_utc` from older or newer field names | None | None |
+| Computed fields | `is_deleted`, `removal_type`, `id10`, `is_edited`, `edited_on`, `is_ad`; `retrieved_utc` from older or newer field names | None | None |
 | File patterns | From the template | Built from a glob you type at setup | Generated from the dataset's configs |
 
-Every output starts with the `dataset` column (Reddit puts `id` right after it), followed by the fields configured for that data type. For NDJSON input, lines that are not valid JSON are counted and logged to `parsing_errors_<data_type>.log`.
+Every output starts with the `dataset` column (Reddit puts `id` right after it), followed by the fields configured for that data type.
+
+## The row type check
+
+Both parsers write values as the record holds them, with no cast, and every row passes one check before it is written (`RowTypeCheck` in `social_data_pipeline/core/parser.py`; for Parquet output `BatchedParquetWriter` runs it): each value is `None` or exactly the Python type of its column's declared type, within that type's bounds (a 32-bit or 64-bit integer, a finite 32-bit float, a text of at most N characters for `char(N)` and `varchar(N)`). A row with a mismatch is not written, and each mismatch is counted per field, kind of value found and type expected, with one example. A line that is not valid JSON (also written to `parsing_errors_<data_type>.log`), a line that is not a JSON object, and a Reddit record without an `id` join the same count, and so does a value that one of the Reddit parser's rules refuses (`WrongKind`). Reading goes on to the end of the file; when anything was counted, the table is printed, the temp file is removed and the file fails (`RowTypeError`). What the user sees is on [Parsing](../user-guide/parsing.md#how-parse-checks-every-row).
+
+NDJSON input is read line by line with only a line feed ending a line; bytes that are not valid UTF-8 are replaced by U+FFFD, NUL characters removed and blank lines skipped, and the three counts are printed per file (`NdjsonLines`).
+
+Before any file is read, the parse orchestrator refuses a `platform.yaml` whose `field_types` holds anything but the seven type forms, whose written columns (`mandatory_fields` plus the data type's `fields`, by the last segment of a dotted name) are not all typed, or whose `file_format` is missing or not `csv` or `parquet` (`validate_platform_types` in `social_data_pipeline/core/config.py`). Setup runs the same check on every `platform.yaml` it writes, so it never writes one that parse would refuse.
 
 ## Reddit
 
-The Reddit parser adds three computed behaviours on top of field extraction, and lowercases `author` and `subreddit`. The user-level meaning of each field is on [Reddit dumps](../user-guide/reddit.md).
+The Reddit parser adds computed fields and a few named conversions on top of field extraction, and lowercases `author` and `subreddit` when they are text. A field the record does not have stays `None` and is stored empty: no rule gives a missing field a default. The user-level meaning of each field is on [Reddit dumps](../user-guide/reddit.md).
 
 ### retrieved_utc format compatibility
 
-The parser sets `retrieved_utc` from several sources, in this priority:
+The parser sets `retrieved_utc` to the first of these that is present; a missing key and null count as absent at every level:
 
 | Priority | Format | Source |
 |----------|--------|--------|
-| 1 | Modern format | `retrieved_utc` directly |
-| 2 | Old format | `retrieved_on`, if `retrieved_utc` is missing |
-| 3 | New format (2023-11+) | `_meta.retrieved_2nd_on` when available, replacing either of the above, since the second retrieval is more reliable |
+| 1 | New format (2023-11+) | `_meta.retrieved_2nd_on`, the second retrieval. A value of 0 counts as absent, and the rows that held it are counted and printed per file |
+| 2 | Modern format | `retrieved_utc` |
+| 3 | Old format | `retrieved_on` |
 | 4 | Pre-2010 Arctic Shift dumps | No retrieval metadata exists, so the column ingests as NULL |
 
 The database column is nullable because pre-2010 dumps genuinely lack retrieval timestamps; forcing `NOT NULL` would make every row from those dumps fail COPY. Deduplication treats NULL as smallest, so a real timestamp always wins over NULL when the same id appears across mixed-era dumps. See [Databases and ingestion](databases.md#fast-initial-load-new-tables) for the full ORDER BY.
 
 ### id10 (base-36 conversion)
 
-Reddit ids are base-36 (digits 0-9 and letters a-z). The `id10` field holds the base-10 equivalent as a `bigint`, for applications that need numeric ids or sorting. It is computed only when `id10` is listed in the platform config `fields`.
+Reddit ids are base-36 (digits 0-9 and letters a-z). The `id10` field holds the base-10 equivalent as a `bigint`, for applications that need numeric ids or sorting. It is computed only when `id10` is listed in the platform config `fields`, and only from an id made of digits and lowercase letters: any other id is refused by the rule and fails the file, and so does a value beyond 64 bits. `id` itself is `text` and stored whole, whatever its length.
 
 ### is_deleted and removal_type (waterfall algorithm)
 
-The parser detects deleted and removed content with a waterfall: it checks several data sources in priority order, and the first match wins.
+The parser detects deleted and removed content with a waterfall: it checks several data sources in priority order, and the first match wins. At each level a missing key, null and (for text fields) empty text count as absent; a value of another kind is refused and fails the file. A record that is not removed gets `is_deleted` false and an empty `removal_type`.
 
-| Priority | Source field | Era | Detection |
-|----------|--------------|-----|-----------|
-| 1 | `_meta.removal_type` | 2023-11+ | Arctic Shift ground truth, passed through as the canonical value |
-| 2 | `_meta.was_deleted_later` | 2023-11+ | Marks as deleted, then keeps checking for a specific removal type |
-| 3 | `removed_by_category` | 2018+ | Gold standard from the Reddit API |
-| 4 | `spam` (boolean) | 2020+ | Reddit API spam flag |
-| 5 | `removed` (boolean) | 2020+ | Reddit API removed flag |
-| 6 | `banned_by` | 2008-2018 | Legacy field: `true` = Reddit spam filter, `"AutoModerator"` = automod, any other string = moderator |
-| 7 | Text content | All | `[deleted]` or `[removed]` markers in `body` / `selftext` |
-| 8 | `author` | All | `author == '[deleted]'` |
+| Priority | Source field | Era | `removal_type` |
+|----------|--------------|-----|----------------|
+| 1 | `_meta.removal_type` | Both kinds, 2023-11+ | Its text, lowercased; `removed by reddit` becomes `reddit` |
+| 2 | `_meta.was_deleted_later` (true) | Both kinds, 2023-11+ | Marks the record as deleted; the name comes from a later level, else `deleted` |
+| 3 | `removed_by_category` | Submissions, 2019-09+ | Its text, lowercased |
+| 4 | `spam` (true) | 2020+ | `reddit` |
+| 5 | `removed` (true) | 2020+ | `removed` |
+| 6 | `banned_by` | 2008-2018 | True or the text `true` (any case): `reddit`; `AutoModerator` (any case): `automod_filtered`; any other text: `moderator`; false counts as absent |
+| 7 | `body` or `selftext` | All | Exactly `[removed]`: `removed`; exactly `[deleted]`: `deleted` |
+| 8 | `author` | All | Exactly `[deleted]`: `deleted` |
 
-The `removed_by_category` field (priority 3) maps to the canonical `removal_type` values:
+The names stored are the source's own words: `deleted`, `author`, `moderator`, `reddit`, `anti_evil_ops`, `admin`, `automod_filtered`, `community_ops`, `content_takedown`, `copyright_takedown`, `trademark_takedown` and `removed`, plus any other category of levels 1 and 3 as it comes, lowercased. No category is folded into another, and none is guessed.
 
-| `removed_by_category` | `removal_type` |
-|-----------------------|----------------|
-| `deleted`, `author` | `deleted` |
-| `moderator` | `moderator` |
-| `reddit`, `anti_evil_ops`, `admin` | `reddit` |
-| `automod_filtered` | `automod_filtered` |
-| `content_takedown` | `content_takedown` |
-| `copyright_takedown` | `copyright_takedown` |
-| `community_ops` | `community_ops` |
-| Unknown categories | `moderator` (conservative default) |
+### Named conversions
+
+The only conversions of source values in the Reddit parser are listed in one place, `NAMED_CONVERSIONS` in `platforms/reddit/parser.py`. Each covers a form that the dumps are known to hold; any other value is passed on unchanged, so that the row check refuses it.
+
+| Field | Form converted | Result |
+|-------|----------------|--------|
+| `created_utc` | Text of ASCII digits (dumps of 2007-11 to 2015-11) | The integer |
+| `upvote_ratio` | An integer (dumps from 2023-04 hold 0 and 1) | The same number as a float |
+| `parent_id` | A non-negative integer, the parent's base-10 id (some comments of 2023-04 to 2025-03) | Base 36 with the prefix `t3_` when that equals the record's `link_id`, else `t1_`; `32053427645` becomes `t1_eq3s725` |
+| `controversiality` | `0` or `1` | `false` or `true` (the column is a `boolean`); any other value is refused |
+
+### is_edited, edited_on and is_ad
+
+The dump's `edited` holds a category (`false`, `true`) or a quantity (the time of the edit), so it becomes two columns. Several fields mark advertising across eras, so they go into one column.
+
+| Column | Rule, first match wins |
+|--------|------------------------|
+| `is_edited` | `edited` is a number or true: true; `_meta.is_edited` is true: true; `edited` is false: false; otherwise empty |
+| `edited_on` | `edited` when it is an integer, or a float with no fractional part as an integer; otherwise empty. A float with a fraction or not finite is refused |
+| `is_ad` | `promoted` is true; `is_created_from_ads_ui` is true; the record carries the key `promoted` at all, whatever its value: true. Otherwise false |
+
+An `edited` of another kind than a boolean, a number or null, a `_meta.is_edited` that is not a boolean or null, and a `promoted` or `is_created_from_ads_ui` that is not a boolean or null are refused and fail the file. Each column is computed only when it is listed in the data type's `fields`.
 
 ## Custom platforms
 
-Custom platforms (`PLATFORM=custom/<name>`) parse JSON, CSV and Parquet into Parquet or CSV for arbitrary data sources, with no platform-specific logic: pure data transformation, no assumptions about content. Each custom source has one self-contained `config/sources/<name>/platform.yaml`, with no merging. Field types defined there are enforced during parsing.
+Custom platforms (`PLATFORM=custom/<name>`) parse JSON, CSV and Parquet into Parquet or CSV for arbitrary data sources, with no platform-specific logic: pure data transformation, no assumptions about content. Each custom source has one self-contained `config/sources/<name>/platform.yaml`, with no merging. Every written column needs a type there, and the parser checks every value against it.
 
 | Input | How the custom parser reads it |
 |-------|--------------------------------|
-| NDJSON (`input_format: ndjson`, the default) | Line by line: field extraction with dot-notation (`user.profile.name`) and array indexing (`items.0.id`), then type enforcement |
-| CSV (`input_format: csv`) | Column selection and type casting through Polars, streamed in batches, which handles ragged rows, encoding issues, mixed quoting and configurable delimiters (comma, tab, pipe; `input_csv_delimiter`) |
-| Parquet (`input_format: parquet`) | Column selection, null-byte stripping and type enforcement through Polars; used for Hugging Face parquet files downloaded to `data/extracted/`. A configured field missing from the file becomes a null column, with a warning |
+| NDJSON (`input_format: ndjson`, the default) | Line by line: field extraction with dot-notation (`user.profile.name`) and array indexing (`items.0.id`), then the row type check |
+| CSV (`input_format: csv`) | Column selection and a strict cast to the declared types through Polars, streamed in batches, which handles ragged rows, encoding issues, mixed quoting and configurable delimiters (comma, tab, pipe; `input_csv_delimiter`). A value that cannot be cast fails the file, naming the column. The reader runs with `ignore_errors`, so a value that does not parse as the kind Polars inferred for its column from the first rows becomes null before the cast |
+| Parquet (`input_format: parquet`) | Column selection, null-byte stripping and a strict cast to the declared types through Polars; used for Hugging Face parquet files downloaded to `data/extracted/`. A value that cannot be cast fails the file, naming the column. A configured field missing from the file becomes a null column, with a warning |
 
 | Output (`file_format` in `platform.yaml`) | What changes |
 |-------------------------------------------|--------------|
-| `parquet` (setup's default) | Typed columns, zstd compression, row groups of `parquet_row_group_size` rows; text keeps its newlines, only NUL bytes are removed |
+| `parquet` (setup's default) | Typed columns with the declared widths (`integer` and `float` 32-bit, `bigint` 64-bit), zstd compression, row groups of `parquet_row_group_size` rows; text keeps its newlines, only NUL bytes are removed |
 | `csv` | Header row, text values quoted and escaped |
 
 The setup questions for custom sources are on [Your own data and Hugging Face](../user-guide/custom-data.md).
@@ -132,7 +152,7 @@ The setup questions for custom sources are on [Your own data and Hugging Face](.
 1. **Fetches metadata** from the Hugging Face API: dataset configs, field names and feature types.
 2. **Groups HF configs by schema**: configs with identical field sets are grouped together.
 3. **Interactive data type assignment**: you name each group (for example `comments`, `submissions`) and select which fields to include.
-4. **Type auto-mapping**: HF feature types are mapped to SDP SQL types (`string`→`text`, `int64`→`bigint`, `float`→`float`, `bool`→`boolean`). Unmappable types (sequences, structs) can be skipped, cast to text, or given a custom type.
+4. **Type auto-mapping**: HF feature types are mapped to SDP SQL types (`string`→`text`, `int64`→`bigint`, `float`→`float`, `bool`→`boolean`). Unmappable types (sequences, structs) can be skipped, cast to text, or given a type typed in as `integer`, `bigint`, `float`, `boolean`, `text`, `char(N)` or `varchar(N)` (the last two stored as `['char', N]` and `['varchar', N]`); anything else is asked again.
 5. **Generates platform.yaml** with `input_format: parquet`, `hf_dataset`, `hf_config_map` and auto-generated file patterns.
 
 ### How `source download` works
@@ -191,13 +211,13 @@ A built-in platform needs code in several places, because only Reddit is wired i
 **2. Create the parser module.** Write `social_data_pipeline/platforms/<platform>/parser.py` with these functions:
 
 ```python
-def transform_json(data, dataset, data_type_config, fields_to_extract, file_format='csv'):
-    """Transform a single JSON record into a list of values."""
+def transform_json(data, dataset, fields_to_extract, file_format='csv'):
+    """Transform a single JSON record into a list of values, without casting them."""
     ...
 
 def process_single_file(input_file, output_file, data_type, data_type_config, fields_to_extract,
                         file_format='csv', parquet_row_group_size=0):
-    """Process a single JSON file to Parquet/CSV. Returns (input_size, output_file)."""
+    """Process a single JSON file to Parquet/CSV through the row type check. Returns (input_size, output_file)."""
     ...
 
 def parse_to_csv(input_file, output_dir, data_type, platform_config, use_type_subdir=True):
@@ -250,6 +270,8 @@ python sdp.py run parse --source <name>
 
 **Raw is kept and organizing is a separate step.** Hugging Face downloads go to `dumps/` as a 1-to-1 mirror and only then get copied into `extracted/` by data type, so regrouping configs needs no new download and `dumps/` always shows what the origin published. The cost is that the Parquet files are stored twice, once in each folder.
 
-**Parquet is the default output.** Parquet keeps types and the original text, compresses well, and is read directly by PostgreSQL (`pg_parquet`), StarRocks and the classifiers. The cost is that code finding no `file_format` assumes CSV, so an older `platform.yaml` without the key keeps producing CSV.
+**Parquet is the default output.** Parquet keeps types and the original text, compresses well, and is read directly by PostgreSQL (`pg_parquet`), StarRocks and the classifiers. The cost is that `file_format` must be in every `platform.yaml`: parse refuses an older one without the key until `file_format` is added.
+
+**A value that does not fit its column stops the file; nothing is converted unless a rule says so.** A cast that accepts neighbouring types, cuts a text or turns a failure into an empty value changes the data without a trace, so the only conversions are the named ones, a missing field stays empty, and a file with any mismatch is not written; reading on to the end of the file shows every kind of problem in one run. The cost is that a dump holding a form nobody has seen yet stops its file until the config or a named rule covers it.
 
 **Parsing streams with bounded memory.** NDJSON and CSV inputs are processed row by row or in batches, and Parquet output is written one row group at a time, so a multi-hundred-gigabyte monthly dump parses in fixed memory. The cost is the Parquet-input exception: the selected columns of each input file are loaded whole into memory before writing.

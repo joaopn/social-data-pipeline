@@ -16,7 +16,7 @@ The Reddit platform (`PLATFORM=reddit`) is the default and the only built-in pla
 | `submissions` | `RS_YYYY-MM.*` | Reddit posts (submissions) |
 | `comments` | `RC_YYYY-MM.*` | Reddit comments |
 
-The parser adds Reddit-specific work on top of plain field extraction: it detects deleted and removed content, converts the base-36 ids to numbers, and reads the retrieval time from whichever field each era of dumps carries.
+The parser adds Reddit-specific work on top of plain field extraction: it detects deleted and removed content and names the removal, reads the retrieval time from whichever field each era of dumps carries, splits the dump's `edited` field in two, marks advertising submissions, converts the base-36 ids to numbers, and applies four named conversions to values that some dumps hold in another form. Every other value is written as the dump gives it, and must be exactly of its column's type: a file with a value that does not fit is not written (see [Parsing](parsing.md#how-parse-checks-every-row)).
 
 ## Where to put the dumps
 
@@ -54,72 +54,114 @@ These fields are always emitted by the parser regardless of the `fields` config 
 | Field | Type | Description |
 |-------|------|-------------|
 | `dataset` | char(7) | Derived from the file name (`RS_2024-01` → `2024-01`) |
-| `id` | varchar(7) | Reddit's base-36 unique identifier |
+| `id` | text | Reddit's base-36 unique identifier, stored whole whatever its length |
 
-`retrieved_utc` is always emitted by the parser too, but its database column is nullable by design: pre-2010 Arctic Shift dumps have no retrieval timestamp, so those rows store NULL. When the same id appears in several dumps, a row with a real timestamp always wins over one with NULL. How the parser picks the timestamp, and the full deduplication order, are in [Platforms](../architecture/platforms.md#retrieved_utc-format-compatibility) and [Databases and ingestion](../architecture/databases.md#fast-initial-load-new-tables).
+A record without an `id` (missing, null or empty text) gives no row: it is counted, and the file fails at its end like a value that does not fit its column.
 
-## Computed fields
+`retrieved_utc` is always emitted by the parser too, but its database column is nullable by design: pre-2010 Arctic Shift dumps have no retrieval timestamp, so those rows store NULL. When the same id appears in several dumps, a row with a real timestamp always wins over one with NULL. How the parser picks the timestamp is under [Retrieval time](#retrieval-time); the full deduplication order is in [Databases and ingestion](../architecture/databases.md#fast-initial-load-new-tables).
 
-| Field | Type | What it means |
-|-------|------|---------------|
-| `id10` | bigint | The base-10 value of the base-36 `id`, for applications that need numeric ids or sorting. Include `id10` in the platform config `fields` to get it. See [Platforms](../architecture/platforms.md#id10-base-36-conversion). |
-| `is_deleted` | boolean | Whether the post or comment was deleted or removed, decided from several fields in priority order. See [Platforms](../architecture/platforms.md#is_deleted-and-removal_type-waterfall-algorithm). |
-| `removal_type` | text | Who removed it, as one of the values below; empty when not removed. |
+## Fields
 
-`removal_type` values:
+The template extracts 30 fields for submissions and 20 for comments, after `dataset` and `id`, in this order within each data type:
 
-| Value | Description |
-|-------|-------------|
-| `deleted` | User deleted their own content |
-| `moderator` | Removed by a subreddit moderator |
-| `reddit` | Removed by a Reddit admin or the spam filter (includes anti_evil_ops, shadowbans) |
-| `automod_filtered` | Removed by AutoModerator |
-| `content_takedown` | Legal or DMCA takedown |
-| `copyright_takedown` | Copyright-specific takedown |
-| `community_ops` | Reddit Community Operations |
-| `''` (empty) | Not removed |
+| Group | Field | Type | Data types | How it is filled |
+|-------|-------|------|------------|------------------|
+| Core | `retrieved_utc` | integer | both | The retrieval time (see [Retrieval time](#retrieval-time)) |
+| Core | `created_utc` | integer | both | The dump's value; text of digits becomes an integer (see [Named conversions](#named-conversions)) |
+| Core | `id10` | bigint | submissions | The base-10 value of `id` (see [id10](#id10)) |
+| Core | `score` | integer | both | The dump's value |
+| Core | `upvote_ratio` | float | submissions | The dump's value; an integer becomes a float (see [Named conversions](#named-conversions)) |
+| Core | `num_comments` | integer | submissions | The dump's value |
+| Core | `num_crossposts` | integer | submissions | The dump's value |
+| Core | `crosspost_parent` | text | submissions | The dump's value: the full id of the submission this one is a crosspost of |
+| Core | `link_id` | text | comments | The dump's value, stored whole |
+| Core | `parent_id` | text | comments | The dump's value, stored whole; a number is written as a Reddit id (see [Named conversions](#named-conversions)) |
+| Core | `controversiality` | boolean | comments | The dump's 0 and 1 as false and true (see [Named conversions](#named-conversions)) |
+| Core | `total_awards_received` | integer | both | The dump's value |
+| Subreddit | `subreddit` | text | both | The dump's value, lowercased |
+| Subreddit | `subreddit_subscribers` | integer | submissions | The dump's value |
+| Status | `stickied` | boolean | both | The dump's value |
+| Status | `gilded` | integer | both | The dump's value |
+| Status | `distinguished` | text | both | The dump's value |
+| Status | `locked`, `quarantine`, `over_18` | boolean | submissions | The dump's values |
+| Status | `is_deleted` | boolean | both | Whether the record was deleted or removed (see [Deleted and removed content](#deleted-and-removed-content)) |
+| Status | `removal_type` | text | both | The name of the removal; empty when the record is not removed (see [Deleted and removed content](#deleted-and-removed-content)) |
+| Status | `is_ad` | boolean | submissions | Whether the submission is an advertisement (see [Edits and advertisements](#edits-and-advertisements)) |
+| Status | `is_edited` | boolean | both | Whether the record was edited (see [Edits and advertisements](#edits-and-advertisements)) |
+| Status | `edited_on` | integer | both | When it was edited, as a Unix time (see [Edits and advertisements](#edits-and-advertisements)) |
+| Author | `author` | text | both | The dump's value, lowercased |
+| Author | `author_flair_text` | text | both | The dump's value |
+| Author | `author_created_utc` | integer | both | The dump's value |
+| Author | `is_submitter` | boolean | comments | The dump's value |
+| Content | `link_flair_text`, `domain`, `url`, `title`, `selftext` | text | submissions | The dump's values |
+| Content | `body` | text | comments | The dump's value |
 
-`subreddit` and `author` are lowercased by the parser.
+The `field_types` section of `config/sources/reddit/platform.yaml` also types fields that are not in the default lists: `comment_karma` and `link_karma` (integer), `profile_over_18` and `active` (boolean), and the language columns that lingua adds, `lang` and `lang2` (`['varchar', 2]`), `lang_prob` and `lang2_prob` (float), `lang_chars` (integer). What each type accepts (an `integer` is a whole number within 32 bits, a `float` a 32-bit float) is under [How parse checks every row](parsing.md#how-parse-checks-every-row).
 
-## Field list
+**A field the dump does not have is stored empty.** When a record lacks a field, or holds null for it, the column is empty (NULL): a missing boolean such as `is_submitter` is not stored as false, a missing `subreddit` or `author` is not stored as empty text, and `removal_type` is empty for a record that is not removed. `subreddit` and `author` are lowercased only when they are text.
 
-Edit the `fields` section in `config/sources/reddit/platform.yaml` to choose which fields are extracted, or run `python sdp.py source configure reddit` to reconfigure interactively (or **Reconfigure…** on the source's page in the [web UI](webui.md#reconfiguring-a-source-and-its-classifiers)).
+Edit the `fields` section in `config/sources/reddit/platform.yaml` to choose which fields are extracted, or run `python sdp.py source configure reddit` to reconfigure interactively (or **Reconfigure…** on the source's page in the [web UI](webui.md#reconfiguring-a-source-and-its-classifiers)). A field you add needs an entry in `field_types` too: parse refuses a source whose written columns are not all typed, before it reads any file.
 
-**Submissions** (26 fields configured):
+## Named conversions
 
-| Group | Fields |
-|-------|--------|
-| Core | `retrieved_utc`, `created_utc`, `id10`, `score`, `upvote_ratio`, `num_comments`, `num_crossposts`, `total_awards_received` |
-| Subreddit | `subreddit` (lowercased), `subreddit_subscribers` |
-| Status | `stickied`, `gilded`, `distinguished`, `locked`, `quarantine`, `over_18`, `is_deleted`, `removal_type` |
-| Author | `author` (lowercased), `author_flair_text`, `author_created_utc` |
-| Content | `link_flair_text`, `domain`, `url`, `title`, `selftext` |
+The parser changes the form of a source value only through these four rules, each for a form that the dumps are known to hold. Any other value that does not match its column's type fails the file.
 
-**Comments** (18 fields configured):
+| Field | The dump gives | Stored as |
+|-------|----------------|-----------|
+| `created_utc` | Text of ASCII digits, for example `"1136073600"` | That integer, `1136073600` |
+| `upvote_ratio` | An integer, `0` or `1` | The same number as a float, `0.0` or `1.0` |
+| `parent_id` | A number: the parent's base-10 id without its prefix | The number in base 36 with the prefix `t3_` when that equals the record's `link_id` (the parent is the submission), else `t1_` (the parent is a comment). `32053427645` becomes `t1_eq3s725` |
+| `controversiality` | `0` or `1` | `false` or `true`. Any other value fails the file |
 
-| Group | Fields |
-|-------|--------|
-| Core | `retrieved_utc`, `created_utc`, `link_id`, `parent_id`, `score`, `controversiality`, `total_awards_received` |
-| Subreddit | `subreddit` (lowercased) |
-| Status | `stickied`, `gilded`, `distinguished`, `is_deleted`, `removal_type` |
-| Author | `author` (lowercased), `author_flair_text`, `author_created_utc`, `is_submitter` |
-| Content | `body` |
+## Retrieval time
 
-## Field types
+`retrieved_utc` is the first of these the record holds:
 
-Defined in the `field_types` section of `config/sources/reddit/platform.yaml`:
+1. `_meta.retrieved_2nd_on`, the time of the second retrieval in dumps from 2023-11 on.
+2. `retrieved_utc`.
+3. `retrieved_on`, the field's name in older dumps.
 
-| Type | Fields |
-|------|--------|
-| `integer` | `retrieved_utc`, `created_utc`, `author_created_utc`, `score`, `gilded`, `controversiality`, `num_comments`, `num_crossposts`, `subreddit_subscribers`, `total_awards_received`, `comment_karma`, `link_karma`, `lang_chars` |
-| `bigint` | `id10` |
-| `float` | `upvote_ratio`, `lang_prob`, `lang2_prob` |
-| `boolean` | `stickied`, `is_submitter`, `is_deleted`, `locked`, `quarantine`, `over_18`, `profile_over_18`, `active` |
-| `text` | `author`, `subreddit`, `body`, `title`, `selftext`, `distinguished`, `author_flair_text`, `link_flair_text`, `domain`, `url`, `removal_type` |
-| `char(7)` | `dataset` |
-| `varchar(7)` | `id` |
-| `varchar(10)` | `link_id`, `parent_id` |
-| `varchar(2)` | `lang`, `lang2` |
+A null counts as absent at every level, and so does a `_meta.retrieved_2nd_on` of 0. The run prints how many rows of a file had a second retrieval of 0, for example `_meta.retrieved_2nd_on of 0, read as absent: 1 rows`. When none of the three is present (pre-2010 dumps), `retrieved_utc` is empty.
+
+## Edits and advertisements
+
+The dump's `edited` field holds `false`, `true` or the time of the edit, so it becomes two columns. Dumps from 2023-11 on also say in `_meta.is_edited` whether the text changed between the dump's two retrievals.
+
+| Column | Value |
+|--------|-------|
+| `is_edited` | True when `edited` is true or a time, or when `_meta.is_edited` is true; false when `edited` is false and `_meta.is_edited` is not true; empty otherwise (no `edited`, or a null one, and no `_meta.is_edited` of true) |
+| `edited_on` | The time in `edited` when it is one, as a whole number of seconds; empty otherwise |
+
+A time in `edited` with a fraction of a second, or an `edited` or `_meta.is_edited` of another kind (a text, for example), fails the file.
+
+`is_ad` (submissions) is true when `promoted` is true, when `is_created_from_ads_ui` is true, or when the record carries the key `promoted` at all, whatever its value; it is false otherwise. A `promoted` or `is_created_from_ads_ui` that is neither a boolean nor null fails the file.
+
+## id10
+
+`id10` holds the base-10 value of the base-36 `id`, for applications that need numeric ids or sorting. It is computed only when `id10` is listed in the data type's `fields` (submissions, by default). It is read only from an id made of digits and lowercase letters: any other id fails the file, and so does an id whose value does not fit in a 64-bit `bigint`. See [Platforms](../architecture/platforms.md#id10-base-36-conversion).
+
+## Deleted and removed content
+
+`is_deleted` is true when the record was deleted or removed, false otherwise. `removal_type` names the removal, in the source's own words, lowercased; it is empty when the record is not removed.
+
+| `removal_type` | What it means | Where it comes from |
+|----------------|---------------|---------------------|
+| `deleted` | Deleted | `_meta.removal_type` or `removed_by_category` `deleted`; a `body` or `selftext` of exactly `[deleted]`; an `author` of `[deleted]`; `_meta.was_deleted_later` true with no other mark |
+| `removed` | Removed, without saying by whom | `_meta.removal_type` `removed`; the `removed` flag true; a `body` or `selftext` of exactly `[removed]` |
+| `author` | The source's category `author`, kept apart from `deleted` | `_meta.removal_type` or `removed_by_category` |
+| `moderator` | A moderator of the subreddit | `_meta.removal_type` or `removed_by_category` `moderator`; a `banned_by` holding any name other than AutoModerator |
+| `automod_filtered` | AutoModerator | `_meta.removal_type` or `removed_by_category` `automod_filtered`; a `banned_by` of `AutoModerator` (in any case) |
+| `reddit` | Reddit | `_meta.removal_type` or `removed_by_category` `reddit`; `_meta.removal_type` `removed by reddit`; the `spam` flag true; a `banned_by` of true (or the text `true`) |
+| `anti_evil_ops` | Reddit's Anti-Evil Operations | `_meta.removal_type` or `removed_by_category` |
+| `admin` | A Reddit admin | `_meta.removal_type` or `removed_by_category` |
+| `community_ops` | Reddit Community Operations | `_meta.removal_type` or `removed_by_category` |
+| `content_takedown` | A legal takedown | `_meta.removal_type` or `removed_by_category` |
+| `copyright_takedown` | A copyright takedown | `_meta.removal_type` or `removed_by_category` |
+| `trademark_takedown` | A trademark takedown | `_meta.removal_type` or `removed_by_category` |
+| Any other text | The category as the source gives it, lowercased | `_meta.removal_type` or `removed_by_category` |
+| empty | Not removed | |
+
+The fields are read in a fixed order, and the first one that marks the record decides its name: `_meta.removal_type`, `_meta.was_deleted_later`, `removed_by_category`, `spam`, `removed`, `banned_by`, the text of `body` or `selftext`, then `author`. A record marked only by `_meta.was_deleted_later` takes its name from a later field when one marks it, else `deleted`. At every step a missing field, null and empty text say nothing; a value of another kind (a number in `removed_by_category`, for example) fails the file. The order and the eras of each field are in [Platforms](../architecture/platforms.md#is_deleted-and-removal_type-waterfall-algorithm).
 
 ## Database indexes
 

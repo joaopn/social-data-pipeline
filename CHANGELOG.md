@@ -4,6 +4,43 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+Makes parse strict for every source: a value that does not match its column's declared type, or a line that cannot be read, fails its file instead of being cast, cut, stored empty or skipped. Reddit ids are stored whole, and Reddit gets four new columns.
+
+### Added
+
+- Reddit: `crosspost_parent` and `is_ad` for submissions, `is_edited` and `edited_on` for both data types (from the dump's `edited` and `_meta.is_edited`).
+- Parse prints, per file, the bytes that are not valid UTF-8 (replaced by U+FFFD), the NUL characters removed and the blank lines skipped, and for Reddit the rows whose `_meta.retrieved_2nd_on` was 0, when a count is not zero.
+
+### Changed
+
+- **BREAKING:** Parse checks every row it writes from JSON input, for every source: each value must be empty or exactly of its column's type (`integer` a whole number within 32 bits, `bigint` within 64 bits, `float` a finite number within the 32-bit float range, `boolean`, `text`, `char(N)`/`varchar(N)` a text of at most N characters). Nothing is converted: a number given as text, a float given to an integer column or 1 given to a boolean column is a mismatch. Such values were cast, cut or stored empty without a message.
+- **BREAKING:** A file with any mismatch, any line that is not valid JSON or not a JSON object, or a Reddit record without an `id` is read to its end and then fails: parse prints a table of the counts per field and kind of value, with one example each, writes no output file and ends with exit code 1. Lines that were not valid JSON used to be logged and skipped while the file passed; they are still written to the error log.
+- **BREAKING:** Parse refuses a source, before it reads any file, when a type in `field_types` is not one of the seven forms, when a written column has no type, or when `file_format` is missing or not `csv` or `parquet`.
+- **BREAKING:** Custom sources reading CSV or Parquet input: a value that cannot be cast to its declared type fails the file; it used to become empty.
+- **BREAKING:** A field the record does not have is stored empty for every source. A missing boolean was stored as false; for Reddit, a missing `subreddit` or `author` was stored as empty text, and `removal_type` is now empty (not empty text) for a record that is not removed.
+- **BREAKING:** Parquet output carries the declared widths: `integer` and `float` columns are 32-bit (they were 64-bit).
+- **BREAKING:** Only a line feed ends an NDJSON record; a carriage return inside a record stays part of it.
+- **BREAKING:** Reddit `id`, `link_id` and `parent_id` are `text` (they were `varchar(7)` and `varchar(10)`), so ids of any length, such as the comment ids of the dumps from 2026-09 on, are stored whole.
+- **BREAKING:** Reddit `controversiality` is a `boolean`: 0 and 1 become false and true, and any other value fails the file.
+- **BREAKING:** The Reddit parser converts values only through named rules: `created_utc` given as text of digits becomes an integer, `upvote_ratio` given as an integer becomes a float, and a numeric `parent_id` is written in base 36 with `t3_` when it equals the record's `link_id` and `t1_` otherwise. Any other value of the wrong kind fails the file.
+- **BREAKING:** Reddit `retrieved_utc` is the first present of `_meta.retrieved_2nd_on`, `retrieved_utc` and `retrieved_on`; a null counts as absent at every level, and a second retrieval of 0 counts as absent.
+- **BREAKING:** Reddit `removal_type` stores the source's own words, lowercased: `[removed]` and the `removed` flag give `removed` (they gave `moderator`), `author` is no longer folded into `deleted`, `anti_evil_ops` and `admin` no longer into `reddit`, `trademark_takedown` and any other category are stored as they come (unknown categories gave `moderator`), and `removed by reddit` gives `reddit`. The order of the eight levels is unchanged.
+- **BREAKING:** Reddit `id10` is computed only from an id of digits and lowercase letters; any other id fails the file.
+- **BREAKING:** Setup (`source add`, `source configure`, the web UI) checks every `platform.yaml` as parse will and writes nothing when parse would refuse it. A field of your own files without a known type is given `text`, and setup says which; a field type typed in for a Hugging Face field must be `integer`, `bigint`, `float`, `boolean`, `text`, `char(N)` or `varchar(N)` (the last two stored as `['char', N]` and `['varchar', N]`); any other text is refused.
+
+### Upgrade notes
+
+- Rebuild the pipeline image that `parse`, `lingua`, `postgres-ingest` and `postgres-ml` share: `docker compose --profile parse build parse`.
+- An existing Reddit source keeps its own `config/sources/reddit/platform.yaml`, which a change of the template does not reach. Until it is updated, every comments file fails on `controversiality` (written as a boolean into an `integer` column), and ids longer than the old widths fail too. Bring in the new types and fields in one of two ways:
+  - Run `python sdp.py source add reddit` and answer yes to "Reconfigure?". It writes `platform.yaml` again from the template and keeps the previous file as `platform.yaml.bak`. It keeps the answers it asks for, offered with the current values: the folders, the file format, the Parquet row-group size, and the StarRocks bucket count when you tick `sr_ingest` among the profiles. Everything else in the file is reset to the template: the schema name, the field lists, the field types, the indexes (`indexes`, `mongo_indexes`, `sr_indexes`, `ml_indexes`, `sr_ml_indexes`) and the file patterns. Then run `python sdp.py source configure reddit` to set a schema name, fields to leave out or PostgreSQL indexes again, and copy any other setting you had changed from `platform.yaml.bak`; on its own, `source configure reddit` does not change the field types. **Reconfigure…** in the web UI also writes `platform.yaml` again from the template, then applies its Reddit answers.
+  - Or edit the file: under `field_types`, set `id`, `link_id` and `parent_id` to `text` and `controversiality` to `boolean`, and add `crosspost_parent: text`, `is_ad: boolean`, `is_edited: boolean` and `edited_on: integer`; add `crosspost_parent`, `is_ad`, `is_edited` and `edited_on` to the submissions `fields` and `is_edited` and `edited_on` to the comments `fields`.
+- A source whose `platform.yaml` has no `file_format` is refused: add `file_format: csv` (what parse used to assume) or `file_format: parquet`.
+- Files parsed before this change hold the old values (cut ids, `controversiality` as a number, missing booleans as false, the old removal names, 64-bit Parquet columns) and have to be parsed again to get the new ones: parse skips a file whose output exists, so delete it first. A file with a lingua output is skipped as well unless you pass `--no-skip-lingua-files`, and that lingua output, made from the old file, holds the old values too.
+- A database table made with the old column types keeps them: the ingest profiles create a table only when it does not exist. Make the table again before loading the newly parsed files.
+- A custom source whose `field_types` leaves a written field untyped, or names a type that is not one of the seven forms, is refused until the config is corrected: fix `field_types` in its `platform.yaml`. For a source of your own files, `python sdp.py source configure <name>` also gives each untyped field `text`.
+
 ## [3.2.0]
 
 Adds GPU workers, published images and a redesigned Management window, with about 70 fixes.

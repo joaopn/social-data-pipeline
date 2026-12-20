@@ -47,10 +47,10 @@ The setup walks you through:
 | **Data types** | Your data categories (for example posts, users). With `--hf`, HF configs are grouped into data types interactively. |
 | **File patterns** | Glob patterns (for example `data_*.json.gz`, `export_*.csv.zst`) for file detection, converted to regex with the compression detected from the pattern. Generated automatically for HF sources. |
 | **Fields** | Which fields to extract: dot-notation for NDJSON, column headers for CSV and Parquet. With `--hf`, pre-filled from the HF schema. |
-| **Field types** | The PostgreSQL column type of each field. With `--hf`, mapped from the HF feature types. |
+| **Field types** | Not asked for your own files: a field takes the source's current type on a reconfigure, else one of a few common names (`id`, `created_at`, `timestamp`, `author`, `score`, and so on); any other field is given `text`, and setup prints which (`Given the type text: …`). Change them in `platform.yaml` before the first parse. With `--hf`, mapped from the HF feature types (see [Hugging Face datasets](#hugging-face-datasets)). |
 | **Indexes** | Index fields for PostgreSQL and MongoDB ingestion |
 
-This writes `config/sources/mydata/platform.yaml` and the per-profile override files.
+This writes `config/sources/mydata/platform.yaml` and the per-profile override files. Setup checks `platform.yaml` as parse will before it writes anything, and refuses a config that parse would refuse (see [How parse checks every row](parsing.md#how-parse-checks-every-row)). A field's type is looked up by the last segment of its name, so two dotted fields that end the same (`user.name` and `group.name`) share one type; when setup would give them different types, it refuses and names both.
 
 **3. Run.** Parse, then classify or ingest as for any source:
 
@@ -112,6 +112,7 @@ ml_indexes:            # Classifier tables: data type + classifier suffix
   posts_lingua:
     - lang
 field_types:
+  dataset: text        # The column the parser always writes first
   id: text
   created_at: integer
   author: text
@@ -119,6 +120,9 @@ field_types:
   likes: integer
   username: text
   email: text
+  bio: text            # Types profile.bio: a dotted field takes the type of its last segment
+mandatory_fields:
+  - dataset
 fields:
   posts:
     - id
@@ -133,7 +137,7 @@ fields:
     - profile.bio        # Nested field access with dot notation
 ```
 
-Every key is described in [Configuration reference](configuration.md#platform-configuration).
+Every column parse writes needs a type in `field_types`: `dataset` and every field, a dotted field under its last segment. Parse refuses the source before it reads any file otherwise. Every key is described in [Configuration reference](configuration.md#platform-configuration).
 
 ## What custom platforms do
 
@@ -144,7 +148,7 @@ Every key is described in [Configuration reference](configuration.md#platform-co
 | Robust CSV handling | Powered by Polars: handles ragged rows, encoding issues, mixed quoting, and configurable delimiters (comma, tab, pipe) |
 | Nested fields | Dot-notation access to nested JSON, for example `user.profile.name` (NDJSON input) |
 | Array indexing | Access array elements, for example `items.0.id` (NDJSON input) |
-| Type enforcement | Field types defined in the YAML are enforced during parsing |
+| Type check | Every value parse writes from JSON input must be empty or exactly of its field's type, or the file is not written; CSV and Parquet input is cast to the types, and a value that cannot be cast fails the file (see [How parse checks every row](parsing.md#how-parse-checks-every-row)) |
 | No platform-specific logic | Pure data transformation, no assumptions about content |
 | Self-contained config | One file per source, no merging |
 
@@ -152,19 +156,21 @@ Every key is described in [Configuration reference](configuration.md#platform-co
 
 | Type | Description | Example |
 |------|-------------|---------|
-| `integer` | Integer values | `42` |
-| `bigint` | Large integer values | `1234567890123` |
-| `float` | Floating point numbers | `3.14` |
-| `boolean` | True/False values | `true` |
+| `integer` | Whole numbers within 32 bits (-2,147,483,648 to 2,147,483,647); a 32-bit column in Parquet output | `42` |
+| `bigint` | Whole numbers within 64 bits | `1234567890123` |
+| `float` | Finite numbers within the 32-bit float range; a 32-bit column in Parquet output. With JSON input, a number written without a decimal point or exponent (`3`) is a whole number and does not fit | `3.14` |
+| `boolean` | `true` or `false`; with JSON input, `1`, `0` and `"true"` do not fit | `true` |
 | `text` | Variable-length strings | `"hello world"` |
-| `['char', N]` | Fixed-length string; with JSON input, a value longer than N characters is an error | `['char', 2]` |
-| `['varchar', N]` | Variable-length string up to N characters; with JSON input, a longer value is an error | `['varchar', 10]` |
+| `['char', N]` | Fixed-length string; with JSON input, a value longer than N characters does not fit | `['char', 2]` |
+| `['varchar', N]` | Variable-length string up to N characters; with JSON input, a longer value does not fit | `['varchar', 10]` |
+
+These seven forms are the only ones parse accepts: any other entry in `field_types` makes it refuse the source. With JSON input nothing is converted: a value of another kind (a number given as text, for example) fails the file. A field the record does not have is stored empty, whatever its type.
 
 ## Hugging Face datasets
 
 Datasets hosted on [Hugging Face](https://huggingface.co/datasets) can be added as custom sources, with the setup pre-filled from the HF API.
 
-**1. Add the source.** Pass the dataset id with `--hf`. The setup fetches the dataset's configs, fields and types, groups configs with identical fields, and asks you to name each group as a data type and pick its fields.
+**1. Add the source.** Pass the dataset id with `--hf`. The setup fetches the dataset's configs, fields and types, groups configs with identical fields, and asks you to name each group as a data type and pick its fields. A field whose HF type has no SQL mapping (a sequence or a struct) can be skipped, cast to `text`, or given a type you enter: one of `integer`, `bigint`, `float`, `boolean`, `text`, `char(N)` or `varchar(N)` (written to `platform.yaml` as `['char', N]` or `['varchar', N]`). Anything else is refused with the list of forms and asked again; Enter skips the field.
 
 ```bash
 python sdp.py source add idrama --hf iDRAMALab/iDRAMA-scored-2024

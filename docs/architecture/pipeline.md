@@ -57,7 +57,7 @@ data/
 |--------|-------|------------|---------|
 | `dumps/` | Raw files exactly as they came from the origin; never modified | You, or `source download` (phase 1, the mirror) | Extraction (`parse`, `postgres_ingest`, `mongo_ingest`) |
 | `extracted/` | Decompressed or organized input, all original fields | Extraction (in `parse`, `mongo_ingest`, and `postgres_ingest` when it extracts), or `source download` (phase 2, organize) | Parsing, `mongo_ingest` |
-| `parsed/` | The configured fields only, with enforced types, as Parquet (default) or CSV | Parsing (in `parse`, and `postgres_ingest` when it parses) | `lingua`, `ml`, `postgres_ingest`, `sr_ingest` |
+| `parsed/` | The configured fields only, each value checked against its declared type, as Parquet (default) or CSV | Parsing (in `parse`, and `postgres_ingest` when it parses) | `lingua`, `ml`, `postgres_ingest`, `sr_ingest` |
 | `output/lingua/` | Parsed rows plus `lang`, `lang_prob`, `lang2`, `lang2_prob`, `lang_chars` | `lingua` | `ml` (lingua output), `postgres_ingest` / `sr_ingest` (with `prefer_lingua`), `parse` (unless `--no-skip-lingua-files`) |
 | `output/lingua_ingest/` | Key columns plus the language columns only | `lingua`, when an ingest profile has `prefer_lingua: false` | `postgres_ml`, `sr_ml` |
 | `output/<classifier>/` | Key columns, chosen extra fields and score columns | `ml` | `postgres_ml`, `sr_ml` |
@@ -107,17 +107,17 @@ Parsing is platform-specific (see [Platforms](platforms.md)) and writes Parquet 
 
 | Input | Parsing |
 |-------|---------|
-| Reddit | Waterfall deletion detection, base-36 id conversion, format compatibility |
-| Custom NDJSON | Field extraction with dot-notation and type enforcement |
-| Custom CSV | Column selection, type casting, and robust handling of messy files through Polars |
-| Custom Parquet (`input_format: parquet`) | Column selection, null-byte stripping and type enforcement through Polars; used for HF parquet files downloaded to `data/extracted/` |
+| Reddit | Waterfall deletion detection, base-36 id conversion, format compatibility, named conversions, then the row type check |
+| Custom NDJSON | Field extraction with dot-notation, then the row type check |
+| Custom CSV | Column selection, a strict cast to the declared types, and robust handling of messy files through Polars |
+| Custom Parquet (`input_format: parquet`) | Column selection, null-byte stripping and a strict cast to the declared types through Polars; used for HF parquet files downloaded to `data/extracted/` |
 
 | Output | How it is written |
 |--------|-------------------|
-| Parquet (default for new sources) | Typed columns through Polars / PyArrow, null-byte stripping only (no CSV escaping) |
+| Parquet (default for new sources) | Typed columns with the declared widths (`integer` and `float` 32-bit) through Polars / PyArrow, null-byte stripping only (no CSV escaping) |
 | CSV (alternate, for external tool compatibility) | CSV with headers and full escape handling |
 
-Parsing also writes to temp files and renames them, so a half-written output never looks finished. With `cleanup_temp` on, the extracted input is deleted once it is parsed. With `watch_interval` greater than 0 in a profile's `pipeline.yaml`, the stage keeps running and rechecks for new files every that many minutes.
+Before any file is read, parse refuses a source whose `platform.yaml` leaves a written column untyped, names a type that is not one of the seven forms, or has no valid `file_format`. With JSON input, a file in which any value does not fit its column, or any line cannot be read as a JSON object, is read to its end and then fails with a table of the counts and no output; with CSV or Parquet input, a value that cannot be cast fails the file (see [The row type check](platforms.md#the-row-type-check)). Parsing also writes to temp files and renames them, so a half-written output never looks finished. With `cleanup_temp` on, the extracted input is deleted once it is parsed. With `watch_interval` greater than 0 in a profile's `pipeline.yaml`, the stage keeps running and rechecks for new files every that many minutes.
 
 ## How parse resumes
 

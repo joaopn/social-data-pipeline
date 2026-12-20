@@ -8,6 +8,7 @@ Platform selection via PLATFORM env var (default: reddit).
 
 import os
 import re
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from fnmatch import fnmatch
@@ -637,6 +638,8 @@ def run_pipeline(config_dir: str = "/app/config"):
     print(f"Indexing:   {indexing_time:.2f} minutes")
     print(f"Time:       {elapsed:.2f} minutes")
 
+    return total_fail
+
 
 def main():
     """Main entry point with optional watch mode."""
@@ -657,7 +660,8 @@ def main():
             print(f"\n[sdp] Next check in {watch_interval} minutes...")
             time.sleep(interval_seconds)
     else:
-        run_pipeline(config_dir)
+        if run_pipeline(config_dir):
+            sys.exit(1)
 
 
 if __name__ == "__main__":

@@ -11,6 +11,7 @@ Platform selection via PLATFORM env var (default: reddit).
 
 import os
 import re
+import sys
 import time
 from fnmatch import fnmatch
 from pathlib import Path
@@ -389,7 +390,7 @@ def run_pipeline(config_dir: str = "/app/config", watch_mode: bool = False):
     has_work = pending_zst_files or pending_json_files or pending_parquet_files
     if not has_work:
         print("\n[sdp] No files to process. Exiting.")
-        return
+        return 0
 
     total_timings = {'extraction': 0.0, 'ingestion': 0.0, 'indexing': 0.0}
     success_count = 0
@@ -647,6 +648,8 @@ def run_pipeline(config_dir: str = "/app/config", watch_mode: bool = False):
     total_time = sum(total_timings.values())
     print(f"  Total:      {total_time / 60:.2f}")
 
+    return fail_count
+
 
 def main():
     """Main entry point with optional watch mode."""
@@ -667,7 +670,8 @@ def main():
             print(f"\n[sdp] Next check in {watch_interval} minutes...")
             time.sleep(interval_seconds)
     else:
-        run_pipeline(config_dir)
+        if run_pipeline(config_dir):
+            sys.exit(1)
 
 
 if __name__ == "__main__":

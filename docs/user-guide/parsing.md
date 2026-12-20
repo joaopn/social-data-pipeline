@@ -71,6 +71,10 @@ See [Configuration reference](configuration.md) for full details and the source 
 | Parallel (`parallel_mode: true`) | All detected files are parsed concurrently, using `parse_workers` processes. Faster, but uses more disk space, since all JSON files are extracted before parsing. |
 | Sequential (`parallel_mode: false`) | Files are processed one at a time. Lower disk usage, since intermediate JSON can be cleaned up after each file. |
 
+## Values that do not fit
+
+With JSON input, a value longer than its `['char', N]` or `['varchar', N]` field type is an error: the output file is not written, the run names the field and the value, and it exits with code 1 (outside watch mode).
+
 ## Resuming and reprocessing
 
 A run skips work that is already done, so you can rerun parse safely:

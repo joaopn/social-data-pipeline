@@ -463,14 +463,22 @@ def resolve_classifier_runs(
 
     Each run is a dict: {name, suffix, source_dir, data_types,
     column_overrides}. data_types=None means 'all configured data_types'.
+
+    A lingua or ml config that cannot be read raises ConfigurationError; it is never read as "no classifiers".
     """
     runs = []
 
-    if not prefer_lingua:
+    def _scopes(profile):
         try:
-            lingua_scopes = load_classifier_scopes(config_dir, source=source, profile='lingua')
-        except ConfigurationError:
-            lingua_scopes = []
+            return load_classifier_scopes(config_dir, source=source, profile=profile)
+        except ConfigurationError as e:
+            raise ConfigurationError(
+                f"The {profile} classifier config of source '{source}' could not be read: {e}. "
+                f"Fix it, or run 'python sdp.py source configure {source}'."
+            ) from e
+
+    if not prefer_lingua:
+        lingua_scopes = _scopes('lingua')
         for scope in lingua_scopes:
             if scope['name'] != 'lingua':
                 continue
@@ -485,10 +493,7 @@ def resolve_classifier_runs(
                 'column_overrides': ovr.get('column_overrides', {}),
             })
 
-    try:
-        ml_scopes = load_classifier_scopes(config_dir, source=source, profile='ml')
-    except ConfigurationError:
-        ml_scopes = []
+    ml_scopes = _scopes('ml')
     for scope in ml_scopes:
         ovr = ingestion_overrides.get(scope['name'], {}) or {}
         if not ovr.get('enabled', True):

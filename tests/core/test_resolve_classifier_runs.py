@@ -85,15 +85,14 @@ class TestPreferLingua:
         assert runs[0]["name"] == "lingua"
         assert runs[0]["suffix"] == "_lingua"
 
-    def test_true_with_no_lingua_profile_does_not_explode(self, patch_scopes):
-        # Source may not have configured lingua at all. ConfigurationError
-        # from load_classifier_scopes(..., profile='lingua') is swallowed.
+    def test_false_with_unreadable_lingua_config_raises(self, patch_scopes):
+        # Bug class: an unreadable lingua config was swallowed and the lingua table silently not loaded.
         patch_scopes(lingua_raises=ConfigurationError("no lingua"), ml_scopes=[])
-        runs = resolve_classifier_runs(
-            config_dir="/cfg", source="reddit",
-            ingestion_overrides={}, prefer_lingua=False,
-        )
-        assert runs == []
+        with pytest.raises(ConfigurationError, match="lingua.*no lingua"):
+            resolve_classifier_runs(
+                config_dir="/cfg", source="reddit",
+                ingestion_overrides={}, prefer_lingua=False,
+            )
 
 
 # ── ingestion_overrides.enabled flag ────────────────────────────────────────
@@ -259,24 +258,14 @@ class TestOrdering:
 
 
 class TestRobustness:
-    def test_ml_profile_missing_yields_empty(self, patch_scopes):
+    def test_unreadable_ml_config_raises(self, patch_scopes):
+        # Bug class: an unreadable classifier config loaded nothing and the run exited 0.
         patch_scopes(ml_raises=ConfigurationError("no ml profile"))
-        runs = resolve_classifier_runs(
-            config_dir="/cfg", source="reddit",
-            ingestion_overrides={}, prefer_lingua=True,
-        )
-        assert runs == []
-
-    def test_both_profiles_missing(self, patch_scopes):
-        patch_scopes(
-            lingua_raises=ConfigurationError("no lingua"),
-            ml_raises=ConfigurationError("no ml"),
-        )
-        runs = resolve_classifier_runs(
-            config_dir="/cfg", source="reddit",
-            ingestion_overrides={}, prefer_lingua=False,
-        )
-        assert runs == []
+        with pytest.raises(ConfigurationError, match=r"ml.*no ml profile.*source configure reddit"):
+            resolve_classifier_runs(
+                config_dir="/cfg", source="reddit",
+                ingestion_overrides={}, prefer_lingua=True,
+            )
 
     def test_none_ingestion_override_value_treated_as_empty(self, patch_scopes):
         # `services.yaml` may legitimately have `toxic: null` → ovr resolves

@@ -12,6 +12,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from social_data_pipeline.core.config import ConfigurationError
+from social_data_pipeline.db.starrocks import ingest
 from social_data_pipeline.db.starrocks.ingest import (
     yaml_type_to_sr_sql,
     get_column_list,
@@ -50,11 +51,14 @@ class TestYamlTypeToSrSql:
     def test_text(self):
         assert yaml_type_to_sr_sql('text') == 'VARCHAR(1048576)'
 
-    def test_unknown_type_defaults_to_varchar_max(self):
-        assert yaml_type_to_sr_sql('blob') == 'VARCHAR(1048576)'
+    def test_unknown_type_raises_naming_column_and_type(self):
+        # Bug class: a type name the mapping does not know silently became VARCHAR(1048576).
+        with pytest.raises(ConfigurationError, match=r"mystery.*'blob'"):
+            yaml_type_to_sr_sql('blob', column='mystery')
 
-    def test_unknown_list_type_defaults_to_varchar_max(self):
-        assert yaml_type_to_sr_sql(['unknown', 10]) == 'VARCHAR(1048576)'
+    def test_unknown_list_type_raises(self):
+        with pytest.raises(ConfigurationError, match="unknown"):
+            yaml_type_to_sr_sql(['unknown', 10], column='c')
 
 
 # ── _arrow_type_to_sr_sql ────────────────────────────────────────────────────
@@ -264,11 +268,12 @@ class TestGetCreateTableQuery:
         assert 'INT' in query       # retrieved_utc, score
         assert 'VARCHAR(1048576)' in query  # title (text → VARCHAR 1 MB)
 
-    def test_unknown_field_type_defaults_to_varchar_max(self):
+    def test_column_without_field_type_raises(self):
+        # Bug class: a column with no field_types entry silently became VARCHAR(1048576).
         cols = ['id', 'mystery_field']
         platform = {'field_types': {'id': ['char', 7]}}
-        query = get_create_table_query('tbl', 'db', cols, platform, 'id')
-        assert '`mystery_field` VARCHAR(1048576)' in query
+        with pytest.raises(ConfigurationError, match="mystery_field"):
+            get_create_table_query('tbl', 'db', cols, platform, 'id')
 
     def test_compression_property_when_set(self):
         query = get_create_table_query('submissions', 'reddit', self.COLUMNS,
@@ -410,12 +415,13 @@ class TestGetIngestQuery:
                                  check_duplicates=True, order_field=None)
         assert 'merge_condition' not in query
 
-    def test_merge_condition_skipped_when_field_not_in_columns(self, monkeypatch):
+    def test_order_field_not_in_columns_raises(self, monkeypatch):
+        # Bug class: the newest-wins condition was silently dropped, so an older row could replace a newer one.
         monkeypatch.delenv('SOURCE', raising=False)
-        query = get_ingest_query('submissions', 'reddit', self.COLUMNS,
-                                 '/data/parsed/RS_2024-01.parquet',
-                                 check_duplicates=True, order_field='not_a_column')
-        assert 'merge_condition' not in query
+        with pytest.raises(ConfigurationError, match="not_a_column"):
+            get_ingest_query('submissions', 'reddit', self.COLUMNS,
+                             '/data/parsed/RS_2024-01.parquet',
+                             check_duplicates=True, order_field='not_a_column')
 
     def test_server_path_translation(self, monkeypatch):
         monkeypatch.setenv('SOURCE', 'reddit')
@@ -669,3 +675,40 @@ class TestComputeBucketCount:
     def test_string_numeric_is_coerced(self):
         # YAML can parse numerics as strings depending on quoting
         assert compute_bucket_count({'sr_buckets': '64'}, 'anything') == 64
+
+
+# ── an existing table has to match what CREATE TABLE would build ──────────────
+
+class TestCheckTableColumns:
+    """Bug class: a table made under an older config (other types, other columns) was loaded into as if it matched, so values were cast or cut silently."""
+
+    EXPECTED = [('id', 'VARCHAR(7)'), ('dataset', 'CHAR(7)'), ('score', 'INT'),
+                ('title', 'VARCHAR(1048576)'), ('flag', 'BOOLEAN')]
+
+    def _patch(self, monkeypatch, rows):
+        monkeypatch.setattr(ingest, 'get_table_columns', lambda *a, **k: rows)
+
+    def test_server_spelling_of_the_same_table_passes(self, monkeypatch):
+        self._patch(monkeypatch, [('id', 'varchar(7)'), ('dataset', 'char(7)'), ('score', 'int(11)'),
+                                  ('title', 'varchar(1048576)'), ('flag', 'boolean')])
+        ingest.check_table_columns('submissions', 'reddit', self.EXPECTED, 'h', 9030, 'root')
+
+    def test_differing_table_stops_the_load(self, monkeypatch):
+        self._patch(monkeypatch, [('id', 'varchar(7)'), ('dataset', 'char(7)'), ('score', 'bigint(20)'),
+                                  ('title', 'varchar(1048576)'), ('flag', 'boolean')])
+        with pytest.raises(ConfigurationError, match=r"score.*bigint\(20\).*INT"):
+            ingest.check_table_columns('submissions', 'reddit', self.EXPECTED, 'h', 9030, 'root')
+
+
+# ── a Parquet file has to carry exactly the load's columns ────────────────────
+
+class TestIngestFileParquetColumns:
+    def test_extra_column_stops_the_load(self, tmp_path, monkeypatch):
+        # Bug class: a column the file has but the load does not name was silently not loaded.
+        f = tmp_path / 'RS_2024-01.parquet'
+        pq.write_table(pa.table({'id': ['a'], 'title': ['t'], 'surprise': [1]}), str(f))
+        connect = MagicMock()
+        monkeypatch.setattr(ingest, '_connect', connect)
+        with pytest.raises(ValueError, match='surprise'):
+            ingest.ingest_file('submissions', 'reddit', ['id', 'title'], str(f), 'parquet')
+        connect.assert_not_called()

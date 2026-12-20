@@ -19,6 +19,7 @@ from ..core.config import (
     load_platform_config as _load_platform_config,
     load_db_config,
     get_optional,
+    get_required,
     build_sr_index_plan,
     validate_processing_config,
     validate_starrocks_config,
@@ -30,13 +31,15 @@ from ..db.starrocks.ingest import (
     ensure_database_exists,
     table_exists,
     get_column_list,
+    get_create_table_columns,
     get_create_table_query,
+    check_table_columns,
     ingest_file,
     analyze_table,
     apply_sr_index_plan,
     execute_query,
 )
-from .ml import detect_parsed_files, get_lingua_config, detect_lingua_files
+from .ml import detect_parsed_files, detect_lingua_files
 
 
 # Platform and source selection via environment variables
@@ -47,6 +50,23 @@ SOURCE = os.environ.get('SOURCE') or PLATFORM
 def load_platform_config(config_dir: str) -> Dict:
     """Load platform configuration using centralized loader."""
     return _load_platform_config(config_dir, PLATFORM, source=SOURCE)
+
+
+def load_lingua_config(config_dir: str) -> Dict:
+    """The lingua suffix and output folder for prefer_lingua; a lingua config that cannot be read raises, it never falls back to the plain parsed files."""
+    fix = f"Run 'python sdp.py source configure {SOURCE}', or set prefer_lingua: false for sr_ingest."
+    try:
+        lingua_profile = load_profile_config('lingua', config_dir, source=SOURCE, quiet=True)
+    except ConfigurationError as e:
+        raise ConfigurationError(
+            f"[sr_ingest] prefer_lingua is on, but the lingua config of source '{SOURCE}' could not be read: {e}. {fix}"
+        ) from e
+    suffix = get_required(
+        lingua_profile, 'lingua', 'suffix',
+        error_msg=f"[sr_ingest] prefer_lingua is on, but the lingua config of source '{SOURCE}' has no lingua.suffix. {fix}",
+    )
+    # Same output folder as orchestrators/ml.py get_lingua_config.
+    return {'suffix': suffix, 'output_dir': '/data/output/lingua'}
 
 
 def load_config(config_dir: str = "/app/config", quiet: bool = False) -> Dict:
@@ -157,21 +177,21 @@ def run_pipeline(config_dir: str = "/app/config"):
     parsed_dir = "/data/parsed"
 
     # Check if we should prefer lingua files
-    prefer_lingua = get_optional(config, 'processing', 'prefer_lingua', default=False)
+    prefer_lingua = get_required(
+        config, 'processing', 'prefer_lingua',
+        error_msg=(f"[sr_ingest] processing.prefer_lingua is not set for source '{SOURCE}'. "
+                   f"Run 'python sdp.py source configure {SOURCE}' to set it."),
+    )
     lingua_config = None
     parsed_source_map = {}
 
     if prefer_lingua:
-        lingua_config = get_lingua_config(config_dir, source=SOURCE)
-        if lingua_config:
-            print(f"[sdp] Prefer lingua: enabled (suffix: {lingua_config['suffix']})")
-            parsed_files, parsed_source_map = detect_lingua_files(data_types, lingua_config, file_format=file_format)
-            lingua_count = sum(1 for src in parsed_source_map.values() if src == 'lingua')
-            original_count = sum(1 for src in parsed_source_map.values() if src == 'original')
-            print(f"[sdp] Found {lingua_count} lingua files, {original_count} original files")
-        else:
-            print("[sdp] Prefer lingua: enabled but lingua config not found, using original parsed files")
-            parsed_files = detect_parsed_files(parsed_dir, data_types, file_patterns, file_format=file_format)
+        lingua_config = load_lingua_config(config_dir)
+        print(f"[sdp] Prefer lingua: enabled (suffix: {lingua_config['suffix']})")
+        parsed_files, parsed_source_map = detect_lingua_files(data_types, lingua_config, file_format=file_format)
+        lingua_count = sum(1 for src in parsed_source_map.values() if src == 'lingua')
+        original_count = sum(1 for src in parsed_source_map.values() if src == 'original')
+        print(f"[sdp] Found {lingua_count} lingua files, {original_count} original files")
     else:
         parsed_files = detect_parsed_files(parsed_dir, data_types, file_patterns, file_format=file_format)
 
@@ -232,8 +252,9 @@ def run_pipeline(config_dir: str = "/app/config"):
 
         # Create table if not exists. pk_column may be None (no source PK):
         # get_create_table_query handles that by emitting the Duplicate Key
-        # + DISTRIBUTED BY RANDOM shape.
-        if not table_exists(
+        # + DISTRIBUTED BY RANDOM shape. An existing table must have the
+        # columns and types the current config would create, or the run stops.
+        if table_exists(
             table=data_type,
             database=database,
             host=db_config['host'],
@@ -241,6 +262,16 @@ def run_pipeline(config_dir: str = "/app/config"):
             user=db_config['user'],
             password=password,
         ):
+            check_table_columns(
+                table=data_type,
+                database=database,
+                expected_columns=get_create_table_columns(columns_list, platform_config, pk_column),
+                host=db_config['host'],
+                port=db_config['port'],
+                user=db_config['user'],
+                password=password,
+            )
+        else:
             buckets = compute_bucket_count(platform_config, data_type)
             buckets_label = buckets if buckets is not None else "auto"
             print(f"[sdp] Creating table {database}.{data_type} (BUCKETS {buckets_label})")

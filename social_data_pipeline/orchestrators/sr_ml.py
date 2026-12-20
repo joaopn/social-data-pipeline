@@ -25,6 +25,8 @@ from ..core.config import (
     apply_env_overrides,
     validate_processing_config,
     validate_starrocks_config,
+    get_required,
+    ConfigurationError,
 )
 from ..db.starrocks.ingest import (
     compute_bucket_count,
@@ -36,6 +38,8 @@ from ..db.starrocks.ingest import (
     execute_query,
     infer_classifier_schema,
     get_classifier_create_table_query,
+    get_classifier_table_columns,
+    check_table_columns,
     yaml_type_to_sr_sql,
 )
 
@@ -142,12 +146,18 @@ def run_pipeline(config_dir: str = "/app/config"):
     parallel_ingestion = proc_config.get('parallel_ingestion', True)
     type_inference_rows = proc_config.get('type_inference_rows', 1000)
 
-    # Read prefer_lingua from sr_ingest profile (mirrors PG pattern)
+    # Read prefer_lingua from sr_ingest profile (mirrors PG pattern); a config that cannot be read, or has no prefer_lingua, stops the run
+    fix = f"Run 'python sdp.py source configure {SOURCE}'."
     try:
         sr_config = load_profile_config('sr_ingest', config_dir, source=SOURCE, quiet=True)
-        prefer_lingua = sr_config.get('processing', {}).get('prefer_lingua', True)
-    except Exception:
-        prefer_lingua = True
+    except ConfigurationError as e:
+        raise ConfigurationError(
+            f"[sr_ml] prefer_lingua is read from the sr_ingest config of source '{SOURCE}', which could not be read: {e}. {fix}"
+        ) from e
+    prefer_lingua = get_required(
+        sr_config, 'processing', 'prefer_lingua',
+        error_msg=f"[sr_ml] processing.prefer_lingua is not set in the sr_ingest config of source '{SOURCE}'. {fix}",
+    )
 
     file_format = platform_config.get('file_format', 'csv')
 
@@ -161,7 +171,7 @@ def run_pipeline(config_dir: str = "/app/config"):
     # varchar(65533)). Score columns are absent from field_types, so they stay
     # inferred from the file (FLOAT). Per-classifier column_overrides still win.
     field_type_overrides = {
-        col: yaml_type_to_sr_sql(t)
+        col: yaml_type_to_sr_sql(t, column=col)
         for col, t in platform_config.get('field_types', {}).items()
     }
 
@@ -300,8 +310,8 @@ def run_pipeline(config_dir: str = "/app/config"):
             )
             print(f"[sdp] Inferred {len(column_list)} columns")
 
-            # Create table if not exists
-            if not table_exists(
+            # Create table if not exists; an existing table must have the columns and types this run would create, or the run stops
+            if table_exists(
                 table=table_name,
                 database=database,
                 host=db_config['host'],
@@ -309,6 +319,16 @@ def run_pipeline(config_dir: str = "/app/config"):
                 user=db_config['user'],
                 password=password,
             ):
+                check_table_columns(
+                    table=table_name,
+                    database=database,
+                    expected_columns=get_classifier_table_columns(column_list, column_types, pk_column),
+                    host=db_config['host'],
+                    port=db_config['port'],
+                    user=db_config['user'],
+                    password=password,
+                )
+            else:
                 buckets = compute_bucket_count(platform_config, dt)
                 buckets_label = buckets if buckets is not None else "auto"
                 print(f"[sdp] Creating table {database}.{table_name} (BUCKETS {buckets_label})")
@@ -329,6 +349,11 @@ def run_pipeline(config_dir: str = "/app/config"):
                     password=password,
                 )
 
+            # The newest-wins condition needs the order column in this table; a classifier table without it (the lingua table carries only the mandatory fields) keeps the row loaded last, and says so
+            table_order_field = order_field if order_field in column_list else None
+            if check_duplicates and order_field and table_order_field is None:
+                print(f"[sdp] {table_name} has no '{order_field}' column: on a repeated key the row loaded last wins")
+
             # Ingest each file
             for filepath, file_id in type_files:
                 try:
@@ -341,7 +366,7 @@ def run_pipeline(config_dir: str = "/app/config"):
                         file_path=filepath,
                         file_format=file_format,
                         check_duplicates=check_duplicates,
-                        order_field=order_field,
+                        order_field=table_order_field,
                         host=db_config['host'],
                         port=db_config['port'],
                         user=db_config['user'],

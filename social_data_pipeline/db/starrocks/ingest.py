@@ -69,11 +69,14 @@ def compute_bucket_count(platform_config, data_type):
     return max(1, int(value))
 
 
-def yaml_type_to_sr_sql(type_def) -> str:
-    """Map YAML type definitions to StarRocks column types."""
+def yaml_type_to_sr_sql(type_def, column=None) -> str:
+    """Map YAML type definitions to StarRocks column types.
+
+    A type name the mapping does not know raises ConfigurationError naming the column and the type; it is never turned into a text column.
+    """
     # StarRocks STRING caps at 65,533 bytes; VARCHAR(1048576) is the 1 MB max.
     # Real-world dumps (e.g. Reddit selftext) exceed 65 KB, so use VARCHAR(1 MB).
-    if isinstance(type_def, list):
+    if isinstance(type_def, list) and len(type_def) == 2:
         type_name, length = type_def[0], type_def[1]
         if type_name == 'char':
             return f'CHAR({length})'
@@ -89,7 +92,32 @@ def yaml_type_to_sr_sql(type_def) -> str:
         return 'FLOAT'
     elif type_def == 'text':
         return 'VARCHAR(1048576)'
-    return 'VARCHAR(1048576)'
+    raise ConfigurationError(
+        f"Column '{column}': unknown type {type_def!r} in field_types. "
+        f"Known types: integer, bigint, float, boolean, text, ['char', N], ['varchar', N]. "
+        f"Fix field_types in the source's platform config."
+    )
+
+
+def _column_sr_type(column, field_types) -> str:
+    """StarRocks type of one column from the platform's field_types; a column with no entry raises."""
+    if column not in field_types:
+        raise ConfigurationError(
+            f"Column '{column}' has no type in field_types. "
+            f"Add it to field_types in the source's platform config."
+        )
+    return yaml_type_to_sr_sql(field_types[column], column=column)
+
+
+def get_create_table_columns(columns_list, platform_config, pk_column):
+    """The (column, StarRocks type) pairs get_create_table_query builds, in table order (the primary key first)."""
+    field_types = platform_config.get('field_types', {})
+    if pk_column is None:
+        ordered_cols = list(columns_list)
+    else:
+        # StarRocks requires PK column to be first in the schema
+        ordered_cols = [pk_column] + [c for c in columns_list if c != pk_column]
+    return [(c, _column_sr_type(c, field_types)) for c in ordered_cols]
 
 
 def get_column_list(data_type: str, platform_config: Dict, file: str = None) -> List[str]:
@@ -161,13 +189,10 @@ def get_create_table_query(table, database, columns_list, platform_config, pk_co
         compression: Table compression codec (e.g. 'ZSTD', 'LZ4'). None omits
             the property, leaving StarRocks' own default (LZ4).
     """
-    field_types = platform_config.get('field_types', {})
+    table_columns = get_create_table_columns(columns_list, platform_config, pk_column)
 
     if pk_column is None:
-        col_defs = [
-            f"    `{c}` {yaml_type_to_sr_sql(field_types.get(c, 'text'))}"
-            for c in columns_list
-        ]
+        col_defs = [f"    `{c}` {col_type}" for c, col_type in table_columns]
         columns_sql = ",\n".join(col_defs)
         distribute_clause = "DISTRIBUTED BY RANDOM"
         if buckets is not None:
@@ -184,12 +209,8 @@ def get_create_table_query(table, database, columns_list, platform_config, pk_co
         )
         return query
 
-    # StarRocks requires PK column to be first in the schema
-    ordered_cols = [pk_column] + [c for c in columns_list if c != pk_column]
-
     col_defs = []
-    for col in ordered_cols:
-        col_type = yaml_type_to_sr_sql(field_types.get(col, 'text'))
+    for col, col_type in table_columns:
         not_null = " NOT NULL" if col == pk_column else ""
         col_defs.append(f"    `{col}` {col_type}{not_null}")
 
@@ -219,7 +240,7 @@ def get_ingest_query(table, database, columns_list, file_path, file_format='parq
     """Build INSERT INTO ... SELECT FROM FILES() statement.
 
     StarRocks BE reads files directly from its mounted volumes.
-    merge_condition enables conditional upsert (keep row with higher order_field).
+    merge_condition enables conditional upsert (keep row with higher order_field). With duplicates checked and an order field configured, a column list without that field raises.
     """
     columns = ", ".join(f"`{c}`" for c in columns_list)
     sr_path = _sr_server_path(file_path)
@@ -234,7 +255,13 @@ def get_ingest_query(table, database, columns_list, file_path, file_format='parq
 
     # Build merge_condition for conditional upsert
     properties = ""
-    if check_duplicates and order_field and order_field in columns_list:
+    if check_duplicates and order_field:
+        if order_field not in columns_list:
+            raise ConfigurationError(
+                f"upsert_order_field '{order_field}' is not among the columns of {file_path} "
+                f"loaded into {database}.{table} ({', '.join(columns_list)}); with check_duplicates on, "
+                f"the newest-wins condition needs it."
+            )
         properties = f' PROPERTIES("merge_condition" = "{order_field}")'
 
     query = (
@@ -285,13 +312,88 @@ def table_exists(table, database, host, port, user, password=None):
         conn.close()
 
 
+def get_table_columns(table, database, host, port, user, password=None):
+    """Return the (column name, column type) pairs of an existing table, in table order, as the server reports them."""
+    query = (
+        "SELECT column_name, column_type FROM information_schema.columns "
+        "WHERE table_schema = %s AND table_name = %s ORDER BY ordinal_position"
+    )
+    conn = _connect(host, port, user, password, database)
+    cursor = conn.cursor()
+    try:
+        cursor.execute(query, (database, table))
+        return [(row[0], row[1]) for row in cursor.fetchall()]
+    finally:
+        cursor.close()
+        conn.close()
+
+
+_SR_INT_WIDTH_RE = re.compile(r'^(tinyint|smallint|int|bigint|largeint)\(\d+\)$')
+
+
+def normalize_sr_type(type_sql) -> str:
+    """One spelling for a StarRocks column type, so the type the code writes and the type the server reports compare equal.
+
+    Server spellings, as StarRocks 4.2.1 reports them in information_schema.columns: integer types carry a display width (`int(11)`, `bigint(20)`), BOOLEAN is `tinyint(1)`, STRING is `varchar(65533)`, everything else is lower case with its length (`varchar(1048576)`, `char(7)`, `float`, `double`).
+    """
+    t = re.sub(r'\s+', '', str(type_sql)).lower()
+    if t in ('tinyint(1)', 'bool'):
+        return 'boolean'
+    if t == 'string':
+        return 'varchar(65533)'
+    if t == 'integer':
+        return 'int'
+    t = re.sub(r'^decimal(32|64|128)\(', 'decimal(', t)
+    return _SR_INT_WIDTH_RE.sub(r'\1', t)
+
+
+def check_table_columns(table, database, expected_columns, host, port, user, password=None):
+    """Raise ConfigurationError when an existing table's columns differ from expected_columns.
+
+    Compares column names, order and types (both sides through normalize_sr_type), position by position, and lists every differing position with both sides. Buckets, indexes, compression and other properties are not compared.
+    """
+    actual = get_table_columns(table, database, host, port, user, password)
+    differences = []
+    for i in range(max(len(actual), len(expected_columns))):
+        have = actual[i] if i < len(actual) else None
+        want = expected_columns[i] if i < len(expected_columns) else None
+        if have and want and have[0] == want[0] and normalize_sr_type(have[1]) == normalize_sr_type(want[1]):
+            continue
+        have_txt = f"`{have[0]}` {have[1]}" if have else "(no column)"
+        want_txt = f"`{want[0]}` {want[1]}" if want else "(no column)"
+        differences.append(f"  column {i + 1}: table has {have_txt}, config builds {want_txt}")
+    if differences:
+        raise ConfigurationError(
+            f"Table {database}.{table} does not match the columns the current config builds:\n"
+            + "\n".join(differences)
+            + f"\nNothing was loaded into {database}.{table}. Make the config and the table agree (change the config back, or rebuild the table)."
+        )
+
+
+def check_parquet_columns(file_path, columns_list):
+    """Raise ValueError when a Parquet file's columns (read from its footer) are not exactly the load's column list."""
+    import pyarrow.parquet as pq
+    file_columns = pq.read_schema(file_path).names
+    missing = [c for c in columns_list if c not in file_columns]
+    extra = [c for c in file_columns if c not in columns_list]
+    if missing or extra:
+        raise ValueError(
+            f"{file_path}: columns differ from the load's column list; "
+            f"missing from the file: {missing}; extra in the file: {extra}"
+        )
+
+
 def ingest_file(table, database, columns_list, file_path, file_format='parquet',
                 check_duplicates=False, order_field=None,
                 host='127.0.0.1', port=9030, user='root', password=None):
     """Ingest a single file into a StarRocks Primary Key table.
 
+    A Parquet file whose columns are not exactly columns_list raises before the load statement runs.
+
     Returns the number of rows loaded.
     """
+    if file_format == 'parquet':
+        check_parquet_columns(file_path, columns_list)
     query = get_ingest_query(table, database, columns_list, file_path,
                              file_format, check_duplicates, order_field)
 
@@ -662,6 +764,15 @@ def infer_classifier_schema(file_path, n_rows=1000, column_overrides=None):
     return all_cols, column_types, nullable_cols
 
 
+def get_classifier_table_columns(column_list, column_types, pk_column=None):
+    """The (column, StarRocks type) pairs get_classifier_create_table_query builds, in table order (the primary key first)."""
+    if pk_column:
+        ordered_cols = [pk_column] + [c for c in column_list if c != pk_column]
+    else:
+        ordered_cols = list(column_list)
+    return [(c, column_types.get(c, 'STRING')) for c in ordered_cols]
+
+
 def get_classifier_create_table_query(table, database, column_list, column_types, pk_column=None,
                                       buckets=None, compression=None):
     """Build CREATE TABLE for a classifier output table.
@@ -676,14 +787,8 @@ def get_classifier_create_table_query(table, database, column_list, column_types
         compression: Table compression codec (e.g. 'ZSTD', 'LZ4'). None omits
             the property, leaving StarRocks' own default (LZ4).
     """
-    if pk_column:
-        ordered_cols = [pk_column] + [c for c in column_list if c != pk_column]
-    else:
-        ordered_cols = list(column_list)
-
     col_defs = []
-    for col in ordered_cols:
-        col_type = column_types.get(col, 'STRING')
+    for col, col_type in get_classifier_table_columns(column_list, column_types, pk_column):
         not_null = " NOT NULL" if col == pk_column else ""
         col_defs.append(f"    `{col}` {col_type}{not_null}")
 

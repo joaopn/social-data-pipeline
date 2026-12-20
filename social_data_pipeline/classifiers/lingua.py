@@ -321,8 +321,8 @@ def process_csv(input_csv: str, output_csv: str, data_type: str, config: Dict) -
             df_with_text = df_with_text.with_columns([
                 valid_expr.alias("_valid"),
                 pl.when(valid_expr)
-                .then(pl.col("_len").cast(pl.Int64))
-                .otherwise(pl.lit(None, dtype=pl.Int64))
+                .then(pl.col("_len").cast(pl.Int32))
+                .otherwise(pl.lit(None, dtype=pl.Int32))
                 .alias("_lang_chars"),
             ])
 

@@ -102,7 +102,7 @@ state_field: dataset
 # Used for data type enforcement during CSV parsing and database schema generation
 field_types:
   dataset: ['char', 7]
-  id: ['varchar', 7]
+  id: text
   retrieved_utc: integer
   created_utc: integer
   author_created_utc: integer
@@ -111,10 +111,10 @@ field_types:
   distinguished: text
   gilded: integer
   is_submitter: boolean
-  controversiality: integer
+  controversiality: boolean
   total_awards_received: integer
-  link_id: ['varchar', 10]
-  parent_id: ['varchar', 10]
+  link_id: text
+  parent_id: text
   author: text
   author_flair_text: text
   subreddit: text
@@ -157,14 +157,14 @@ field_types:
 #
 # Auto-populated fields (parser fills these from source data with fallbacks,
 # but they are listed in `fields:` below so the DB column stays nullable):
-#   - retrieved_utc: retrieved_utc → retrieved_on → _meta.retrieved_2nd_on;
-#     null on pre-2010 Arctic Shift dumps that lack any retrieval timestamp
+#   - retrieved_utc: the first present of _meta.retrieved_2nd_on (0 counts as absent), retrieved_utc, retrieved_on; null when none is present
 #
 # Special fields with automatic handling:
 #   - is_deleted: computed via waterfall algorithm (see platforms/reddit/parser.py)
-#   - removal_type: canonical values (deleted, moderator, reddit, automod_filtered, etc.)
+#   - removal_type: the removal's name (deleted, removed, moderator, reddit, automod_filtered, etc.); null when not removed
 #   - id10: Reddit ID converted from base 36 to base 10 (bigint)
-#   - subreddit, author: automatically lowercased
+#   - subreddit, author: lowercased when present
+#   - created_utc, upvote_ratio, parent_id, controversiality: named conversions (see NAMED_CONVERSIONS in platforms/reddit/parser.py)
 fields:
   submissions:
   # core

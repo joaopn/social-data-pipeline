@@ -2,6 +2,7 @@
 
 import csv
 import os
+from collections import Counter
 
 import pytest
 import yaml
@@ -22,33 +23,14 @@ from social_data_pipeline.platforms.reddit.parser import (
 
 
 class TestBase36ToInt:
-    def test_simple_value(self):
-        assert base36_to_int("1a") == 46
+    @pytest.mark.parametrize("value, expected", [("1a", 46), ("abc", 13368), ("0", 0), ("zzzzzz", 2176782335), ("z", 35), (None, None)])
+    def test_reads_lowercase_base36(self, value, expected):
+        assert base36_to_int(value) == expected
 
-    def test_letters_only(self):
-        assert base36_to_int("abc") == 13368
-
-    def test_empty_string(self):
-        assert base36_to_int("") is None
-
-    def test_none(self):
-        assert base36_to_int(None) is None
-
-    def test_invalid_characters(self):
-        assert base36_to_int("!!!") is None
-
-    def test_zero(self):
-        assert base36_to_int("0") == 0
-
-    def test_large_value(self):
-        assert base36_to_int("zzzzzz") == 2176782335
-
-    def test_single_digit(self):
-        assert base36_to_int("z") == 35
-
-    def test_mixed_case(self):
-        # int(value, 36) is case-insensitive
-        assert base36_to_int("ABC") == base36_to_int("abc")
+    @pytest.mark.parametrize("value", ["", "!!!", "ABC", "-1a", " 1a", "1_a", 46])
+    def test_refuses_anything_else(self, value):
+        with pytest.raises(ValueError, match="id"):
+            base36_to_int(value)
 
 
 # ============================================================================
@@ -95,7 +77,7 @@ class TestDetermineRemovalStatus:
         data = {"removed_by_category": "author"}
         is_deleted, removal_type = determine_removal_status(data)
         assert is_deleted is True
-        assert removal_type == "deleted"
+        assert removal_type == "author"
 
     def test_priority3_removed_by_category_moderator(self):
         data = {"removed_by_category": "moderator"}
@@ -107,13 +89,13 @@ class TestDetermineRemovalStatus:
         data = {"removed_by_category": "anti_evil_ops"}
         is_deleted, removal_type = determine_removal_status(data)
         assert is_deleted is True
-        assert removal_type == "reddit"
+        assert removal_type == "anti_evil_ops"
 
     def test_priority3_removed_by_category_admin(self):
         data = {"removed_by_category": "admin"}
         is_deleted, removal_type = determine_removal_status(data)
         assert is_deleted is True
-        assert removal_type == "reddit"
+        assert removal_type == "admin"
 
     def test_priority3_removed_by_category_automod_filtered(self):
         data = {"removed_by_category": "automod_filtered"}
@@ -122,10 +104,10 @@ class TestDetermineRemovalStatus:
         assert removal_type == "automod_filtered"
 
     def test_priority3_removed_by_category_unknown(self):
-        data = {"removed_by_category": "some_new_category"}
+        data = {"removed_by_category": "Some_New_Category"}
         is_deleted, removal_type = determine_removal_status(data)
         assert is_deleted is True
-        assert removal_type == "moderator"
+        assert removal_type == "some_new_category"
 
     def test_priority4_spam_true(self):
         data = {"spam": True}
@@ -138,13 +120,13 @@ class TestDetermineRemovalStatus:
         data = {"spam": False}
         is_deleted, removal_type = determine_removal_status(data)
         assert is_deleted is False
-        assert removal_type == ""
+        assert removal_type is None
 
     def test_priority5_removed_true(self):
         data = {"removed": True}
         is_deleted, removal_type = determine_removal_status(data)
         assert is_deleted is True
-        assert removal_type == "moderator"
+        assert removal_type == "removed"
 
     def test_priority6_banned_by_true(self):
         data = {"banned_by": True}
@@ -181,7 +163,7 @@ class TestDetermineRemovalStatus:
         data = {"body": "[removed]"}
         is_deleted, removal_type = determine_removal_status(data)
         assert is_deleted is True
-        assert removal_type == "moderator"
+        assert removal_type == "removed"
 
     def test_priority7_selftext_deleted(self):
         data = {"selftext": "[deleted]"}
@@ -199,7 +181,7 @@ class TestDetermineRemovalStatus:
         data = {"author": "normal_user", "body": "a normal comment"}
         is_deleted, removal_type = determine_removal_status(data)
         assert is_deleted is False
-        assert removal_type == ""
+        assert removal_type is None
 
     def test_priority_ordering_p1_wins_over_p3(self):
         """Priority 1 (_meta.removal_type) wins over priority 3 (removed_by_category)."""
@@ -218,6 +200,46 @@ class TestDetermineRemovalStatus:
         }
         is_deleted, removal_type = determine_removal_status(data)
         assert removal_type == "reddit"
+
+    @pytest.mark.parametrize("data, expected", [
+        ({"_meta": {"removal_type": "deleted"}}, "deleted"),
+        ({"_meta": {"removal_type": "author"}}, "author"),
+        ({"_meta": {"removal_type": "removed"}}, "removed"),
+        ({"_meta": {"removal_type": "removed by reddit"}}, "reddit"),
+        ({"_meta": {"removal_type": "anti_evil_ops"}}, "anti_evil_ops"),
+        ({"_meta": {"removal_type": "Trademark_Takedown"}}, "trademark_takedown"),
+        ({"_meta": {"removal_type": "", "was_deleted_later": True}}, "deleted"),
+        ({"_meta": None, "removed_by_category": "moderator"}, "moderator"),
+        ({"removed_by_category": "", "body": "[removed]"}, "removed"),
+        ({"removed_by_category": "removed by reddit"}, "removed by reddit"),
+        ({"spam": True}, "reddit"),
+        ({"removed": True}, "removed"),
+        ({"banned_by": True}, "reddit"),
+        ({"banned_by": "TRUE"}, "reddit"),
+        ({"banned_by": "automoderator"}, "automod_filtered"),
+        ({"banned_by": "some_mod"}, "moderator"),
+        ({"selftext": "[removed]"}, "removed"),
+        ({"body": "[deleted]"}, "deleted"),
+        ({"author": "[deleted]"}, "deleted"),
+        ({"body": None, "author": None, "spam": None, "removed": False, "banned_by": None}, None),
+    ])
+    def test_removal_names(self, data, expected):
+        assert determine_removal_status(data) == (expected is not None, expected)
+
+    @pytest.mark.parametrize("data, field", [
+        ({"_meta": ["removed"]}, "_meta"),
+        ({"_meta": {"removal_type": 1}}, "_meta.removal_type"),
+        ({"_meta": {"was_deleted_later": "false"}}, "_meta.was_deleted_later"),
+        ({"removed_by_category": 3}, "removed_by_category"),
+        ({"spam": 1}, "spam"),
+        ({"removed": "true"}, "removed"),
+        ({"banned_by": 0}, "banned_by"),
+        ({"body": 5}, "body"),
+        ({"author": ["x"]}, "author"),
+    ])
+    def test_wrong_kind_raises(self, data, field):
+        with pytest.raises(ValueError, match=field):
+            determine_removal_status(data)
 
 
 # ============================================================================
@@ -260,7 +282,7 @@ class TestTransformJson:
         result = transform_json(data, "2024-01", field_types, fields)
         # [dataset, id, retrieved_utc, created_utc, author, body, subreddit, score]
         assert result[0] == "2024-01"
-        assert result[1] == "abc123"  # id (truncated by char(7) -> "abc123" stays <= 7)
+        assert result[1] == "abc123"  # id
         assert result[2] == 1704153600  # retrieved_utc
         assert result[3] == 1704067200  # created_utc
         assert result[4] == "testuser"  # author lowercased
@@ -317,6 +339,47 @@ class TestTransformJson:
         # [dataset, id, is_deleted, removal_type] — spam=True -> (True, 'reddit').
         assert result[2] == "True"  # is_deleted as text
         assert result[3] == "reddit"  # removal_type as text
+
+
+class TestRedditValues:
+    @pytest.mark.parametrize("field, record, expected", [
+        ("created_utc", {"created_utc": "1199145600"}, 1199145600),
+        ("created_utc", {"created_utc": 1199145600}, 1199145600),
+        ("created_utc", {"created_utc": "1500000000.0"}, "1500000000.0"),
+        ("upvote_ratio", {"upvote_ratio": 1}, 1.0),
+        ("upvote_ratio", {"upvote_ratio": 0.93}, 0.93),
+        ("upvote_ratio", {"upvote_ratio": True}, True),
+        ("parent_id", {"parent_id": 32053427645, "link_id": "t3_abc"}, "t1_eq3s725"),
+        ("parent_id", {"parent_id": 32053427645, "link_id": "t3_eq3s725"}, "t3_eq3s725"),
+        ("parent_id", {"parent_id": "t1_eq3s725"}, "t1_eq3s725"),
+        ("controversiality", {"controversiality": 0}, False),
+        ("controversiality", {"controversiality": 1}, True),
+        ("controversiality", {"controversiality": None}, None),
+    ])
+    def test_named_conversions(self, field, record, expected):
+        # No field types: the value reaches the row exactly as the parser hands it to the cast.
+        result = transform_json({"id": "abc", **record}, "2024-01", {}, [field])
+        assert result[2] == expected and type(result[2]) is type(expected)
+
+    def test_controversiality_other_than_0_or_1_is_refused(self):
+        with pytest.raises(ValueError, match="controversiality.*2"):
+            transform_json({"id": "abc", "controversiality": 2}, "2024-01", {}, ["controversiality"])
+
+    def test_missing_subreddit_and_author_stay_missing(self):
+        result = transform_json({"id": "abc", "author": None}, "2024-01", {}, ["subreddit", "author", "removal_type"])
+        assert result[2:] == [None, None, None]
+
+    @pytest.mark.parametrize("record, expected, zeros", [
+        ({"retrieved_utc": None, "retrieved_on": 12345}, 12345, 0),
+        ({"_meta": {"retrieved_2nd_on": 0}, "retrieved_utc": 11111}, 11111, 1),
+        ({"_meta": {"retrieved_2nd_on": None}, "retrieved_on": 12345}, 12345, 0),
+        ({}, None, 0),
+    ])
+    def test_retrieved_utc_levels(self, record, expected, zeros):
+        counter = Counter()
+        result = transform_json({"id": "abc", **record}, "2024-01", {}, ["retrieved_utc"], counter=counter)
+        assert result[2] == expected
+        assert counter["retrieved_2nd_on_zero"] == zeros
 
 
 # ============================================================================

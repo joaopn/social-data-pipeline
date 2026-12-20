@@ -63,7 +63,7 @@ state_field: dataset
 
 field_types:
   dataset: ['char', 7]
-  id: ['varchar', 7]
+  id: text
   retrieved_utc: integer
   created_utc: integer
   author_created_utc: integer
@@ -72,10 +72,10 @@ field_types:
   distinguished: text
   gilded: integer
   is_submitter: boolean
-  controversiality: integer
+  controversiality: boolean
   total_awards_received: integer
-  link_id: ['varchar', 10]
-  parent_id: ['varchar', 10]
+  link_id: text
+  parent_id: text
   author: text
   author_flair_text: text
   subreddit: text

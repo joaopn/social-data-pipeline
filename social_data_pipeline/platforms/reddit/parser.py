@@ -12,6 +12,8 @@ This module contains Reddit-specific parsing logic including:
 import json
 import os
 import logging
+import re
+from collections import Counter
 from pathlib import Path
 from concurrent.futures import ProcessPoolExecutor
 from typing import Dict, List, Optional, Tuple
@@ -40,151 +42,224 @@ logger.propagate = False
 # pre-2010 Arctic Shift dumps that genuinely lack any retrieval timestamp.
 # It must stay in YAML `fields:` so the column is nullable.
 MANDATORY_FIELDS = ['id']
-MANDATORY_FIELD_TYPES = {
-    'dataset': ['char', 7],
-    'id': ['varchar', 7],
-    'retrieved_utc': 'integer'
+
+_BASE36_ID = re.compile(r'[0-9a-z]+')
+_ASCII_DIGITS = re.compile(r'[0-9]+')
+_BASE36_DIGITS = '0123456789abcdefghijklmnopqrstuvwxyz'
+
+
+def base36_to_int(value: Optional[str]) -> Optional[int]:
+    """
+    Convert a Reddit id (base 36, digits and lowercase letters only) to its base 10 integer.
+
+    Returns None when the id is None. Raises ValueError for any other value that is not a text made only of digits and lowercase letters (empty text, uppercase, a sign, spaces, underscores, a number).
+    """
+    if value is None:
+        return None
+    if isinstance(value, str) and _BASE36_ID.fullmatch(value):
+        return int(value, 36)
+    raise ValueError(f"id: {value!r} is not a base-36 id (only 0-9 and a-z)")
+
+
+def _int_to_base36(value: int) -> str:
+    """Write a non-negative integer in base 36, lowercase."""
+    if value == 0:
+        return '0'
+    digits = []
+    while value:
+        value, remainder = divmod(value, 36)
+        digits.append(_BASE36_DIGITS[remainder])
+    return ''.join(reversed(digits))
+
+
+def _is_plain_int(value) -> bool:
+    """True for an int that is not a bool."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+# Named conversions: these are the ONLY intended conversions of source values in the Reddit parser. Each one turns a variant that the dumps are known to hold into the type of the field's column; every value a rule does not cover is passed on unchanged, so that the type check refuses it.
+def _convert_created_utc(value, data: Dict):
+    # Dumps of 2007-11 to 2015-11 hold created_utc as a text of digits.
+    if isinstance(value, str) and _ASCII_DIGITS.fullmatch(value):
+        return int(value)
+    return value
+
+
+def _convert_upvote_ratio(value, data: Dict):
+    # Dumps from 2023-04 hold 0 and 1 as integers.
+    if _is_plain_int(value):
+        return float(value)
+    return value
+
+
+def _convert_parent_id(value, data: Dict):
+    # Some comments of 2023-04 to 2025-03 hold parent_id as the parent's base-10 id, without its kind prefix.
+    if _is_plain_int(value) and value >= 0:
+        base36 = _int_to_base36(value)
+        return f"t3_{base36}" if f"t3_{base36}" == data.get('link_id') else f"t1_{base36}"
+    return value
+
+
+def _convert_controversiality(value, data: Dict):
+    if value is None:
+        return None
+    if _is_plain_int(value) and value in (0, 1):
+        return value == 1
+    raise ValueError(f"controversiality: {value!r} is not 0 or 1")
+
+
+NAMED_CONVERSIONS = {
+    'created_utc': _convert_created_utc,
+    'upvote_ratio': _convert_upvote_ratio,
+    'parent_id': _convert_parent_id,
+    'controversiality': _convert_controversiality,
 }
 
 
-def base36_to_int(value: str) -> Optional[int]:
-    """
-    Convert a base 36 string to base 10 integer.
-    
-    Reddit IDs are base 36 (digits 0-9 and letters a-z).
-    
-    Args:
-        value: Base 36 string (e.g., 'abc123')
-        
-    Returns:
-        Base 10 integer, or None if conversion fails
-    """
-    if not value:
-        return None
-    try:
-        return int(value, 36)
-    except (ValueError, TypeError):
-        return None
+def apply_named_conversions(data: Dict, fields_to_extract: List[str]) -> None:
+    """Apply NAMED_CONVERSIONS in place to the extracted fields the record holds."""
+    for field, convert in NAMED_CONVERSIONS.items():
+        if field in fields_to_extract and field in data:
+            data[field] = convert(data[field], data)
 
 
-def determine_removal_status(data: Dict) -> Tuple[bool, str]:
+def _wrong_kind(field: str, value, expected: str) -> ValueError:
+    return ValueError(f"{field}: {value!r} is not {expected}")
+
+
+def _get_meta(data: Dict) -> Optional[Dict]:
+    """The record's _meta object, or None when it is missing or null. Raises ValueError when it is not an object."""
+    meta = data.get('_meta')
+    if meta is None or isinstance(meta, dict):
+        return meta
+    raise _wrong_kind('_meta', meta, 'an object')
+
+
+def _text_or_absent(field: str, value) -> Optional[str]:
+    """A non-empty text, or None when the value is null or empty text. Raises ValueError for any other kind."""
+    if value is None or value == '':
+        return None
+    if isinstance(value, str):
+        return value
+    raise _wrong_kind(field, value, 'a text')
+
+
+def _flag_is_set(field: str, value) -> bool:
+    """True only for True; False and null count as absent. Raises ValueError for any other value."""
+    if value is True:
+        return True
+    if value is None or value is False:
+        return False
+    raise _wrong_kind(field, value, 'a boolean')
+
+
+# Names that _meta.removal_type uses for an event that removed_by_category names otherwise.
+_META_REMOVAL_ALIASES = {'removed by reddit': 'reddit'}
+
+
+def determine_removal_status(data: Dict) -> Tuple[bool, Optional[str]]:
     """
-    Determine if content is deleted/removed and the removal type.
-    
-    Uses a waterfall algorithm (first match wins) checking sources in order
-    of reliability. Outputs canonical Arctic Shift removal_type values.
-    
-    Priority order:
-        1. _meta.removal_type (Arctic Shift 2023-11+, ground truth)
-        2. _meta.was_deleted_later (marks deleted, continues to find type)
-        3. removed_by_category (gold standard, 2018+)
-        4. spam boolean flag (2020+ API)
-        5. removed boolean flag (2020+ API)
-        6. banned_by field (legacy, 2008-2018)
-        7. Text content markers ([deleted], [removed])
-        8. author == '[deleted]'
-    
+    Determine whether a record is deleted or removed, and the name of that removal.
+
+    A waterfall: the levels are read in order and the first match wins. At each level a missing key, null and (for text fields) empty text count as absent; a value of another kind raises ValueError naming the field and the value.
+
+    Levels, with the records that carry them:
+        1. _meta.removal_type (both kinds from 2023-11): its text, lowercased; 'removed by reddit' becomes 'reddit'.
+        2. _meta.was_deleted_later is True (both kinds from 2023-11): marks the record as deleted; the name comes from a later level, else 'deleted'.
+        3. removed_by_category (submissions from 2019-09): its text, lowercased.
+        4. spam is True: 'reddit'.
+        5. removed is True: 'removed'.
+        6. banned_by: True or the text 'true' in any case gives 'reddit', the text 'automoderator' in any case gives 'automod_filtered', any other text gives 'moderator'; False counts as absent.
+        7. body or selftext (every month) is exactly '[removed]': 'removed'; exactly '[deleted]': 'deleted'.
+        8. author (every month) is exactly '[deleted]': 'deleted'.
+
+    Names stored: 'deleted', 'author', 'moderator', 'reddit', 'anti_evil_ops', 'admin', 'automod_filtered', 'community_ops', 'content_takedown', 'copyright_takedown', 'trademark_takedown' and 'removed', or any other text from levels 1 and 3 as it comes, lowercased.
+
     Returns:
-        Tuple of (is_deleted: bool, removal_type: str)
-        
-    Canonical removal_type values (from Arctic Shift _meta):
-        - 'deleted' - User deleted their own content
-        - 'author' - Author deleted (synonym for 'deleted')
-        - 'moderator' - Removed by subreddit moderator
-        - 'reddit' - Removed by Reddit admin/spam filter
-        - 'automod_filtered' - Removed by AutoModerator
-        - 'content_takedown' - Legal/DMCA takedown
-        - 'copyright_takedown' - Copyright-specific takedown
-        - 'community_ops' - Reddit Community Operations
-        - '' - Not removed
+        (is_deleted, removal name), the name None for a record that is not removed.
     """
-    meta = data.get('_meta', {})
-    
+    meta = _get_meta(data)
+
     # Track if content was deleted (may be set early, type determined later)
     was_deleted_later = False
-    
-    # Priority 1: _meta.removal_type (Arctic Shift 2023-11+, ground truth)
-    # Pass through as-is since it already uses canonical values
-    if meta:
-        meta_removal_type = meta.get('removal_type', '')
-        if meta_removal_type:
-            return True, meta_removal_type
-        
-        # Priority 2: _meta.was_deleted_later (mark deleted, continue to find type)
-        if meta.get('was_deleted_later'):
-            was_deleted_later = True
-    
-    # Priority 3: removed_by_category (gold standard, 2018+)
-    removed_by_category = data.get('removed_by_category')
-    if removed_by_category:
-        category_lower = removed_by_category.lower()
-        
-        # Map to canonical values
-        if category_lower in ('deleted', 'author'):
-            return True, 'deleted'
-        elif category_lower == 'moderator':
-            return True, 'moderator'
-        elif category_lower == 'reddit':
-            return True, 'reddit'
-        elif category_lower in ('anti_evil_ops', 'admin'):
-            return True, 'reddit'
-        elif category_lower == 'automod_filtered':
-            return True, 'automod_filtered'
-        elif category_lower == 'content_takedown':
-            return True, 'content_takedown'
-        elif category_lower == 'copyright_takedown':
-            return True, 'copyright_takedown'
-        elif category_lower == 'community_ops':
-            return True, 'community_ops'
-        else:
-            # Unknown category, default to moderator
-            return True, 'moderator'
-    
-    # Priority 4: spam boolean flag (2020+ API)
-    if data.get('spam') is True:
+
+    if meta is not None:
+        # Level 1: _meta.removal_type
+        meta_removal_type = _text_or_absent('_meta.removal_type', meta.get('removal_type'))
+        if meta_removal_type is not None:
+            name = meta_removal_type.lower()
+            return True, _META_REMOVAL_ALIASES.get(name, name)
+
+        # Level 2: _meta.was_deleted_later (mark deleted, continue to find type)
+        was_deleted_later = _flag_is_set('_meta.was_deleted_later', meta.get('was_deleted_later'))
+
+    # Level 3: removed_by_category
+    removed_by_category = _text_or_absent('removed_by_category', data.get('removed_by_category'))
+    if removed_by_category is not None:
+        return True, removed_by_category.lower()
+
+    # Level 4: spam
+    if _flag_is_set('spam', data.get('spam')):
         return True, 'reddit'
-    
-    # Priority 5: removed boolean flag (2020+ API)
-    if data.get('removed') is True:
-        return True, 'moderator'
-    
-    # Priority 6: banned_by field (legacy, 2008-2018)
+
+    # Level 5: removed
+    if _flag_is_set('removed', data.get('removed')):
+        return True, 'removed'
+
+    # Level 6: banned_by
     banned_by = data.get('banned_by')
-    if banned_by is not None and banned_by != '' and banned_by is not False:
-        # True (boolean) = Reddit spam filter (shadowban)
-        if banned_by is True:
-            return True, 'reddit'
-        
-        banned_by_str = str(banned_by).lower()
-        if banned_by_str == 'true':
-            return True, 'reddit'
-        elif banned_by_str == 'automoderator':
-            return True, 'automod_filtered'
-        else:
-            # Specific moderator username or other string
+    if banned_by is True:
+        return True, 'reddit'
+    if banned_by is not False:
+        banned_by = _text_or_absent('banned_by', banned_by)
+        if banned_by is not None:
+            banned_by_lower = banned_by.lower()
+            if banned_by_lower == 'true':
+                return True, 'reddit'
+            if banned_by_lower == 'automoderator':
+                return True, 'automod_filtered'
             return True, 'moderator'
-    
-    # Priority 7: Text content markers (body for comments, selftext for submissions)
-    body = data.get('body', '')
-    selftext = data.get('selftext', '')
-    
+
+    # Level 7: text markers (body for comments, selftext for submissions)
+    body = _text_or_absent('body', data.get('body'))
+    selftext = _text_or_absent('selftext', data.get('selftext'))
+
     if body == '[removed]' or selftext == '[removed]':
-        return True, 'moderator'
-    
+        return True, 'removed'
+
     if body == '[deleted]' or selftext == '[deleted]':
         return True, 'deleted'
-    
-    # Priority 8: author == '[deleted]'
-    author = data.get('author', '')
-    if author == '[deleted]':
+
+    # Level 8: author
+    if _text_or_absent('author', data.get('author')) == '[deleted]':
         return True, 'deleted'
-    
-    # If _meta.was_deleted_later was set but we couldn't determine type
+
+    # _meta.was_deleted_later was set but no later level named the removal
     if was_deleted_later:
         return True, 'deleted'
-    
-    # Not removed
-    return False, ''
+
+    return False, None
+
+
+def determine_retrieved_utc(data: Dict, counter: Optional[Counter] = None):
+    """
+    The record's retrieval time: _meta.retrieved_2nd_on, then retrieved_utc, then retrieved_on, else None; the first present one wins.
+
+    A missing key and null count as absent at every level. A _meta.retrieved_2nd_on of 0 counts as absent too, and is counted under 'retrieved_2nd_on_zero' in counter when one is given.
+    """
+    meta = _get_meta(data)
+    if meta is not None:
+        second = meta.get('retrieved_2nd_on')
+        if _is_plain_int(second) and second == 0:
+            if counter is not None:
+                counter['retrieved_2nd_on_zero'] += 1
+        elif second is not None:
+            return second
+    for key in ('retrieved_utc', 'retrieved_on'):
+        value = data.get(key)
+        if value is not None:
+            return value
+    return None
 
 
 def get_all_columns(data_type: str, fields_to_extract: List[str]) -> List[str]:
@@ -196,25 +271,18 @@ def get_all_columns(data_type: str, fields_to_extract: List[str]) -> List[str]:
     return ['dataset'] + MANDATORY_FIELDS + fields_to_extract
 
 
-def transform_json(data: Dict, dataset: str, data_type_config: Dict, fields_to_extract: List[str], file_format: str = 'csv') -> List:
+def transform_json(data: Dict, dataset: str, data_type_config: Dict, fields_to_extract: List[str], file_format: str = 'csv', counter: Optional[Counter] = None) -> List:
     """
     Transform Reddit JSON data into a list of extracted values.
 
-    CSV column order: [dataset, id, retrieved_utc, ...fields from YAML...]
+    CSV column order: [dataset, id, ...fields from YAML...]
 
-    Handles both old and new Reddit data formats:
-    - Uses retrieved_on as retrieved_utc if retrieved_utc is not present (old format)
-    - For new format (2023-11+), uses _meta.retrieved_2nd_on as retrieved_utc when available
-    - Detects deletions/removals from multiple fields across different Reddit API eras
+    - retrieved_utc comes from determine_retrieved_utc; a _meta.retrieved_2nd_on of 0 is counted in counter when one is given
+    - is_deleted and removal_type come from the removal waterfall (determine_removal_status)
+    - the extracted fields named in NAMED_CONVERSIONS go through their conversion
+    - subreddit and author are lowercased when they are text
     """
-    meta = data.get('_meta', {})
-
-    # Handle retrieved_utc field (mandatory, with fallback for old format)
-    data['retrieved_utc'] = data.get('retrieved_utc', data.get('retrieved_on', ''))
-
-    # For new format (2023-11+), use second retrieval time if available
-    if meta and meta.get('retrieved_2nd_on'):
-        data['retrieved_utc'] = meta['retrieved_2nd_on']
+    data['retrieved_utc'] = determine_retrieved_utc(data, counter)
 
     # Determine deletion status and removal type
     is_deleted, removal_type = determine_removal_status(data)
@@ -225,14 +293,17 @@ def transform_json(data: Dict, dataset: str, data_type_config: Dict, fields_to_e
 
     # Compute id10 only if requested in field list (base 36 id to base 10)
     if 'id10' in fields_to_extract:
-        data['id10'] = base36_to_int(data.get('id', ''))
+        data['id10'] = base36_to_int(data.get('id'))
 
-    # Normalize text fields
-    data['subreddit'] = (data.get('subreddit') or '').lower()
-    data['author'] = (data.get('author') or '').lower()
+    apply_named_conversions(data, fields_to_extract)
 
-    # Merge mandatory field types with config types
-    all_types = {**MANDATORY_FIELD_TYPES, **data_type_config}
+    # Lowercase text fields; a missing or non-text value stays as it is
+    for key in ('subreddit', 'author'):
+        if isinstance(data.get(key), str):
+            data[key] = data[key].lower()
+
+    # Field types come from the source's config only
+    all_types = data_type_config
 
     # Select escape function based on format
     _escape = escape_string_parquet if file_format == 'parquet' else escape_string
@@ -300,6 +371,7 @@ def process_single_file(
 
     line_count = 0
     error_count = 0
+    counter = Counter()
 
     # Get column names for header
     columns = get_all_columns(data_type, fields_to_extract)
@@ -319,7 +391,7 @@ def process_single_file(
                             continue
                         try:
                             data = json.loads(cleaned_line)
-                            values = transform_json(data, dataset, data_type_config, fields_to_extract, file_format='parquet')
+                            values = transform_json(data, dataset, data_type_config, fields_to_extract, file_format='parquet', counter=counter)
                             writer.append(dict(zip(columns, values)))
                             line_count += 1
                         except json.JSONDecodeError as e:
@@ -345,7 +417,7 @@ def process_single_file(
                         continue
                     try:
                         data = json.loads(cleaned_line)
-                        csv_data = transform_json(data, dataset, data_type_config, fields_to_extract)
+                        csv_data = transform_json(data, dataset, data_type_config, fields_to_extract, counter=counter)
                         csv_row = ','.join(map(quote_field, csv_data))
                         outfile.write(csv_row + '\n')
                         line_count += 1
@@ -366,6 +438,8 @@ def process_single_file(
 
     print(f"[sdp] {Path(input_file).name} -> {Path(output_file).name}")
     print(f"[sdp] Rows: {line_count:,}, Errors: {error_count}, Output: {output_size / (1024**3):.2f} GB")
+    if counter['retrieved_2nd_on_zero']:
+        print(f"[sdp] _meta.retrieved_2nd_on of 0, read as absent: {counter['retrieved_2nd_on_zero']:,} rows")
 
     return input_size, output_file
 

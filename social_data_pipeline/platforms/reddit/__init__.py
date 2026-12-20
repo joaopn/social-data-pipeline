@@ -16,7 +16,6 @@ from .parser import (
     determine_removal_status,
     base36_to_int,
     MANDATORY_FIELDS,
-    MANDATORY_FIELD_TYPES,
 )
 
 __all__ = [
@@ -28,5 +27,4 @@ __all__ = [
     'determine_removal_status',
     'base36_to_int',
     'MANDATORY_FIELDS',
-    'MANDATORY_FIELD_TYPES',
 ]

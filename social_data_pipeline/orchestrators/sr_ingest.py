@@ -7,6 +7,7 @@ Platform selection via PLATFORM env var (default: reddit).
 """
 
 import os
+import sys
 import time
 from fnmatch import fnmatch
 from pathlib import Path
@@ -187,7 +188,7 @@ def run_pipeline(config_dir: str = "/app/config"):
 
     if not files_to_ingest:
         print("\n[sdp] No files to process. Exiting.")
-        return
+        return 0
 
     # Ingestion phase
     print("\n" + "=" * 60)
@@ -401,6 +402,8 @@ def run_pipeline(config_dir: str = "/app/config"):
     total_time = ingestion_time + indexing_time
     print(f"  Total:      {total_time / 60:.2f}")
 
+    return fail_count
+
 
 def main():
     """Main entry point with optional watch mode."""
@@ -421,7 +424,8 @@ def main():
             print(f"\n[sdp] Next check in {watch_interval} minutes...")
             time.sleep(interval_seconds)
     else:
-        run_pipeline(config_dir)
+        if run_pipeline(config_dir):
+            sys.exit(1)
 
 
 if __name__ == "__main__":

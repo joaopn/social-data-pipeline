@@ -8,6 +8,7 @@ Platform selection via PLATFORM env var (default: reddit).
 
 import os
 import re
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from fnmatch import fnmatch
@@ -394,7 +395,7 @@ def run_pipeline(config_dir: str = "/app/config"):
 
     if not has_work:
         print("\n[sdp] No files to process. Exiting.")
-        return
+        return 0
     
     # Decide load strategy per data type.
     #
@@ -928,6 +929,8 @@ def run_pipeline(config_dir: str = "/app/config"):
     total_time = sum(total_timings.values())
     print(f"  Total:      {total_time / 60:.2f}")
 
+    return fail_count
+
 
 def main():
     """Main entry point with optional watch mode."""
@@ -948,7 +951,8 @@ def main():
             print(f"\n[sdp] Next check in {watch_interval} minutes...")
             time.sleep(interval_seconds)
     else:
-        run_pipeline(config_dir)
+        if run_pipeline(config_dir):
+            sys.exit(1)
 
 
 if __name__ == "__main__":

@@ -74,6 +74,10 @@ See [Configuration reference](configuration.md) for full details and the source 
 
 In both modes every dump is decompressed before parsing starts, so all extracted files are on disk at once; with `cleanup_temp: true` they are deleted once parsed (in parallel mode, only after the whole batch is parsed, and only if it succeeded).
 
+## Values that do not fit
+
+With JSON input, a value longer than its `['char', N]` or `['varchar', N]` field type is an error: the output file is not written, the run names the field and the value, and it exits with code 1 (outside watch mode).
+
 ## Resuming and reprocessing
 
 A run skips work that is already done, so you can rerun parse safely:

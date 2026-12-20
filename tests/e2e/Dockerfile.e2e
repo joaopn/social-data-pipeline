@@ -57,8 +57,8 @@ RUN /opt/e2e-venv/bin/pip install --no-cache-dir \
     -r /tmp/requirements-test.txt \
     -r /tmp/requirements-mongo.txt \
     -r /tmp/requirements-starrocks.txt \
-    pexpect \
-    requests
+    pexpect==4.9.0 \
+    requests==2.34.2
 
 ENV PATH="/opt/e2e-venv/bin:$PATH"
 

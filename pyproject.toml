@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools==84.2.1"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -21,7 +21,7 @@ classifiers = [
     "Topic :: Database",
     "Topic :: Scientific/Engineering",
 ]
-dependencies = ["pyyaml>=6.0"]
+dependencies = ["pyyaml==6.0.5"]
 
 [project.scripts]
 sdp = "sdp:main"

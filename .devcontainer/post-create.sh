@@ -65,7 +65,7 @@ done
 
 echo "[3/4] Installing pipx if missing..."
 if ! command -v pipx >/dev/null 2>&1; then
-    python3 -m pip install --user --quiet pipx
+    python3 -m pip install --user --quiet pipx==1.22.0
 fi
 python3 -m pipx ensurepath >/dev/null 2>&1 || true
 export PATH="$HOME/.local/bin:$PATH"

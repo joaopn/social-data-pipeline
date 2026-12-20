@@ -24,7 +24,7 @@ RUN case "$(dpkg --print-architecture)" in \
     && docker --version | grep -qx "Docker version $DOCKER_CLI_VERSION, build [0-9a-f]*"
 
 # PyYAML: the worker checks names with the control package, whose setup helpers need it.
-RUN pip install --no-cache-dir "pyyaml>=6.0"
+RUN pip install --no-cache-dir "pyyaml==6.0.5"
 
 WORKDIR /app
 COPY Dockerfile.gpu requirements-gpu.txt ./

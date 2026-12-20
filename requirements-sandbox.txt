@@ -2,12 +2,12 @@
 # Used by: sdp chat setup (builds the image sdp-sandbox)
 
 # The analysis packages the chat's assistant works with
-pandas>=2.2.0
-numpy>=2.0.0
-matplotlib>=3.9.0
-pyarrow>=17.0.0
+pandas==3.1.2
+numpy==2.5.5
+matplotlib==3.11.2
+pyarrow==26.0.1
 # Charts the Chat window draws interactively (a Vega-Lite spec, `<name>.vl.json`) and their PNG; vl-convert renders the PNG offline, without a browser
-altair==6.3.0
+altair==6.4.0
 vl-convert-python==1.9.0.post1
 # The MCP client of the OpenAI-compatible back end's agent (chat/agent.py): its streamable-HTTP and SSE clients
-mcp>=2.3.0
+mcp==2.4.0

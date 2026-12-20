@@ -225,3 +225,33 @@ class TestCustomParserErrors:
         config = {"field_types": {"timestamp": "integer"}, "fields": {}}
         with pytest.raises(ConfigurationError, match="No fields configured"):
             parse_to_csv("dummy", str(tmp_path), "events", config)
+
+
+# ============================================================================
+# Values that cannot be typed fail the file
+# ============================================================================
+
+
+class TestFailures:
+    def test_a_line_that_is_not_an_object_fails_the_file(self, custom_platform_config, tmp_path, capsys):
+        from social_data_pipeline.core.parser import RowTypeError
+
+        input_file = tmp_path / "events"
+        input_file.write_text('{"timestamp": 1}\n[1, 2]\n')
+        config = dict(custom_platform_config, file_format="parquet")
+        with pytest.raises(RowTypeError, match="1 values"):
+            parse_to_csv(str(input_file), str(tmp_path / "out"), "events", config)
+        assert any("(line)" in line and "not an object" in line for line in capsys.readouterr().out.splitlines())
+        assert list((tmp_path / "out" / "events").iterdir()) == []
+
+    @pytest.mark.parametrize("file_format", ["csv", "parquet"])
+    @pytest.mark.parametrize("value", ["2147483648", "abc"])
+    def test_csv_input_with_a_value_its_integer_column_cannot_hold_fails(self, custom_platform_config, tmp_path, value, file_format):
+        from social_data_pipeline.core.parser import RowTypeError
+
+        input_file = tmp_path / "events.csv"
+        input_file.write_text(f"timestamp,content\n1,a\n{value},b\n")
+        config = dict(custom_platform_config, file_format=file_format, input_format="csv", fields={"events": ["timestamp", "content"]})
+        with pytest.raises(RowTypeError, match="events.csv: column 'timestamp'"):
+            parse_to_csv(str(input_file), str(tmp_path / "out"), "events", config)
+        assert list((tmp_path / "out" / "events").iterdir()) == []

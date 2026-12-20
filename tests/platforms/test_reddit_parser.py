@@ -589,7 +589,7 @@ class TestRowTypeCheckAtEndOfFile:
         with pytest.raises(RowTypeError):
             process_single_file(input_file, str(output_file), "comments", _CHECK_TYPES, ["score", "stickied"], file_format=file_format)
         out = capsys.readouterr().out
-        assert "3 values do not match" in out
+        assert "3 values or lines refused" in out
         for field, found, example in [("score", "text", "'abc' (id a2)"), ("score", "float", "3.9 (id a3)"), ("stickied", "integer", "1 (id a4)")]:
             assert any(field in line and found in line and example in line for line in out.splitlines()), (field, found)
         assert sorted(p.name for p in tmp_path.iterdir()) == ["in"]
@@ -603,3 +603,93 @@ class TestRowTypeCheckAtEndOfFile:
         with pytest.raises(RowTypeError, match="2 values"):
             process_single_file(input_file, str(tmp_path / "RC_2024-01.parquet"), "comments", _CHECK_TYPES, ["controversiality"], file_format="parquet")
         assert any("controversiality" in line and "0 or 1" in line and "2 (id a1)" in line for line in capsys.readouterr().out.splitlines())
+
+
+# ============================================================================
+# Reading the input: line ends, lines that give no row, and the three read counts
+# ============================================================================
+
+
+_READ_TYPES = {"dataset": ["char", 7], "id": "text", "score": "integer", "body": "text"}
+
+
+def _write_raw(tmp_path, data):
+    path = tmp_path / "in" / "RC_2024-01"
+    path.parent.mkdir()
+    path.write_bytes(data)
+    return str(path)
+
+
+def _rows(output_file):
+    import polars as pl
+    return pl.read_parquet(output_file).select("id", "score", "body").rows()
+
+
+def _table_row(out, field, found):
+    """The line of the printed table for (field, found)."""
+    lines = [line for line in out.splitlines() if f" {field} " in f" {line} " and found in line]
+    assert len(lines) == 1, (field, found, out)
+    return lines[0]
+
+
+class TestReadingTheInput:
+    def test_only_a_line_feed_ends_a_record(self, tmp_path):
+        # A carriage return between tokens is JSON whitespace: the record stays one record.
+        input_file = _write_raw(tmp_path, b'{"id": "a1",\r"score": 1}\n{"id": "a2", "score": 2}\n')
+        output_file = tmp_path / "RC_2024-01.parquet"
+        process_single_file(input_file, str(output_file), "comments", _READ_TYPES, ["score", "body"], file_format="parquet")
+        assert _rows(output_file) == [("a1", 1, None), ("a2", 2, None)]
+
+    def test_a_raw_carriage_return_inside_a_string_is_one_invalid_line(self, tmp_path, capsys):
+        # A raw control character inside a JSON string is not valid JSON; the line counts once, not as two broken halves.
+        input_file = _write_raw(tmp_path, b'{"id": "a1", "body": "x\ry"}\n')
+        with pytest.raises(RowTypeError, match="1 values"):
+            process_single_file(input_file, str(tmp_path / "RC_2024-01.parquet"), "comments", _READ_TYPES, ["body"], file_format="parquet")
+        assert " 1 " in _table_row(capsys.readouterr().out, "(line)", "invalid JSON")
+
+    def test_crlf_line_ends_parse(self, tmp_path):
+        input_file = _write_raw(tmp_path, b'{"id": "a1", "score": 1}\r\n{"id": "a2", "score": 2}\r\n')
+        output_file = tmp_path / "RC_2024-01.parquet"
+        process_single_file(input_file, str(output_file), "comments", _READ_TYPES, ["score", "body"], file_format="parquet")
+        assert _rows(output_file) == [("a1", 1, None), ("a2", 2, None)]
+
+    @pytest.mark.parametrize("file_format", ["csv", "parquet"])
+    def test_lines_that_are_not_records_fail_the_file_and_are_logged(self, tmp_path, capsys, file_format):
+        input_file = _write_raw(tmp_path, b'{"id": "a1", "score": 1}\n{not json\n{"id": "a2", "score": 2}\n[1, 2]\n')
+        config = {"field_types": _READ_TYPES, "fields": {"comments": ["score"]}, "file_format": file_format}
+        with pytest.raises(RowTypeError, match="2 values"):
+            parse_to_csv(input_file, str(tmp_path / "out"), "comments", config)
+        out = capsys.readouterr().out
+        assert "RC_2024-01: Rows: 2" in out
+        assert "'{not json'" in _table_row(out, "(line)", "invalid JSON")
+        assert "'[1, 2]'" in _table_row(out, "(line)", "not an object")
+        assert sorted(p.name for p in (tmp_path / "out" / "comments").iterdir()) == ["parsing_errors_comments.log"]
+        assert "{not json" in (tmp_path / "out" / "comments" / "parsing_errors_comments.log").read_text()
+
+    def test_a_record_without_an_id_is_counted_and_not_written(self, tmp_path, capsys):
+        input_file = _write_raw(tmp_path, b'{"score": 1}\n{"id": null, "score": 2}\n{"id": "", "score": 3}\n{"id": "a4", "score": 4}\n')
+        with pytest.raises(RowTypeError, match="3 values"):
+            process_single_file(input_file, str(tmp_path / "RC_2024-01.csv"), "comments", _READ_TYPES, ["score"], file_format="csv")
+        out = capsys.readouterr().out
+        assert " 3 " in _table_row(out, "id", "missing")
+        assert "RC_2024-01: Rows: 1" in out
+
+    def test_replaced_bytes_removed_nul_and_blank_lines_are_counted(self, tmp_path, capsys):
+        # Two invalid sequences (3 bytes) become two U+FFFD; a U+FFFD the source holds is not counted.
+        body = b"a\xe2\x82b\xffc"
+        input_file = _write_raw(tmp_path, b'{"id": "a1", "body": "' + body + b'"}\n\n{"id": "a2", "body": "\xef\xbf\xbd"}\x00\n')
+        output_file = tmp_path / "RC_2024-01.parquet"
+        process_single_file(input_file, str(output_file), "comments", _READ_TYPES, ["score", "body"], file_format="parquet")
+        assert _rows(output_file) == [("a1", None, "a\ufffdb\ufffdc"), ("a2", None, "\ufffd")]
+        assert body.decode("utf-8", errors="replace") == "a\ufffdb\ufffdc"
+        out = capsys.readouterr().out
+        assert "Bytes not valid UTF-8, replaced by U+FFFD: 3" in out
+        assert "NUL characters removed: 1" in out
+        assert "Blank lines skipped: 1" in out
+
+    def test_an_empty_error_log_is_removed_after_a_failed_file(self, tmp_path):
+        input_file = _write_raw(tmp_path, b'{"id": "a1", "score": "abc"}\n')
+        config = {"field_types": _READ_TYPES, "fields": {"comments": ["score"]}, "file_format": "csv"}
+        with pytest.raises(RowTypeError):
+            parse_to_csv(input_file, str(tmp_path / "out"), "comments", config)
+        assert list((tmp_path / "out" / "comments").iterdir()) == []

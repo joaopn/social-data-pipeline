@@ -6,7 +6,6 @@ without any platform-specific transformation logic.
 Used by all custom/* platforms.
 """
 
-import json
 import os
 import logging
 from pathlib import Path
@@ -19,8 +18,11 @@ from ...core.parser import (
     flatten_record,
     flatten_record_parquet,
     BatchedParquetWriter,
+    NdjsonLines,
     RowTypeCheck,
+    RowTypeError,
     build_parquet_schema,
+    load_record,
     PARQUET_ROW_GROUP_SIZE,
 )
 
@@ -39,6 +41,18 @@ def transform_json(data: Dict, dataset: str, fields_to_extract: List[str], file_
     """
     _flatten = flatten_record_parquet if file_format == 'parquet' else flatten_record
     return [dataset] + _flatten(data, fields_to_extract)
+
+
+def _cast_strict(frame, schema: Dict, input_file: str):
+    """Cast each column of frame to its declared Polars type, strictly: a value that cannot be cast (an integer out of range, text that is not a number) raises RowTypeError naming the column and the file, instead of becoming null."""
+    import polars as pl
+    for col, dtype in schema.items():
+        if col in frame.columns:
+            try:
+                frame = frame.with_columns(pl.col(col).cast(dtype, strict=True))
+            except pl.exceptions.InvalidOperationError as e:
+                raise RowTypeError(f"{Path(input_file).name}: column '{col}' has values that cannot be cast to {dtype}: {str(e).splitlines()[0]}; no output written") from e
+    return frame
 
 
 def _process_csv_input(
@@ -95,10 +109,7 @@ def _process_csv_input(
                     batch = batch.with_columns(pl.lit(dataset).alias('dataset'))
                     batch = batch.select(columns)
 
-                    # Cast types per field_types config
-                    for col, dtype in schema.items():
-                        if col in batch.columns:
-                            batch = batch.with_columns(pl.col(col).cast(dtype, strict=False))
+                    batch = _cast_strict(batch, schema, input_file)
 
                     table = batch.to_arrow()
                     if pq_writer is None:
@@ -126,9 +137,7 @@ def _process_csv_input(
                         batch = batch.with_columns(pl.lit(dataset).alias('dataset'))
                         batch = batch.select(columns)
 
-                        for col, dtype in schema.items():
-                            if col in batch.columns:
-                                batch = batch.with_columns(pl.col(col).cast(dtype, strict=False))
+                        batch = _cast_strict(batch, schema, input_file)
 
                         batch.write_csv(outfile, include_header=first_batch)
                         first_batch = False
@@ -218,10 +227,7 @@ def _process_parquet_input(
                     pl.col(col).str.replace_all('\x00', '').alias(col)
                 )
 
-        # Cast types per field_types config
-        for col, dtype in schema.items():
-            if col in df.columns:
-                df = df.with_columns(pl.col(col).cast(dtype, strict=False))
+        df = _cast_strict(df, schema, input_file)
 
         if file_format == 'parquet':
             # Write as parquet with row groups
@@ -265,7 +271,9 @@ def process_single_file(
     Supports NDJSON (default), CSV, and Parquet input formats.
     Uses a .temp file during writing and renames to final name on success.
 
-    NDJSON input: every row passes RowTypeCheck; a row with a value that does not match its column is counted and not written, and reading goes on to the end of the file. When anything was counted, the counts are printed, the temp file is removed and RowTypeError is raised.
+    NDJSON input, read through NdjsonLines: every row passes RowTypeCheck; a row with a value that does not match its column is counted and not written, and so is a line that is not valid JSON or not an object; reading goes on to the end of the file. When anything was counted, the counts are printed, the temp file is removed and RowTypeError is raised.
+
+    CSV and Parquet input: each column is cast strictly to its declared type, and a value that cannot be cast raises RowTypeError naming the column and the file, with no output left.
     """
     if input_format == 'parquet':
         return _process_parquet_input(
@@ -278,7 +286,7 @@ def process_single_file(
             file_format, parquet_row_group_size, input_csv_delimiter,
         )
 
-    # NDJSON input path (unchanged)
+    # NDJSON input path
     dataset = Path(input_file).stem
 
     output_path = Path(output_file)
@@ -290,7 +298,7 @@ def process_single_file(
         temp_path.unlink()
 
     line_count = 0
-    error_count = 0
+    reader = NdjsonLines(input_file)
 
     # Get column names for header
     columns = ['dataset'] + fields_to_extract
@@ -303,20 +311,15 @@ def process_single_file(
                 writer_kwargs['batch_size'] = parquet_row_group_size
             writer = BatchedParquetWriter(columns, data_type_config, str(output_path), **writer_kwargs)
             try:
-                with open(input_file, 'r', encoding='utf-8', errors='replace') as infile:
-                    for line in infile:
-                        cleaned_line = line.replace('\x00', '')
-                        if not cleaned_line.strip():
-                            continue
-                        try:
-                            data = json.loads(cleaned_line)
-                            values = transform_json(data, dataset, fields_to_extract, file_format='parquet')
-                            if writer.append(values):
-                                line_count += 1
-                        except json.JSONDecodeError as e:
-                            error_count += 1
-                            logger.error(f"Failed to decode line in {input_file}: {cleaned_line[:100]}... Error: {e}")
-                            continue
+                for line in reader:
+                    data = load_record(line, writer.check, logger, input_file)
+                    if data is None:
+                        continue
+                    values = transform_json(data, dataset, fields_to_extract, file_format='parquet')
+                    if writer.append(values):
+                        line_count += 1
+                if writer.check.mismatches:
+                    reader.print_failed(line_count)
                 writer.close()
             except Exception:
                 writer.cleanup()
@@ -326,27 +329,22 @@ def process_single_file(
             # CSV: original row-by-row write
             check = RowTypeCheck(columns, data_type_config)
             header_row = ','.join(columns)
-            with open(input_file, 'r', encoding='utf-8', errors='replace') as infile, \
-                 open(temp_path, 'w', newline='', encoding='utf-8') as outfile:
+            with open(temp_path, 'w', newline='', encoding='utf-8') as outfile:
 
                 outfile.write(header_row + '\n')
 
-                for line in infile:
-                    cleaned_line = line.replace('\x00', '')
-                    if not cleaned_line.strip():
+                for line in reader:
+                    data = load_record(line, check, logger, input_file)
+                    if data is None:
                         continue
-                    try:
-                        data = json.loads(cleaned_line)
-                        csv_data = transform_json(data, dataset, fields_to_extract)
-                        if check.check(csv_data):
-                            csv_row = ','.join(map(quote_field, csv_data))
-                            outfile.write(csv_row + '\n')
-                            line_count += 1
-                    except json.JSONDecodeError as e:
-                        error_count += 1
-                        logger.error(f"Failed to decode line in {input_file}: {cleaned_line[:100]}... Error: {e}")
-                        continue
+                    csv_data = transform_json(data, dataset, fields_to_extract)
+                    if check.check(csv_data):
+                        csv_row = ','.join(map(quote_field, csv_data))
+                        outfile.write(csv_row + '\n')
+                        line_count += 1
 
+            if check.mismatches:
+                reader.print_failed(line_count)
             check.raise_if_any(output_path.name)
             temp_path.rename(output_path)
 
@@ -359,7 +357,9 @@ def process_single_file(
     output_size = os.path.getsize(output_file)
 
     print(f"[sdp] {Path(input_file).name} -> {Path(output_file).name}")
-    print(f"[sdp] Rows: {line_count:,}, Errors: {error_count}, Output: {output_size / (1024**3):.2f} GB")
+    print(f"[sdp] Rows: {line_count:,}, Output: {output_size / (1024**3):.2f} GB")
+    for summary_line in reader.summary_lines():
+        print(summary_line)
 
     return input_size, output_file
 
@@ -428,13 +428,12 @@ def parse_to_csv(
     finally:
         logger.removeHandler(log_handler)
         log_handler.close()
-
-    # Clean up empty log file
-    try:
-        if log_filename.exists() and log_filename.stat().st_size == 0:
-            log_filename.unlink()
-    except Exception:
-        pass
+        # Remove the log when nothing was written to it, whether the file succeeded or failed
+        try:
+            if log_filename.exists() and log_filename.stat().st_size == 0:
+                log_filename.unlink()
+        except Exception:
+            pass
 
     return output_path
 

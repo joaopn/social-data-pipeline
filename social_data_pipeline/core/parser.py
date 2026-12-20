@@ -5,9 +5,11 @@ This module contains shared utilities used by all platform-specific parsers.
 Platform-specific logic (like Reddit's waterfall algorithm) lives in platforms/*.
 """
 
+import codecs
+import json
 import math
 from pathlib import Path
-from typing import Dict, List, Any
+from typing import Dict, List, Any, Optional
 
 from .config import ConfigurationError, FIELD_TYPE_FORMS, parse_field_type
 
@@ -245,6 +247,10 @@ class RowTypeCheck:
         """Count a value refused by a platform parser's named rule, under its field."""
         self._add(error.field, _kind_of(error.value), error.expected, error.value, record_id)
 
+    def record_line(self, field: str, found: str, expected: str, line: str) -> None:
+        """Count an input line that gives no row (not JSON, not an object, a record without its key), with the line itself, cut to 100 characters, as the example."""
+        self._add(field, found, expected, line.rstrip('\r\n')[:100], None)
+
     def _add(self, field: str, found: str, expected: str, value: Any, record_id: Any) -> None:
         key = (field, found, expected)
         entry = self.mismatches.get(key)
@@ -264,10 +270,91 @@ class RowTypeCheck:
         header = ('field', 'found', 'expected', 'count', 'example')
         widths = [max(len(row[i]) for row in rows + [header]) for i in range(4)]
         total = sum(count for count, _ in self.mismatches.values())
-        print(f"[sdp] {label}: {total:,} values do not match their column types; the file is not written")
+        print(f"[sdp] {label}: {total:,} values or lines refused (a value not of its column's type, or a line that cannot be read); the file is not written")
         for row in [header] + rows:
             print("[sdp]   " + "  ".join(row[i].ljust(widths[i]) if i != 3 else row[i].rjust(widths[i]) for i in range(4)) + "  " + row[4])
-        raise RowTypeError(f"{label}: {total:,} values do not match their column types ({len(rows)} kinds, table above); no output written")
+        raise RowTypeError(f"{label}: {total:,} values or lines refused ({len(rows)} kinds, table above); no output written")
+
+
+# ---------------------------------------------------------------------------
+# Reading NDJSON input
+# ---------------------------------------------------------------------------
+
+_COUNTING_REPLACE = 'sdp_count_replace'
+# Bytes replaced by _count_and_replace in this process; NdjsonLines takes the difference over one file (a process reads one file at a time).
+_replaced_bytes = 0
+
+
+def _count_and_replace(error):
+    """Decode error handler: replaces exactly as errors='replace' does (one U+FFFD per invalid sequence) and counts the bytes it replaced."""
+    global _replaced_bytes
+    if not isinstance(error, UnicodeDecodeError):
+        raise error
+    _replaced_bytes += error.end - error.start
+    return '\ufffd', error.end
+
+
+codecs.register_error(_COUNTING_REPLACE, _count_and_replace)
+
+
+class NdjsonLines:
+    """
+    The lines of an NDJSON input file, ready for json.loads.
+
+    Only a line feed ends a line: a carriage return inside a record stays in it, and the one of a CRLF line end is whitespace to json.loads. Bytes that are not valid UTF-8 are replaced by U+FFFD, NUL characters are removed and blank lines are skipped, all three counted (replaced_bytes, nul_removed, blank_lines) and printed by summary_lines.
+    """
+
+    def __init__(self, path: str):
+        self.path = path
+        self.replaced_bytes = 0
+        self.nul_removed = 0
+        self.blank_lines = 0
+
+    def __iter__(self):
+        start = _replaced_bytes
+        try:
+            with open(self.path, 'r', encoding='utf-8', errors=_COUNTING_REPLACE, newline='\n') as infile:
+                for line in infile:
+                    if '\x00' in line:
+                        self.nul_removed += line.count('\x00')
+                        line = line.replace('\x00', '')
+                    if not line.strip():
+                        self.blank_lines += 1
+                        continue
+                    yield line
+        finally:
+            self.replaced_bytes = _replaced_bytes - start
+
+    def summary_lines(self) -> List[str]:
+        """One printable line for each count that is not zero."""
+        lines = []
+        if self.replaced_bytes:
+            lines.append(f"[sdp] Bytes not valid UTF-8, replaced by U+FFFD: {self.replaced_bytes:,}")
+        if self.nul_removed:
+            lines.append(f"[sdp] NUL characters removed: {self.nul_removed:,}")
+        if self.blank_lines:
+            lines.append(f"[sdp] Blank lines skipped: {self.blank_lines:,}")
+        return lines
+
+    def print_failed(self, rows: int) -> None:
+        """Print, for a file about to fail at its end, the rows that passed the check and the counts of summary_lines."""
+        print(f"[sdp] {Path(self.path).name}: Rows: {rows:,}")
+        for line in self.summary_lines():
+            print(line)
+
+
+def load_record(line: str, check: RowTypeCheck, logger, input_file: str) -> Optional[Dict]:
+    """The JSON object of one NDJSON line, or None for a line that is not valid JSON or not an object; such a line is counted in check under field '(line)' and an invalid one is also written to logger."""
+    try:
+        data = json.loads(line)
+    except json.JSONDecodeError as e:
+        check.record_line('(line)', 'invalid JSON', 'a JSON object', line)
+        logger.error(f"Failed to decode line in {input_file}: {line[:100]}... Error: {e}")
+        return None
+    if not isinstance(data, dict):
+        check.record_line('(line)', 'not an object', 'a JSON object', line)
+        return None
+    return data
 
 
 PARQUET_ROW_GROUP_SIZE = 1_000_000

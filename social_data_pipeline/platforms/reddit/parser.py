@@ -24,8 +24,9 @@ from ...core.parser import (
     escape_string_parquet,
     quote_field,
     get_nested_data,
-    enforce_data_type,
     BatchedParquetWriter,
+    RowTypeCheck,
+    WrongKind,
 )
 
 
@@ -52,13 +53,13 @@ def base36_to_int(value: Optional[str]) -> Optional[int]:
     """
     Convert a Reddit id (base 36, digits and lowercase letters only) to its base 10 integer.
 
-    Returns None when the id is None. Raises ValueError for any other value that is not a text made only of digits and lowercase letters (empty text, uppercase, a sign, spaces, underscores, a number).
+    Returns None when the id is None. Raises WrongKind (a ValueError) for any other value that is not a text made only of digits and lowercase letters (empty text, uppercase, a sign, spaces, underscores, a number).
     """
     if value is None:
         return None
     if isinstance(value, str) and _BASE36_ID.fullmatch(value):
         return int(value, 36)
-    raise ValueError(f"id: {value!r} is not a base-36 id (only 0-9 and a-z)")
+    raise WrongKind('id', value, 'a base-36 id (only 0-9 and a-z)')
 
 
 def _int_to_base36(value: int) -> str:
@@ -105,7 +106,7 @@ def _convert_controversiality(value, data: Dict):
         return None
     if _is_plain_int(value) and value in (0, 1):
         return value == 1
-    raise ValueError(f"controversiality: {value!r} is not 0 or 1")
+    raise WrongKind('controversiality', value, '0 or 1')
 
 
 NAMED_CONVERSIONS = {
@@ -123,12 +124,12 @@ def apply_named_conversions(data: Dict, fields_to_extract: List[str]) -> None:
             data[field] = convert(data[field], data)
 
 
-def _wrong_kind(field: str, value, expected: str) -> ValueError:
-    return ValueError(f"{field}: {value!r} is not {expected}")
+def _wrong_kind(field: str, value, expected: str) -> WrongKind:
+    return WrongKind(field, value, expected)
 
 
 def _get_meta(data: Dict) -> Optional[Dict]:
-    """The record's _meta object, or None when it is missing or null. Raises ValueError when it is not an object."""
+    """The record's _meta object, or None when it is missing or null. Raises WrongKind when it is not an object."""
     meta = data.get('_meta')
     if meta is None or isinstance(meta, dict):
         return meta
@@ -136,7 +137,7 @@ def _get_meta(data: Dict) -> Optional[Dict]:
 
 
 def _text_or_absent(field: str, value) -> Optional[str]:
-    """A non-empty text, or None when the value is null or empty text. Raises ValueError for any other kind."""
+    """A non-empty text, or None when the value is null or empty text. Raises WrongKind for any other kind."""
     if value is None or value == '':
         return None
     if isinstance(value, str):
@@ -145,7 +146,7 @@ def _text_or_absent(field: str, value) -> Optional[str]:
 
 
 def _flag_is_set(field: str, value) -> bool:
-    """True only for True; False and null count as absent. Raises ValueError for any other value."""
+    """True only for True; False and null count as absent. Raises WrongKind for any other value."""
     if value is True:
         return True
     if value is None or value is False:
@@ -161,7 +162,7 @@ def determine_removal_status(data: Dict) -> Tuple[bool, Optional[str]]:
     """
     Determine whether a record is deleted or removed, and the name of that removal.
 
-    A waterfall: the levels are read in order and the first match wins. At each level a missing key, null and (for text fields) empty text count as absent; a value of another kind raises ValueError naming the field and the value.
+    A waterfall: the levels are read in order and the first match wins. At each level a missing key, null and (for text fields) empty text count as absent; a value of another kind raises WrongKind naming the field and the value.
 
     Levels, with the records that carry them:
         1. _meta.removal_type (both kinds from 2023-11): its text, lowercased; 'removed by reddit' becomes 'reddit'.
@@ -271,11 +272,13 @@ def get_all_columns(data_type: str, fields_to_extract: List[str]) -> List[str]:
     return ['dataset'] + MANDATORY_FIELDS + fields_to_extract
 
 
-def transform_json(data: Dict, dataset: str, data_type_config: Dict, fields_to_extract: List[str], file_format: str = 'csv', counter: Optional[Counter] = None) -> List:
+def transform_json(data: Dict, dataset: str, fields_to_extract: List[str], file_format: str = 'csv', counter: Optional[Counter] = None) -> List:
     """
     Transform Reddit JSON data into a list of extracted values.
 
     CSV column order: [dataset, id, ...fields from YAML...]
+
+    Values are not cast: each one is the source's value, or the result of one of the rules below, and RowTypeCheck decides whether it fits its column. A named rule that meets a value of a kind it does not accept raises WrongKind.
 
     - retrieved_utc comes from determine_retrieved_utc; a _meta.retrieved_2nd_on of 0 is counted in counter when one is given
     - is_deleted and removal_type come from the removal waterfall (determine_removal_status)
@@ -302,9 +305,6 @@ def transform_json(data: Dict, dataset: str, data_type_config: Dict, fields_to_e
         if isinstance(data.get(key), str):
             data[key] = data[key].lower()
 
-    # Field types come from the source's config only
-    all_types = data_type_config
-
     # Select escape function based on format
     _escape = escape_string_parquet if file_format == 'parquet' else escape_string
 
@@ -316,7 +316,6 @@ def transform_json(data: Dict, dataset: str, data_type_config: Dict, fields_to_e
         value = get_nested_data(data, field)
         if isinstance(value, str):
             value = _escape(value)
-        value = enforce_data_type(field, value, all_types)
         extracted.append(value)
 
     # Add user-configured fields from YAML
@@ -324,8 +323,6 @@ def transform_json(data: Dict, dataset: str, data_type_config: Dict, fields_to_e
         value = get_nested_data(data, field)
         if isinstance(value, str):
             value = _escape(value)
-        last_key = field.split('.')[-1]
-        value = enforce_data_type(last_key, value, all_types)
         extracted.append(value)
 
     return extracted
@@ -345,6 +342,8 @@ def process_single_file(
 
     Uses a .temp file during writing and renames to final name on success.
     This ensures partial files from interrupted runs are not mistaken as complete.
+
+    Every row passes RowTypeCheck; a row with a value that does not match its column, or that a named rule refuses (WrongKind), is counted and not written, and reading goes on to the end of the file. When anything was counted, the counts are printed, the temp file is removed and RowTypeError is raised.
 
     Args:
         input_file: Path to decompressed JSON file
@@ -391,9 +390,11 @@ def process_single_file(
                             continue
                         try:
                             data = json.loads(cleaned_line)
-                            values = transform_json(data, dataset, data_type_config, fields_to_extract, file_format='parquet', counter=counter)
-                            writer.append(dict(zip(columns, values)))
-                            line_count += 1
+                            values = transform_json(data, dataset, fields_to_extract, file_format='parquet', counter=counter)
+                            if writer.append(values):
+                                line_count += 1
+                        except WrongKind as e:
+                            writer.check.record_wrong_kind(e, data.get('id'))
                         except json.JSONDecodeError as e:
                             error_count += 1
                             logger.error(f"Failed to decode line in {input_file}: {cleaned_line[:100]}... Error: {e}")
@@ -405,6 +406,7 @@ def process_single_file(
 
         else:
             # CSV: original row-by-row write
+            check = RowTypeCheck(columns, data_type_config)
             header_row = ','.join(columns)
             with open(input_file, 'r', encoding='utf-8', errors='replace') as infile, \
                  open(temp_path, 'w', newline='', encoding='utf-8') as outfile:
@@ -417,15 +419,19 @@ def process_single_file(
                         continue
                     try:
                         data = json.loads(cleaned_line)
-                        csv_data = transform_json(data, dataset, data_type_config, fields_to_extract, counter=counter)
-                        csv_row = ','.join(map(quote_field, csv_data))
-                        outfile.write(csv_row + '\n')
-                        line_count += 1
+                        csv_data = transform_json(data, dataset, fields_to_extract, counter=counter)
+                        if check.check(csv_data):
+                            csv_row = ','.join(map(quote_field, csv_data))
+                            outfile.write(csv_row + '\n')
+                            line_count += 1
+                    except WrongKind as e:
+                        check.record_wrong_kind(e, data.get('id'))
                     except json.JSONDecodeError as e:
                         error_count += 1
                         logger.error(f"Failed to decode line in {input_file}: {cleaned_line[:100]}... Error: {e}")
                         continue
 
+            check.raise_if_any(output_path.name)
             temp_path.rename(output_path)
 
     except Exception:

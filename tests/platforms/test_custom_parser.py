@@ -34,9 +34,8 @@ class TestTransformJson:
             "score": 4.5,
             "content": "Sample content",
         }
-        field_types = custom_platform_config["field_types"]
         fields = custom_platform_config["fields"]["events"]
-        result = transform_json(data, "events", field_types, fields)
+        result = transform_json(data, "events", fields)
         # [dataset, timestamp, user.name, user.profile.age, score, tags, content]
         assert result[0] == "events"  # dataset
         assert result[1] == 1704067200  # timestamp
@@ -55,9 +54,8 @@ class TestTransformJson:
             "score": 1.0,
             "content": "Brief update",
         }
-        field_types = custom_platform_config["field_types"]
         fields = custom_platform_config["fields"]["events"]
-        result = transform_json(data, "events", field_types, fields)
+        result = transform_json(data, "events", fields)
         # user.profile.age -> None because profile is None
         assert result[3] is None
 
@@ -69,9 +67,8 @@ class TestTransformJson:
             "score": 1.0,
             "content": "test",
         }
-        field_types = custom_platform_config["field_types"]
         fields = custom_platform_config["fields"]["events"]
-        result = transform_json(data, "events", field_types, fields)
+        result = transform_json(data, "events", fields)
         # user.profile.age is missing -> None
         assert result[3] is None
         # tags is missing -> None

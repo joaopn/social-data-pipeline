@@ -26,24 +26,24 @@ state_field: dataset
 file_format: csv
 
 field_types:
-  dataset: char(7)
-  id: varchar
+  dataset: ['char', 7]
+  id: text
   retrieved_utc: integer
   created_utc: integer
   score: integer
   author: text
   body: text
   subreddit: text
-  is_deleted: smallint
-  removal_type: smallint
+  is_deleted: boolean
+  removal_type: text
   id10: bigint
-  link_id: varchar
-  parent_id: varchar
+  link_id: text
+  parent_id: text
   title: text
   selftext: text
   domain: text
   num_comments: integer
-  upvote_ratio: real
+  upvote_ratio: float
   over_18: boolean
 
 fields:

@@ -7,7 +7,6 @@ from .parser import (
     escape_string,
     quote_field,
     get_nested_data,
-    enforce_data_type,
     flatten_record,
     write_csv_row,
 )
@@ -34,7 +33,6 @@ __all__ = [
     'escape_string',
     'quote_field',
     'get_nested_data',
-    'enforce_data_type',
     'flatten_record',
     'write_csv_row',
     'PipelineState',

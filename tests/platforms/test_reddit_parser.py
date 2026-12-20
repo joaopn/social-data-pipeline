@@ -1,12 +1,15 @@
 """Tests for Reddit platform parser."""
 
 import csv
+import json
 import os
+import shutil
 from collections import Counter
 
 import pytest
 import yaml
 
+from social_data_pipeline.core.parser import RowTypeError
 from social_data_pipeline.platforms.reddit.parser import (
     base36_to_int,
     determine_removal_status,
@@ -15,6 +18,12 @@ from social_data_pipeline.platforms.reddit.parser import (
     parse_to_csv,
     process_single_file,
 )
+
+
+def _dump(reddit_fixtures_dir, tmp_path, name):
+    """Copy a fixture to a file named like a real dump (RC_2024-01, no extension), so that dataset is the 7-character month."""
+    (tmp_path / "in").mkdir(exist_ok=True)
+    return shutil.copy(reddit_fixtures_dir / f"{name}.ndjson", tmp_path / "in" / name)
 
 
 # ============================================================================
@@ -275,11 +284,10 @@ class TestTransformJson:
             "created_utc": 1704067200,
             "retrieved_utc": 1704153600,
         }
-        field_types = {"score": "integer", "created_utc": "integer", "author": "text", "body": "text", "subreddit": "text"}
         # retrieved_utc is now a regular YAML field (not parser-mandatory)
         # so callers must list it explicitly to keep it in the column list.
         fields = ["retrieved_utc", "created_utc", "author", "body", "subreddit", "score"]
-        result = transform_json(data, "2024-01", field_types, fields)
+        result = transform_json(data, "2024-01", fields)
         # [dataset, id, retrieved_utc, created_utc, author, body, subreddit, score]
         assert result[0] == "2024-01"
         assert result[1] == "abc123"  # id
@@ -295,8 +303,7 @@ class TestTransformJson:
             "subreddit": "test",
             "retrieved_on": 12345,
         }
-        field_types = {"author": "text", "subreddit": "text", "retrieved_utc": "integer"}
-        result = transform_json(data, "2024-01", field_types, ["retrieved_utc", "author"])
+        result = transform_json(data, "2024-01", ["retrieved_utc", "author"])
         # retrieved_utc should come from retrieved_on
         assert result[2] == 12345
 
@@ -308,8 +315,7 @@ class TestTransformJson:
             "retrieved_utc": 11111,
             "_meta": {"retrieved_2nd_on": 22222},
         }
-        field_types = {"author": "text", "subreddit": "text", "retrieved_utc": "integer"}
-        result = transform_json(data, "2024-01", field_types, ["retrieved_utc", "author"])
+        result = transform_json(data, "2024-01", ["retrieved_utc", "author"])
         # retrieved_utc overridden by _meta.retrieved_2nd_on
         assert result[2] == 22222
 
@@ -320,13 +326,12 @@ class TestTransformJson:
             "subreddit": "test",
             "retrieved_utc": 1000,
         }
-        field_types = {"id10": "bigint", "author": "text", "subreddit": "text"}
-        result = transform_json(data, "2024-01", field_types, ["id10"])
+        result = transform_json(data, "2024-01", ["id10"])
         # [dataset, id, id10] — retrieved_utc not requested, so not emitted.
         # id10 = base36_to_int("1a") = 46
         assert result[2] == 46
 
-    def test_is_deleted_and_removal_type_text(self):
+    def test_is_deleted_and_removal_type(self):
         data = {
             "id": "abc",
             "author": "user",
@@ -334,11 +339,10 @@ class TestTransformJson:
             "retrieved_utc": 1000,
             "spam": True,
         }
-        field_types = {"is_deleted": "text", "removal_type": "text", "author": "text", "subreddit": "text"}
-        result = transform_json(data, "2024-01", field_types, ["is_deleted", "removal_type"])
+        result = transform_json(data, "2024-01", ["is_deleted", "removal_type"])
         # [dataset, id, is_deleted, removal_type] — spam=True -> (True, 'reddit').
-        assert result[2] == "True"  # is_deleted as text
-        assert result[3] == "reddit"  # removal_type as text
+        assert result[2] is True
+        assert result[3] == "reddit"
 
 
 class TestRedditValues:
@@ -357,16 +361,16 @@ class TestRedditValues:
         ("controversiality", {"controversiality": None}, None),
     ])
     def test_named_conversions(self, field, record, expected):
-        # No field types: the value reaches the row exactly as the parser hands it to the cast.
-        result = transform_json({"id": "abc", **record}, "2024-01", {}, [field])
+        # Nothing is cast after the named rules: the value reaches the row exactly as the rule hands it on.
+        result = transform_json({"id": "abc", **record}, "2024-01", [field])
         assert result[2] == expected and type(result[2]) is type(expected)
 
     def test_controversiality_other_than_0_or_1_is_refused(self):
         with pytest.raises(ValueError, match="controversiality.*2"):
-            transform_json({"id": "abc", "controversiality": 2}, "2024-01", {}, ["controversiality"])
+            transform_json({"id": "abc", "controversiality": 2}, "2024-01", ["controversiality"])
 
     def test_missing_subreddit_and_author_stay_missing(self):
-        result = transform_json({"id": "abc", "author": None}, "2024-01", {}, ["subreddit", "author", "removal_type"])
+        result = transform_json({"id": "abc", "author": None}, "2024-01", ["subreddit", "author", "removal_type"])
         assert result[2:] == [None, None, None]
 
     @pytest.mark.parametrize("record, expected, zeros", [
@@ -377,7 +381,7 @@ class TestRedditValues:
     ])
     def test_retrieved_utc_levels(self, record, expected, zeros):
         counter = Counter()
-        result = transform_json({"id": "abc", **record}, "2024-01", {}, ["retrieved_utc"], counter=counter)
+        result = transform_json({"id": "abc", **record}, "2024-01", ["retrieved_utc"], counter=counter)
         assert result[2] == expected
         assert counter["retrieved_2nd_on_zero"] == zeros
 
@@ -393,7 +397,7 @@ class TestParseToCSV:
             (config_fixtures_dir / "valid_platform_reddit.yaml").read_text()
         )
         platform_config["file_format"] = "csv"
-        input_file = str(reddit_fixtures_dir / "RC_2024-01.ndjson")
+        input_file = _dump(reddit_fixtures_dir, tmp_path, "RC_2024-01")
 
         # Count input lines
         with open(input_file) as f:
@@ -428,7 +432,7 @@ class TestParseToCSV:
             (config_fixtures_dir / "valid_platform_reddit.yaml").read_text()
         )
         platform_config["file_format"] = "parquet"
-        input_file = str(reddit_fixtures_dir / "RS_2024-01.ndjson")
+        input_file = _dump(reddit_fixtures_dir, tmp_path, "RS_2024-01")
 
         with open(input_file) as f:
             expected_rows = sum(1 for line in f if line.strip())
@@ -458,7 +462,7 @@ class TestParseToCSV:
             (config_fixtures_dir / "valid_platform_reddit.yaml").read_text()
         )
         platform_config["file_format"] = "parquet"
-        input_file = str(reddit_fixtures_dir / "RC_2024-01.ndjson")
+        input_file = _dump(reddit_fixtures_dir, tmp_path, "RC_2024-01")
 
         with open(input_file) as f:
             expected_rows = sum(1 for line in f if line.strip())
@@ -515,7 +519,7 @@ class TestProcessSingleFile:
         platform_config = yaml.safe_load(
             (config_fixtures_dir / "valid_platform_reddit.yaml").read_text()
         )
-        input_file = str(reddit_fixtures_dir / "RC_2024-01.ndjson")
+        input_file = _dump(reddit_fixtures_dir, tmp_path, "RC_2024-01")
         output_file = str(tmp_path / "comments" / "RC_2024-01.csv")
         (tmp_path / "comments").mkdir()
 
@@ -539,7 +543,7 @@ class TestProcessSingleFile:
         platform_config = yaml.safe_load(
             (config_fixtures_dir / "valid_platform_reddit.yaml").read_text()
         )
-        input_file = str(reddit_fixtures_dir / "RC_2024-01.ndjson")
+        input_file = _dump(reddit_fixtures_dir, tmp_path, "RC_2024-01")
         output_file = str(tmp_path / "RC_2024-01.parquet")
 
         process_single_file(
@@ -554,3 +558,48 @@ class TestProcessSingleFile:
         df = pl.read_parquet(output_file)
         assert len(df) == 10
         assert "dataset" in df.columns
+
+
+# ============================================================================
+# Values that do not match their column: counted, and the file fails at its end
+# ============================================================================
+
+
+_CHECK_TYPES = {"dataset": ["char", 7], "id": "text", "score": "integer", "stickied": "boolean", "controversiality": "boolean"}
+
+
+def _write_dump(tmp_path, lines):
+    path = tmp_path / "in" / "RC_2024-01"
+    path.parent.mkdir()
+    path.write_text("".join(json.dumps(line) + "\n" for line in lines))
+    return str(path)
+
+
+class TestRowTypeCheckAtEndOfFile:
+    @pytest.mark.parametrize("file_format", ["csv", "parquet"])
+    def test_mismatches_are_counted_and_the_file_fails(self, tmp_path, capsys, file_format):
+        input_file = _write_dump(tmp_path, [
+            {"id": "a1", "score": 1, "stickied": False},
+            {"id": "a2", "score": "abc", "stickied": False},
+            {"id": "a3", "score": 3.9, "stickied": False},
+            {"id": "a4", "score": 2, "stickied": 1},
+            {"id": "a5", "score": 5, "stickied": True},
+        ])
+        output_file = tmp_path / f"RC_2024-01.{file_format}"
+        with pytest.raises(RowTypeError):
+            process_single_file(input_file, str(output_file), "comments", _CHECK_TYPES, ["score", "stickied"], file_format=file_format)
+        out = capsys.readouterr().out
+        assert "3 values do not match" in out
+        for field, found, example in [("score", "text", "'abc' (id a2)"), ("score", "float", "3.9 (id a3)"), ("stickied", "integer", "1 (id a4)")]:
+            assert any(field in line and found in line and example in line for line in out.splitlines()), (field, found)
+        assert sorted(p.name for p in tmp_path.iterdir()) == ["in"]
+
+    def test_a_value_a_named_rule_refuses_is_counted_under_its_field(self, tmp_path, capsys):
+        input_file = _write_dump(tmp_path, [
+            {"id": "a1", "controversiality": 2},
+            {"id": "a2", "controversiality": 0},
+            {"id": "a3", "controversiality": 7},
+        ])
+        with pytest.raises(RowTypeError, match="2 values"):
+            process_single_file(input_file, str(tmp_path / "RC_2024-01.parquet"), "comments", _CHECK_TYPES, ["controversiality"], file_format="parquet")
+        assert any("controversiality" in line and "0 or 1" in line and "2 (id a1)" in line for line in capsys.readouterr().out.splitlines())

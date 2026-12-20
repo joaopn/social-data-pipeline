@@ -21,6 +21,7 @@ from ..core.config import (
     get_required,
     get_optional,
     validate_processing_config,
+    validate_platform_types,
     ConfigurationError,
 )
 
@@ -290,6 +291,9 @@ def run_pipeline(config_dir: str = "/app/config"):
         data_types = platform_config.get('data_types', [])
     if not data_types:
         raise ConfigurationError("No data_types configured. Set in user.yaml or platform config.")
+
+    # Refuse a config whose written columns cannot be typed before any file is touched
+    validate_platform_types(platform_config, data_types, SOURCE)
 
     # Get file patterns from platform config
     file_patterns = platform_config.get('file_patterns', {})

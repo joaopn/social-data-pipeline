@@ -807,6 +807,56 @@ def get_platform_field_types(platform_config: Dict) -> Dict[str, Any]:
     return field_types
 
 
+FIELD_TYPE_NAMES = ('integer', 'bigint', 'float', 'boolean', 'text')
+LENGTH_TYPE_NAMES = ('char', 'varchar')
+FIELD_TYPE_FORMS = "integer, bigint, float, boolean, text, ['char', N] or ['varchar', N] with N a positive whole number"
+
+
+def parse_field_type(type_def) -> tuple:
+    """Read one field_types entry as (name, N): N is the length of char and varchar, None for the other types. Raises ValueError for anything that is not one of the seven forms."""
+    if isinstance(type_def, str) and type_def in FIELD_TYPE_NAMES:
+        return type_def, None
+    if (isinstance(type_def, list) and len(type_def) == 2 and type_def[0] in LENGTH_TYPE_NAMES
+            and type(type_def[1]) is int and type_def[1] > 0):
+        return type_def[0], type_def[1]
+    raise ValueError(f"{type_def!r} is not a field type (one of {FIELD_TYPE_FORMS})")
+
+
+def validate_platform_types(platform_config: Dict, data_types: List[str], source: str) -> None:
+    """
+    Refuse a platform config whose written columns cannot be typed, before any file is read.
+
+    Checks that file_format is csv or parquet, that every entry of field_types is one of the seven field type forms, and that every column the parse stage writes for the given data types (mandatory_fields plus the data type's fields, looked up by the last segment of a dotted name) has an entry in field_types.
+
+    Raises:
+        ConfigurationError: naming every problem found and how to fix it
+    """
+    where = f"the platform.yaml of source '{source}'"
+    problems = []
+
+    file_format = platform_config.get('file_format')
+    if file_format not in ('csv', 'parquet'):
+        problems.append(f"file_format is {file_format!r}: set it to csv or parquet in {where}")
+
+    field_types = platform_config.get('field_types') or {}
+    for name, type_def in field_types.items():
+        try:
+            parse_field_type(type_def)
+        except ValueError:
+            problems.append(f"field_types.{name} is {type_def!r}: set it to one of {FIELD_TYPE_FORMS} in {where}")
+
+    mandatory = platform_config.get('mandatory_fields') or []
+    fields = platform_config.get('fields') or {}
+    for data_type in data_types:
+        for column in list(mandatory) + list(fields.get(data_type) or []):
+            type_key = column.split('.')[-1]
+            if type_key not in field_types:
+                problems.append(f"column '{column}' of {data_type} has no type: add '{type_key}' under field_types in {where}, as one of {FIELD_TYPE_FORMS}")
+
+    if problems:
+        raise ConfigurationError("Cannot type the parsed columns:\n  " + "\n  ".join(dict.fromkeys(problems)))
+
+
 def load_db_config(
     db_type: str,
     config_dir: str = "/app/config"

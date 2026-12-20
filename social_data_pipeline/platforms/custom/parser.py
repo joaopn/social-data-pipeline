@@ -19,6 +19,7 @@ from ...core.parser import (
     flatten_record,
     flatten_record_parquet,
     BatchedParquetWriter,
+    RowTypeCheck,
     build_parquet_schema,
     PARQUET_ROW_GROUP_SIZE,
 )
@@ -30,14 +31,14 @@ logger.setLevel(logging.ERROR)
 logger.propagate = False
 
 
-def transform_json(data: Dict, dataset: str, data_type_config: Dict, fields_to_extract: List[str], file_format: str = 'csv') -> List:
+def transform_json(data: Dict, dataset: str, fields_to_extract: List[str], file_format: str = 'csv') -> List:
     """
     Transform JSON data into a list of extracted values.
 
-    Generic transformation - no platform-specific logic.
+    Generic transformation - no platform-specific logic. Values are not cast: RowTypeCheck decides whether they fit their columns.
     """
     _flatten = flatten_record_parquet if file_format == 'parquet' else flatten_record
-    return [dataset] + _flatten(data, fields_to_extract, data_type_config)
+    return [dataset] + _flatten(data, fields_to_extract)
 
 
 def _process_csv_input(
@@ -263,6 +264,8 @@ def process_single_file(
 
     Supports NDJSON (default), CSV, and Parquet input formats.
     Uses a .temp file during writing and renames to final name on success.
+
+    NDJSON input: every row passes RowTypeCheck; a row with a value that does not match its column is counted and not written, and reading goes on to the end of the file. When anything was counted, the counts are printed, the temp file is removed and RowTypeError is raised.
     """
     if input_format == 'parquet':
         return _process_parquet_input(
@@ -307,9 +310,9 @@ def process_single_file(
                             continue
                         try:
                             data = json.loads(cleaned_line)
-                            values = transform_json(data, dataset, data_type_config, fields_to_extract, file_format='parquet')
-                            writer.append(dict(zip(columns, values)))
-                            line_count += 1
+                            values = transform_json(data, dataset, fields_to_extract, file_format='parquet')
+                            if writer.append(values):
+                                line_count += 1
                         except json.JSONDecodeError as e:
                             error_count += 1
                             logger.error(f"Failed to decode line in {input_file}: {cleaned_line[:100]}... Error: {e}")
@@ -321,6 +324,7 @@ def process_single_file(
 
         else:
             # CSV: original row-by-row write
+            check = RowTypeCheck(columns, data_type_config)
             header_row = ','.join(columns)
             with open(input_file, 'r', encoding='utf-8', errors='replace') as infile, \
                  open(temp_path, 'w', newline='', encoding='utf-8') as outfile:
@@ -333,15 +337,17 @@ def process_single_file(
                         continue
                     try:
                         data = json.loads(cleaned_line)
-                        csv_data = transform_json(data, dataset, data_type_config, fields_to_extract)
-                        csv_row = ','.join(map(quote_field, csv_data))
-                        outfile.write(csv_row + '\n')
-                        line_count += 1
+                        csv_data = transform_json(data, dataset, fields_to_extract)
+                        if check.check(csv_data):
+                            csv_row = ','.join(map(quote_field, csv_data))
+                            outfile.write(csv_row + '\n')
+                            line_count += 1
                     except json.JSONDecodeError as e:
                         error_count += 1
                         logger.error(f"Failed to decode line in {input_file}: {cleaned_line[:100]}... Error: {e}")
                         continue
 
+            check.raise_if_any(output_path.name)
             temp_path.rename(output_path)
 
     except Exception:

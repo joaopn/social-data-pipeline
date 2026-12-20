@@ -10,6 +10,8 @@ file_patterns:
 input_format: ndjson
 file_format: parquet
 primary_key: id
+mandatory_fields:
+  - dataset
 fields:
   events:
     - timestamp
@@ -19,6 +21,7 @@ fields:
     - tags
     - content
 field_types:
+  dataset: text
   id: text
   timestamp: integer
   name: text

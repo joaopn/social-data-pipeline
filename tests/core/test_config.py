@@ -17,6 +17,7 @@ from social_data_pipeline.core.config import (
     load_platform_config,
     apply_env_overrides,
     get_platform_fields,
+    validate_platform_types,
     ConfigurationError,
 )
 
@@ -393,3 +394,46 @@ class TestGetPlatformFields:
     def test_empty_fields_raises(self):
         with pytest.raises(ConfigurationError):
             get_platform_fields({"fields": {"comments": []}}, "comments")
+
+
+# ── validate_platform_types ────────────────────────────────────────────────
+
+_REPO = __import__("pathlib").Path(__file__).resolve().parents[2]
+
+
+def _typed_config(**changes):
+    cfg = {"file_format": "parquet", "mandatory_fields": ["dataset"], "fields": {"events": ["user.name", "score"]}, "field_types": {"dataset": "text", "name": ["varchar", 20], "score": "integer"}}
+    cfg.update(changes)
+    return cfg
+
+
+class TestValidatePlatformTypes:
+    def test_a_typed_config_passes(self):
+        validate_platform_types(_typed_config(), ["events"], "src")
+
+    @pytest.mark.parametrize("bad", ["smallint", "real", "char(7)", "varchar", ["varchar"], ["varchar", "7"], ["varchar", 0], ["text", 5], None])
+    def test_an_unknown_type_is_refused(self, bad):
+        cfg = _typed_config()
+        cfg["field_types"]["score"] = bad
+        with pytest.raises(ConfigurationError, match="field_types.score"):
+            validate_platform_types(cfg, ["events"], "src")
+
+    def test_a_written_column_without_a_type_is_refused(self):
+        cfg = _typed_config()
+        del cfg["field_types"]["name"]
+        with pytest.raises(ConfigurationError, match="'user.name'.*add 'name' under field_types"):
+            validate_platform_types(cfg, ["events"], "src")
+
+    @pytest.mark.parametrize("file_format", [None, "json", "CSV"])
+    def test_file_format_must_be_csv_or_parquet(self, file_format):
+        cfg = _typed_config(file_format=file_format)
+        if file_format is None:
+            del cfg["file_format"]
+        with pytest.raises(ConfigurationError, match="file_format"):
+            validate_platform_types(cfg, ["events"], "src")
+
+    @pytest.mark.parametrize("path", ["config/templates/reddit.yaml", ".devcontainer/demo/config/sources/reddit/platform.yaml", "tests/fixtures/config/valid_platform_reddit.yaml", "tests/fixtures/config/valid_platform_custom.yaml"])
+    def test_shipped_platform_configs_pass(self, path):
+        cfg = yaml.safe_load((_REPO / path).read_text())
+        cfg.setdefault("file_format", "parquet")  # the template gets it from setup
+        validate_platform_types(cfg, cfg["data_types"], "src")

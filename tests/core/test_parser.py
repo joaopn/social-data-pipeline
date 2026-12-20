@@ -151,13 +151,17 @@ class TestEnforceDataType:
     def test_text_none(self):
         assert enforce_data_type("body", None, {"body": "text"}) is None
 
-    def test_char_truncation(self):
+    def test_char_too_long_is_an_error(self):
         types = {"id": ["char", 7]}
-        assert enforce_data_type("id", "abcdefghij", types) == "abcdefg"
+        assert enforce_data_type("id", "abcdefg", types) == "abcdefg"
+        with pytest.raises(ValueError, match="^id: "):
+            enforce_data_type("id", "abcdefghij", types)
 
-    def test_varchar_truncation(self):
+    def test_varchar_too_long_is_an_error(self):
         types = {"name": ["varchar", 5]}
-        assert enforce_data_type("name", "toolong", types) == "toolo"
+        assert enforce_data_type("name", "toolo", types) == "toolo"
+        with pytest.raises(ValueError, match="^name: "):
+            enforce_data_type("name", "toolong", types)
 
     def test_unknown_key_passthrough(self):
         assert enforce_data_type("unknown", "val", {"other": "text"}) == "val"

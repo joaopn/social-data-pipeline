@@ -77,10 +77,13 @@ def enforce_data_type(key: str, value: Any, data_types: Dict) -> Any:
             - 'float': Cast to float
             - 'boolean': Cast to bool
             - 'text': Cast to str
-            - ['char', N] or ['varchar', N]: Cast to str with max length N
+            - ['char', N] or ['varchar', N]: Cast to str; a value longer than N characters is refused
             
     Returns:
         The value cast to the appropriate type, or None if conversion fails.
+
+    Raises:
+        ValueError: If a char/varchar value is longer than N characters.
     """
     if not data_types:
         return value
@@ -106,7 +109,8 @@ def enforce_data_type(key: str, value: Any, data_types: Dict) -> Any:
                 type_def = data_types[key]
                 if isinstance(type_def, list) and len(type_def) > 1:
                     max_length = type_def[1]
-                    return val[:max_length]
+                    if len(val) > max_length:
+                        raise ValueError(f"{key}: {val[:100]!r} has {len(val)} characters, the column type {data_type}({max_length}) allows {max_length}")
             return val
         else:
             return None

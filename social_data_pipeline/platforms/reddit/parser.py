@@ -491,12 +491,12 @@ def parse_files_parallel(
         futures = [executor.submit(_parse_file_worker, args) for args in worker_args]
         
         # Collect results in order
-        for future in futures:
+        for (input_path, _), future in zip(files, futures):
             try:
                 input_file, output_path, data_type = future.result()
                 results.append((output_path, data_type))
             except Exception as e:
-                print(f"[sdp] Error in parallel parsing: {e}")
+                print(f"[sdp] Error parsing {Path(input_path).name}: {e}")
                 raise
     
     print(f"[sdp] Parallel parsing complete: {len(results)} files processed")

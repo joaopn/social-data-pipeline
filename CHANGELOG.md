@@ -4,6 +4,38 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.2.0]
+
+Adds GPU workers, published images and a redesigned Management window, with about 70 fixes.
+
+### Added
+
+- GPU workers (`sdp worker add|list|remove|start|stop`, `sdp run ml --worker <name>`): run classifiers on another machine through a shared folder, from the terminal or the web UI.
+- Published images: at a release tag, `sdp` pulls each image from `ghcr.io/joaopn` the first time it is needed instead of building it. The GPU classifier image is still built locally.
+- Web UI: an execution graph for each source, switches that choose what happens to a source, and a Config tab that edits override files (also `sdp config list|show|set`).
+
+### Changed
+
+- `sdp run parse` skips files that already have a lingua output. `--no-skip-lingua-files` parses them too.
+- The chat no longer bundles Claude Code. Install it with one click in the Chat window, or with `sdp chat claude-code --install`.
+- The scheduler takes one statement per job.
+- `sdp source` commands refuse a name that cannot be a folder name.
+
+### Fixed
+
+- Security: database passwords stay off command lines, password recovery no longer opens the server, `.tar.gz` dumps extract with ordinary owners and permissions, and the scheduler checks job ids and does not follow links in result folders.
+- `--filter` works in `sr_ingest` and `sr_ml`, and matches the file name in `postgres_ml`.
+- `ml` classifies sources that have no language detection.
+- `mongo_ingest` accepts Parquet input, and skips truncated files when nobody answers its question.
+- Reconfiguring a source or a database keeps field types, typed indexes, mounts and Hugging Face settings.
+- The scheduler answers MCP requests at `/mcp` without a redirect.
+- Everything in 3.1.1.
+
+### Upgrade notes
+
+- After updating, run `sdp webui rebuild` and `sdp chat rebuild` if you use them.
+- Reddit comment dumps from 2026-09 on still do not parse (see 3.1.1).
+
 ## [3.1.1]
 
 Stops parse from silently cutting values that are longer than their column, and reports failed files in the exit code.

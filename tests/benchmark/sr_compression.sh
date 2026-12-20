@@ -47,6 +47,7 @@ srdb() { docker exec -e MYSQL_PWD="$SR_PW" "$CONTAINER" mysql -h127.0.0.1 -P9030
 human(){ numfmt --to=iec --suffix=B "$1" 2>/dev/null || echo "$1"; }
 
 # --- Column list = main comments schema, only compression differs -----------
+# shellcheck disable=SC2016  # the backticks quote SQL names, not commands
 COLS='`id` varchar(7) NOT NULL,
   `dataset` char(7) NULL, `retrieved_utc` int NULL, `created_utc` int NULL,
   `link_id` varchar(10) NULL, `parent_id` varchar(10) NULL, `score` int NULL,
@@ -144,6 +145,7 @@ for codec in $CODECS; do
 done
 
 # --- Comparison -------------------------------------------------------------
+# shellcheck disable=SC2086  # split on purpose: one word per codec
 set -- $CODECS; A=$1; B=$2
 echo; echo "===================== RESULTS ($A vs $B) ====================="
 printf "STORAGE  %-8s %s\n" "$A" "$(human "${SIZE[$A]}")"

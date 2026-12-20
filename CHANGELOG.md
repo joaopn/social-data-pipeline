@@ -6,12 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-Makes parse strict for every source: a value that does not match its column's declared type, or a line that cannot be read, fails its file instead of being cast, cut, stored empty or skipped. Reddit ids are stored whole, and Reddit gets four new columns.
-
 ### Added
 
 - Reddit: `crosspost_parent` and `is_ad` for submissions, `is_edited` and `edited_on` for both data types (from the dump's `edited` and `_meta.is_edited`).
 - Parse prints, per file, the bytes that are not valid UTF-8 (replaced by U+FFFD), the NUL characters removed and the blank lines skipped, and for Reddit the rows whose `_meta.retrieved_2nd_on` was 0, when a count is not zero.
+- `repair_classifier_outputs.py reparse-report` and `reparse-repair`, for classifier outputs written before the source was parsed again. `reparse-report` changes nothing: per classifier file it lists the ids the new language detection file lacks and the rows whose author, subreddit or retrieval time differ, and optionally the rows whose language is now outside the classifier's list or changed against an older language detection folder. `reparse-repair` writes corrected copies into another folder, with authors and subreddits from the new file and ids that were cut short restored; a row it cannot match to exactly one new row stops its file.
 
 ### Changed
 
@@ -29,6 +28,14 @@ Makes parse strict for every source: a value that does not match its column's de
 - **BREAKING:** Reddit `removal_type` stores the source's own words, lowercased: `[removed]` and the `removed` flag give `removed` (they gave `moderator`), `author` is no longer folded into `deleted`, `anti_evil_ops` and `admin` no longer into `reddit`, `trademark_takedown` and any other category are stored as they come (unknown categories gave `moderator`), and `removed by reddit` gives `reddit`. The order of the eight levels is unchanged.
 - **BREAKING:** Reddit `id10` is computed only from an id of digits and lowercase letters; any other id fails the file.
 - **BREAKING:** Setup (`source add`, `source configure`, the web UI) checks every `platform.yaml` as parse will and writes nothing when parse would refuse it. A field of your own files without a known type is given `text`, and setup says which; a field type typed in for a Hugging Face field must be `integer`, `bigint`, `float`, `boolean`, `text`, `char(N)` or `varchar(N)` (the last two stored as `['char', N]` and `['varchar', N]`); any other text is refused.
+- **BREAKING:** `sdp run lingua` and `sdp run ml` exit with code 1 when a file failed, like the other profiles (watch mode is unchanged).
+- **BREAKING:** In `lingua` and `ml`, a file that lacks a column its output must carry (a mandatory field of the platform config, or a column named in the classifier's `fields`; for `lingua`, its `fields` only when the `lingua_ingest` copy is written) fails with an error that names the column, instead of producing an output without it.
+- **BREAKING:** A name in lingua's `languages` list that Lingua does not know stops the run before any file is processed, instead of being skipped with a warning. Remove the entry; do not correct its spelling, since a corrected name adds a language and changes which rows existing classifier outputs should contain.
+- `requirements.txt` and `requirements-starrocks.txt` name one version per package: polars 2.2.0, pyarrow 26.0.1, pyyaml 6.0.5, lingua-language-detector 2.2.0, psycopg 3.3.10, mysql-connector-python 26.10.0.
+
+### Fixed
+
+- `lang_chars` is written as a 32-bit integer, the width its declared type `integer` has in the databases.
 
 ### Upgrade notes
 
@@ -40,6 +47,9 @@ Makes parse strict for every source: a value that does not match its column's de
 - Files parsed before this change hold the old values (cut ids, `controversiality` as a number, missing booleans as false, the old removal names, 64-bit Parquet columns) and have to be parsed again to get the new ones: parse skips a file whose output exists, so delete it first. A file with a lingua output is skipped as well unless you pass `--no-skip-lingua-files`, and that lingua output, made from the old file, holds the old values too.
 - A database table made with the old column types keeps them: the ingest profiles create a table only when it does not exist. Make the table again before loading the newly parsed files.
 - A custom source whose `field_types` leaves a written field untyped, or names a type that is not one of the seven forms, is refused until the config is corrected: fix `field_types` in its `platform.yaml`. For a source of your own files, `python sdp.py source configure <name>` also gives each untyped field `text`.
+- Rebuild the images that install the two requirement files or run the changed classifier code: `docker compose --profile parse --profile lingua --profile postgres_ingest --profile postgres_ml --profile ml --profile sr_ingest --profile sr_ml build parse lingua postgres-ingest postgres-ml ml-gpu sr-ingest sr-ml`. Leave out the profiles and services you do not use; `parse`, `lingua`, `postgres-ingest` and `postgres-ml` share one image, as do `sr-ingest` and `sr-ml`.
+- On a GPU worker, update its clone and run `worker start` again: the next run rebuilds the GPU image there.
+- Before the next `lingua` run, check that every entry of the source's `languages` list is a language Lingua knows; remove any that is not.
 
 ## [3.2.0]
 

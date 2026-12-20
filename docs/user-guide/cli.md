@@ -82,7 +82,7 @@ With a `pipx` install (see [Install](install.md)) the same commands are `sdp <gr
 
 | Command | What it does |
 |---|---|
-| `python sdp.py run <profile>` | Run a pipeline profile. Every profile except `lingua` and `ml` exits with code 1 when a file failed (outside watch mode) |
+| `python sdp.py run <profile>` | Run a pipeline profile. Every profile exits with code 1 when a file failed (outside watch mode) |
 | `python sdp.py run <profile> --source <name>` | Run for a specific source (`-s`; auto-selects if only one is configured) |
 | `python sdp.py run <profile> --build` | Rebuild the Docker image before running |
 | `python sdp.py run <profile> --filter <pattern>` | Only process files matching the pattern (`-f`; an fnmatch glob on the file ID, e.g. `"*2024*"`, `"RS_2024-*"`) |

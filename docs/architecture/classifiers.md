@@ -45,7 +45,7 @@ Both profiles run the same module, `orchestrators/ml.py`, switched by the `PROFI
 
 A run of `ml` can also go to a GPU worker on another machine, which runs the same stage there on the source's folders in a shared folder (see [A GPU worker](../user-guide/gpu-worker.md)).
 
-`--filter "<glob>"` narrows the input files and `--classifier <name>` runs only one classifier from the list. Each entry of the run list is a name (all data types) or `{name, data_types}` (only those data types). Every classifier other than `lingua` must have a `suffix` and a `model`, and `lingua` a `suffix` and `languages`, or the run stops with a config error; a name in the run list with no settings at all is skipped with a message.
+`--filter "<glob>"` narrows the input files and `--classifier <name>` runs only one classifier from the list. Each entry of the run list is a name (all data types) or `{name, data_types}` (only those data types). Every classifier other than `lingua` must have a `suffix` and a `model`, and `lingua` a `suffix` and `languages`, or the run stops with a config error; a name in the run list with no settings at all is skipped with a message. In the `lingua` profile every entry of `languages` must also be a language Lingua knows: an unknown name stops the run before any file is processed, with a message that says to remove the entry, not to correct its spelling, because a corrected name adds a language and changes which rows existing classifier outputs should contain.
 
 ## Text cleaning pipeline
 
@@ -69,8 +69,8 @@ The cleaning is configured with `text_columns`, `remove_strings` and `remove_pat
 | Column | Meaning |
 |--------|---------|
 | `lang`, `lang2` | Most and second most likely language, ISO 639-1 code |
-| `lang_prob`, `lang2_prob` | Their confidence, 0 to 1 |
-| `lang_chars` | Length of the cleaned text, so short texts can be filtered at query time |
+| `lang_prob`, `lang2_prob` | Their confidence, 0 to 1, rounded to 4 decimals and stored as 32-bit floats |
+| `lang_chars` | Length of the cleaned text, so short texts can be filtered at query time; a 32-bit integer, the width of its declared type `integer` in the databases |
 
 When either `postgres_ingest` or `sr_ingest` of the source has `prefer_lingua: false`, lingua also writes `output/lingua_ingest/`: only the key columns, the configured `fields` and the language columns, which `postgres_ml` and `sr_ml` load as a separate `<data_type>_lingua` table.
 
@@ -111,6 +111,18 @@ The `ml` profile uses persistent worker threads for GPU inference:
 
 Both profiles check for an existing output file (`output/<classifier>/<data_type>/<file id><suffix>.<ext>`) before processing an input file. If the output file exists, the input is skipped. Deleting an output file, or a whole classifier output folder, makes the next run process those inputs again. `--filter` narrows the input set before this check. Outputs are written under a `.temp` name and renamed when complete, and a leftover `.temp` is deleted before the file is redone.
 
+## When a file fails
+
+A file fails when its processing raises an error, for example a missing column (below) or a lingua output whose row count differs from the input's. The run prints `[sdp] <classifier> ERROR <file id>: <message>`, writes no output for that file and goes on with the next one; the summary counts it under `Failed:`. A one-shot run then exits with code 1, as every other profile does. In watch mode the loop goes on and the next check tries the file again, since it still has no output.
+
+Before reading any rows, each file is checked for the columns its output must carry; a missing one fails the file with an error that names the column, instead of an output without it:
+
+| Output | Columns that must be in the input |
+|---|---|
+| `output/lingua/` | The platform's `mandatory_fields` |
+| `output/lingua_ingest/` (when it is written) | The `mandatory_fields` and lingua's `fields` |
+| A transformer classifier's output | The `mandatory_fields` and the classifier's `fields`, checked before its model is loaded |
+
 ## What the outputs contain
 
 Each input file gives one output file named after it, `output/<classifier>/<data_type>/<file id><suffix>.parquet` (or `.csv` when the source uses CSV):
@@ -119,7 +131,7 @@ Each input file gives one output file named after it, `output/<classifier>/<data
 |---------|---------|
 | Key columns | The platform's `mandatory_fields` (Reddit: `dataset`, `id`), used to join to the base table |
 | Extra fields | The configured `fields` (default: `retrieved_utc`, `author`, `subreddit`); none when `fields` is empty |
-| Scores | One Float32 column per model label, named in snake_case (`very_negative`, `toxic`) |
+| Scores | One Float32 column per model label, named in snake_case (`very_negative`, `toxic`), each score rounded to 4 decimals |
 
 | Reader | Uses |
 |--------|------|
@@ -131,12 +143,51 @@ All of them find files by classifier name and suffix, so renaming a classifier o
 
 ## The repair and convert scripts
 
-Two scripts at the top of the repository fix classifier outputs written by older versions. They run on the host from the repository root (they are in no image and need `polars`, `pyarrow` and `pyyaml`), write to a new folder, never in place, skip files already written so they can be rerun to resume, and check row counts after every write.
+Two scripts at the top of the repository fix classifier outputs written by older versions, or written before the source was parsed again. They run on the host from the repository root (they are in no image and need `polars`, `pyarrow` and `pyyaml`). Every mode that writes files writes to a new folder, never in place, skips files already written so it can be rerun to resume, and checks row counts after every write.
 
 | Script | Use it when | What it does |
 |--------|-------------|--------------|
 | `repair_classifier_outputs.py <in> <out> --platform-config ... --lingua-dir ... --suffix ...` | Parquet outputs have string score columns, or lack `retrieved_utc` | Casts columns to the `platform.yaml` types and scores to Float32, re-adds `retrieved_utc` from the matching Lingua file by `id`, reorders columns, and skips files with `LABEL_*` columns (those need reclassifying) |
+| `repair_classifier_outputs.py reparse-report <classifier_dir> --lingua-dir ... --suffix ...` | The source was parsed again and language detection ran again on the new parse; the classifier outputs are older | Prints, per classifier file, what differs from its new language detection file; changes nothing |
+| `repair_classifier_outputs.py reparse-repair <classifier_dir> <output_dir> [files ...] --lingua-dir ... --suffix ...` | The same, after the report | Writes copies of the classifier files whose ids, authors and subreddits come from the new language detection files |
 | `convert_csv_classifier_outputs.py <in> <out> --platform-config ...` | Outputs are CSV or CSV.zst from before Parquet | Converts to typed Parquet with the same column order and snake_case score names as fresh outputs (`--keep-score-names` keeps the originals) |
+
+### After a new parse: `reparse-report` and `reparse-repair`
+
+These two modes compare a classifier's outputs with a language detection run made from the new parse, and carry its ids, authors and subreddits into the classifier outputs. The first argument chooses the mode. Both find each classifier file's language detection file by name: `<data_type>/<base><suffix>.parquet` in the classifier folder pairs with `<data_type>/<base><lingua suffix>.parquet` in `--lingua-dir`. In both, the scores, `dataset`, `retrieved_utc`, the column order and every column's type of a classifier file stay as they are. They read only the columns they need, in hash buckets of the ids, so memory follows the bucket size, not the file size. Two integer columns of different widths (`retrieved_utc` as a 64-bit integer in a classifier file and a 32-bit one in a new file) are compared by value; any other type difference between the two files is not compared in the report and stops the file in the repair.
+
+| Option | Mode | Meaning |
+|---|---|---|
+| `classifier_dir` | Both | Classifier output folder with `<data_type>/` subfolders (for example `.../output/reddit/go_emotions`) |
+| `--lingua-dir` | Both, required | New language detection output folder, made from the new parse |
+| `--suffix` | Both, required | Classifier file name suffix (for example `_emotions_en`), stripped to find the language detection file |
+| `--lingua-suffix` | Both | Language detection file name suffix (default `_lingua`) |
+| `--languages` | `reparse-report` | Comma-separated languages the classifier supports (for example `en,de`): count the rows whose new `lang` is outside them |
+| `--old-lingua-dir` | `reparse-report` | Older language detection output folder: count the rows whose `lang` changed |
+| `output_dir` | `reparse-repair` | Destination folder; the `<data_type>/` structure is mirrored. Must differ from `classifier_dir` |
+| `files` | `reparse-repair` | Classifier file names to repair (default: every file of the folder) |
+
+**`reparse-report`** changes nothing on disk. For each classifier file it prints one line: its row count, how many of its ids the new language detection file lacks (with up to 5 examples), how many rows differ from the new file in `author`, `subreddit` and `retrieved_utc` (an empty text against null is a difference, counted again in its own sub-count), how many rows now have a `lang` outside `--languages`, and, with `--old-lingua-dir`, how many rows of the two language detection files have a different `lang` and how many of them moved into or out of `--languages`. Then the file's columns with their Arrow types, and at the end a total line. It exits with 0 whatever it finds.
+
+```bash
+python repair_classifier_outputs.py reparse-report \
+    /path/to/output/reddit/go_emotions \
+    --lingua-dir /path/to/output/reddit/lingua \
+    --suffix _emotions_en \
+    --languages en \
+    --old-lingua-dir /path/to/output/reddit/lingua_old
+```
+
+**`reparse-repair`** writes a repaired copy of each classifier file (all of the folder, or the files named after the output folder). A row agrees with a row of the new language detection file when both have the same `author` and `subreddit` (an empty text in the classifier file equals null) and the same `retrieved_utc` (null equals null). A row whose id is in the new file must agree with that file's row, and then takes its `author` and `subreddit`. A row whose id is not there (an id that was cut short) takes `id`, `author` and `subreddit` from the one row of the new file whose id starts with it and agrees with it. The file stops, with nothing written for it and up to 5 of the rows named, when a row whose id is in the new file does not agree with it, when a row has no such longer match or several, when two rows would take the same new id, or when a new id is already held by another row; the run then goes on with the next file and exits with 1 at the end. Existing outputs are skipped, and a file with no language detection file counts as failed.
+
+```bash
+python repair_classifier_outputs.py reparse-repair \
+    /path/to/output/reddit/go_emotions \
+    /path/to/output/reddit/go_emotions_reparsed \
+    --lingua-dir /path/to/output/reddit/lingua \
+    --suffix _emotions_en \
+    RC_2026-09_emotions_en.parquet
+```
 
 ## Custom Python classifiers
 

@@ -35,12 +35,14 @@ Lingua appends these columns to the original data, in the same format as the inp
 | Column | Description |
 |--------|-------------|
 | `lang` | ISO 639-1 code (for example `en`, `de`, `es`) |
-| `lang_prob` | Confidence score (0.0 to 1.0) |
+| `lang_prob` | Confidence score (0.0 to 1.0), rounded to 4 decimals, a 32-bit float |
 | `lang2` | Second most likely language |
-| `lang2_prob` | Confidence for the second language |
-| `lang_chars` | Character count of the cleaned text used for detection |
+| `lang2_prob` | Confidence for the second language, rounded to 4 decimals, a 32-bit float |
+| `lang_chars` | Character count of the cleaned text used for detection, a 32-bit integer (the `integer` type it has in the databases) |
 
 The output lands in `OUTPUT_PATH/<source>/lingua/<data_type>/<id>_lingua.{csv,parquet}`.
+
+Every column the output carries must be in the input file: the platform's mandatory fields (Reddit: `dataset`, `id`) and, when the `lingua_ingest` copy is written (see below), lingua's `fields`. A file that lacks one fails with an error that names the column, and no output is written for it.
 
 ### Output modes
 
@@ -82,6 +84,8 @@ Lingua settings:
 
 Languages are organized by Reddit user volume. Edit the `languages` list in `cpu_classifiers.yaml` to add or remove languages.
 
+Each entry must be a language name Lingua knows, such as `english` or `bokmal` (letter case does not matter). A name it does not know stops the `lingua` run with an error before any file is processed, and the error says to remove the entry from the list. Remove it rather than correct its spelling: a corrected name adds a language to detection, which changes the `lang` of some rows and so which rows the classifiers' existing outputs should contain (each classifier keeps only the rows in its `supported_languages`).
+
 | Tier | Languages |
 |------|-----------|
 | 1 (top 10 countries) | English, German, Spanish, Portuguese, French, Italian, Russian, Hindi, Tagalog, Turkish |
@@ -96,7 +100,9 @@ The `ml` profile runs GPU text classification with Hugging Face models on ONNX F
 
 ### Output
 
-Each classifier writes a file per input file, in the same format as the input (Parquet or CSV), to `OUTPUT_PATH/<source>/<classifier>/`. It holds the platform's mandatory fields (Reddit: `dataset`, `id`), the configured extra `fields` (shipped: `retrieved_utc`, `author`, `subreddit`), and the classifier's output columns. The output columns are derived from the model's `config.id2label`.
+Each classifier writes a file per input file, in the same format as the input (Parquet or CSV), to `OUTPUT_PATH/<source>/<classifier>/`. It holds the platform's mandatory fields (Reddit: `dataset`, `id`), the configured extra `fields` (shipped: `retrieved_utc`, `author`, `subreddit`), and the classifier's output columns. The output columns are derived from the model's `config.id2label`; each score is rounded to 4 decimals and stored as a 32-bit float.
+
+Every mandatory field and every column named in the classifier's `fields` must be in the input file. A file that lacks one fails with an error that names the column, before any model is loaded for it, and no output is written for it.
 
 | Activation | Meaning of the scores |
 |------------|-----------------------|
@@ -161,9 +167,13 @@ rm -rf data/output/<source>/toxic_roberta/   # Reprocess toxic_roberta only
 rm -rf data/output/<source>/                 # Reprocess all classifiers
 ```
 
+## When a file fails
+
+A file that fails prints a line `[sdp] <classifier> ERROR <file id>: <message>` (`Lingua ERROR` for language detection), gets no output file, and the run goes on with the next file. The summary at the end counts it under `Failed:`, and the run then exits with code 1 (`python sdp.py run lingua` and `python sdp.py run ml` report that code, also with `--worker`). Fix the cause and run the profile again: only the files without an output are processed.
+
 ## Watch mode
 
-Set `watch_interval` to a value above 0 in the profile's `pipeline.yaml` to check for new parsed files every N minutes.
+Set `watch_interval` to a value above 0 in the profile's `pipeline.yaml` to check for new parsed files every N minutes. In watch mode a failed file does not end the run: it is printed and counted, and the next check tries it again. An unknown language name is printed as a pipeline error at each check until it is removed from the list.
 
 ## Adding your own classifier
 

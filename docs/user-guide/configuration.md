@@ -234,7 +234,7 @@ Global settings (apply to all CPU classifiers):
 | `text_columns` | Columns to classify per data type. | `submissions: [title, selftext]`, `comments: [body]` |
 | `remove_strings` | Exact strings removed before classification. | `[deleted]`, `[removed]`, `[unavailable]` |
 | `remove_patterns` | Regex patterns removed before classification. | URLs, `r/subreddit`, `u/user` |
-| `fields` | Additional columns to keep in the `lingua_ingest` output (beyond the platform's mandatory fields, Reddit `dataset` and `id`). Empty keeps only those and the language columns. | `[]` |
+| `fields` | Additional columns to keep in the `lingua_ingest` output (beyond the platform's mandatory fields, Reddit `dataset` and `id`). Empty keeps only those and the language columns. When the `lingua_ingest` copy is written, a file that lacks one of these columns fails with an error that names it. | `[]` |
 
 Lingua classifier settings (`lingua:` key):
 
@@ -246,7 +246,7 @@ Lingua classifier settings (`lingua:` key):
 | `workers` | Total parallel workers, divided among `file_workers`. | `16` |
 | `file_workers` | Number of files processed in parallel. | `2` |
 | `batch_size` | Rows per batch (larger = less overhead, more memory). | `2000000` |
-| `languages` | List of Lingua enum names to detect. | 47 languages across 4 tiers, a fifth commented out (see below) |
+| `languages` | List of Lingua enum names to detect. A name Lingua does not know stops the run before any file is processed; remove that entry (see [Language tiers](classifiers.md#language-tiers)). | 47 languages across 4 tiers, a fifth commented out (see below) |
 
 The language tiers are listed in [Language tiers](classifiers.md#language-tiers).
 
@@ -292,7 +292,7 @@ Global settings (apply to all GPU classifiers unless overridden per classifier):
 | `use_lingua` | Use `lang` column from Lingua output for language filtering. | `true` |
 | `lang2_fallback` | Also check `lang2` column when filtering by language. | `false` |
 | `min_tokens` | Global minimum token count after text cleaning (`0` = no filter). | `0` |
-| `fields` | Additional columns to keep in output (beyond the platform's mandatory fields, Reddit `dataset` and `id`, and the classifier columns). Empty or unset keeps only those. | `[retrieved_utc, author, subreddit]` |
+| `fields` | Additional columns to keep in output (beyond the platform's mandatory fields, Reddit `dataset` and `id`, and the classifier columns). Empty or unset keeps only those. A file that lacks one of these columns fails with an error that names it. | `[retrieved_utc, author, subreddit]` |
 
 Per-classifier options (defined as top-level keys like `toxic_roberta:`):
 

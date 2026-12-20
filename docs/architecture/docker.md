@@ -91,10 +91,10 @@ The databases restart only on request (`restart: "no"`) and get long stop grace 
 
 | Dockerfile | Base | Python requirements | Extra |
 |---|---|---|---|
-| `Dockerfile` | `python:3.13-slim` | `requirements.txt`: PyYAML, Polars, PyArrow, Lingua, psycopg | `zstd` |
+| `Dockerfile` | `python:3.13-slim` | `requirements.txt`, one version per package: PyYAML 6.0.5, Polars 2.2.0, PyArrow 26.0.1, Lingua 2.2.0 (`lingua-language-detector`), psycopg 3.3.10 | `zstd` |
 | `Dockerfile.gpu` | `nvcr.io/nvidia/pytorch:25.03-py3` | `requirements-gpu.txt` (ONNX Runtime GPU index): PyYAML, Polars, Optimum with ONNX Runtime GPU | torch and transformers come with the base |
 | `Dockerfile.mongo` | `python:3.13-slim` | `requirements-mongo.txt`: PyYAML, PyMongo, PyArrow | `zstd`, `mongodb-database-tools` |
-| `Dockerfile.starrocks` | `python:3.13-slim` | `requirements-starrocks.txt`: MySQL Connector/Python, PyArrow, PyYAML | none |
+| `Dockerfile.starrocks` | `python:3.13-slim` | `requirements-starrocks.txt`, one version per package: MySQL Connector/Python 26.10.0, PyArrow 26.0.1, PyYAML 6.0.5 | none |
 | `Dockerfile.jobs` | `python:3.13-slim` | `requirements-jobs.txt`: FastAPI, uvicorn, Jinja2, the `mcp` SDK, sqlparse, PyArrow and the three database clients | Downloads its page's CSS and JS at build time |
 | `Dockerfile.postgres` | `postgres:18` | none | `pg_parquet`, the first-start scripts in `config/postgres/initdb.d/` |
 | `Dockerfile.mcp-mongo` | `oven/bun:1` build, `node:22-slim` runtime | none | `mcp-mongo-server` at a pinned commit with four patches from `config/mcp/` |

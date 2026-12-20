@@ -1,6 +1,6 @@
 # Social Data Pipeline - StarRocks Dependencies
 # Used by: sr_ingest, sr_ml profiles
 
-mysql-connector-python>=9.0.0
-pyarrow>=18.0.0
-pyyaml>=6.0
+mysql-connector-python==26.10.0
+pyarrow==26.0.1
+pyyaml==6.0.5

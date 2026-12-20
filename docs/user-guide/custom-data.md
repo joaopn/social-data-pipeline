@@ -157,8 +157,8 @@ Every key is described in [Configuration reference](configuration.md#platform-co
 | `float` | Floating point numbers | `3.14` |
 | `boolean` | True/False values | `true` |
 | `text` | Variable-length strings | `"hello world"` |
-| `['char', N]` | Fixed-length string | `['char', 2]` |
-| `['varchar', N]` | Variable-length string up to N chars | `['varchar', 10]` |
+| `['char', N]` | Fixed-length string; with JSON input, a value longer than N characters is an error | `['char', 2]` |
+| `['varchar', N]` | Variable-length string up to N characters; with JSON input, a longer value is an error | `['varchar', 10]` |
 
 ## Hugging Face datasets
 

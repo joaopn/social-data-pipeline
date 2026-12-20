@@ -68,9 +68,11 @@ The cleaning is configured with `text_columns`, `remove_strings` and `remove_pat
 
 | Column | Meaning |
 |--------|---------|
-| `lang`, `lang2` | Most and second most likely language, ISO 639-1 code |
-| `lang_prob`, `lang2_prob` | Their confidence, 0 to 1, rounded to 4 decimals and stored as 32-bit floats |
-| `lang_chars` | Length of the cleaned text, so short texts can be filtered at query time; a 32-bit integer, the width of its declared type `integer` in the databases |
+| `lang`, `lang2` | Most and second most likely language, ISO 639-1 code; empty when its confidence is 0.0 (see below) or the text is shorter than `min_chars` |
+| `lang_prob`, `lang2_prob` | Their confidence, above 0 and up to 1, rounded to 4 decimals and stored as 32-bit floats; empty when the language beside it is empty |
+| `lang_chars` | Length of the cleaned text given to the detector, so short texts can be filtered at query time; a 32-bit integer, the width of its declared type `integer` in the databases; empty only for a text shorter than `min_chars` |
+
+A language whose confidence is 0.0 is not stored. For a text without letters (only emoji, digits or punctuation) Lingua gives every language 0.0, in no stable order, so `lang`, `lang_prob`, `lang2` and `lang2_prob` are all empty while `lang_chars` keeps the text's length; when only the second language has 0.0 (a text Lingua gives entirely to one language), `lang2` and `lang2_prob` are empty. The decision is made on the confidence as it is stored, rounded to 4 decimals, so a stored confidence of 0.0 never comes with a language. A row without a language counts as skipped in the summary lingua prints per file.
 
 When either `postgres_ingest` or `sr_ingest` of the source has `prefer_lingua: false`, lingua also writes `output/lingua_ingest/`: only the key columns, the configured `fields` and the language columns, which `postgres_ml` and `sr_ml` load as a separate `<data_type>_lingua` table.
 

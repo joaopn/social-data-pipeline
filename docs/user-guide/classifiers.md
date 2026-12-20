@@ -34,11 +34,11 @@ Lingua appends these columns to the original data, in the same format as the inp
 
 | Column | Description |
 |--------|-------------|
-| `lang` | ISO 639-1 code (for example `en`, `de`, `es`) |
-| `lang_prob` | Confidence score (0.0 to 1.0), rounded to 4 decimals, a 32-bit float |
-| `lang2` | Second most likely language |
-| `lang2_prob` | Confidence for the second language, rounded to 4 decimals, a 32-bit float |
-| `lang_chars` | Character count of the cleaned text used for detection, a 32-bit integer (the `integer` type it has in the databases) |
+| `lang` | ISO 639-1 code (for example `en`, `de`, `es`); empty for a text shorter than `min_chars` and for a text Lingua gives every language a confidence of 0.0 (a text without letters: only emoji, digits or punctuation) |
+| `lang_prob` | Confidence score (above 0.0, up to 1.0), rounded to 4 decimals, a 32-bit float; empty when `lang` is empty |
+| `lang2` | Second most likely language; empty when `lang` is empty or the second confidence is 0.0 (a text Lingua gives entirely to one language) |
+| `lang2_prob` | Confidence for the second language, rounded to 4 decimals, a 32-bit float; empty when `lang2` is empty |
+| `lang_chars` | Character count of the cleaned text used for detection, a 32-bit integer (the `integer` type it has in the databases); empty only for a text shorter than `min_chars`, so it is kept for a text without letters |
 
 The output lands in `OUTPUT_PATH/<source>/lingua/<data_type>/<id>_lingua.{csv,parquet}`.
 

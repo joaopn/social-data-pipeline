@@ -31,6 +31,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **BREAKING:** `sdp run lingua` and `sdp run ml` exit with code 1 when a file failed, like the other profiles (watch mode is unchanged).
 - **BREAKING:** In `lingua` and `ml`, a file that lacks a column its output must carry (a mandatory field of the platform config, or a column named in the classifier's `fields`; for `lingua`, its `fields` only when the `lingua_ingest` copy is written) fails with an error that names the column, instead of producing an output without it.
 - **BREAKING:** A name in lingua's `languages` list that Lingua does not know stops the run before any file is processed, instead of being skipped with a warning. Remove the entry; do not correct its spelling, since a corrected name adds a language and changes which rows existing classifier outputs should contain.
+- **BREAKING:** Lingua stores no language whose confidence is 0.0. For a text without letters (only emoji, digits or punctuation) `lang`, `lang_prob`, `lang2` and `lang2_prob` are empty and `lang_chars` keeps the text's length; when only the second confidence is 0.0, `lang2` and `lang2_prob` are empty. Such texts got an arbitrary language with a confidence of 0.0, different from one run to the next, and counted as detected in the per-file summary.
 - `requirements.txt` and `requirements-starrocks.txt` name one version per package: polars 2.2.0, pyarrow 26.0.1, pyyaml 6.0.5, lingua-language-detector 2.2.0, psycopg 3.3.10, mysql-connector-python 26.10.0.
 
 ### Fixed
@@ -49,6 +50,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A custom source whose `field_types` leaves a written field untyped, or names a type that is not one of the seven forms, is refused until the config is corrected: fix `field_types` in its `platform.yaml`. For a source of your own files, `python sdp.py source configure <name>` also gives each untyped field `text`.
 - Rebuild the images that install the two requirement files or run the changed classifier code: `docker compose --profile parse --profile lingua --profile postgres_ingest --profile postgres_ml --profile ml --profile sr_ingest --profile sr_ml build parse lingua postgres-ingest postgres-ml ml-gpu sr-ingest sr-ml`. Leave out the profiles and services you do not use; `parse`, `lingua`, `postgres-ingest` and `postgres-ml` share one image, as do `sr-ingest` and `sr-ml`.
 - On a GPU worker, update its clone and run `worker start` again: the next run rebuilds the GPU image there.
+- Language detection outputs (`output/lingua/`, `output/lingua_ingest/`) written before this change hold an arbitrary language with a confidence of 0.0 for texts without letters, and a second language with a confidence of 0.0 for texts given entirely to one language. To make them again, remove them and run `lingua`.
 - Before the next `lingua` run, check that every entry of the source's `languages` list is a language Lingua knows; remove any that is not.
 
 ## [3.2.0]

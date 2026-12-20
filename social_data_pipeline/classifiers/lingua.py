@@ -346,21 +346,20 @@ def process_csv(input_csv: str, output_csv: str, data_type: str, config: Dict) -
                 sorted_results = detector.compute_language_confidence_values_in_parallel(sorted_texts)
                 detect_time += time.time() - t0
 
+                # A language with a confidence of 0.0 is not stored: for a text without letters Lingua returns every language at 0.0 in no stable order, so the first entries would be an arbitrary language. The test is on the confidence as it is stored, rounded to 4 decimals, so a stored confidence of 0.0 never comes with a language.
                 for sorted_i, res in enumerate(sorted_results):
-                    if res:
+                    prob1 = round(float(res[0].value), 4) if res else 0.0
+                    if prob1 > 0.0:
                         original_i = sorted_order[sorted_i]
                         idx = valid_indices[original_i]
-                        r0 = res[0]
-                        lang1 = r0.language.iso_code_639_1.name.lower()
-                        lang1_col[idx] = lang1
-                        prob1_col[idx] = round(float(r0.value), 4)
+                        lang1_col[idx] = res[0].language.iso_code_639_1.name.lower()
+                        prob1_col[idx] = prob1
+                        total_detected += 1
 
-                        if len(res) > 1:
-                            r1 = res[1]
-                            lang2_col[idx] = r1.language.iso_code_639_1.name.lower()
-                            prob2_col[idx] = round(float(r1.value), 4)
-
-                total_detected += len(valid_texts)
+                        prob2 = round(float(res[1].value), 4) if len(res) > 1 else 0.0
+                        if prob2 > 0.0:
+                            lang2_col[idx] = res[1].language.iso_code_639_1.name.lower()
+                            prob2_col[idx] = prob2
 
             df_out = df.with_columns([
                 pl.Series("lang", lang1_col, dtype=pl.String),

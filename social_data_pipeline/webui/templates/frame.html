@@ -1,4 +1,4 @@
-{#- The frame of a page for a logged-in session, as the mock-up draws it: the top bar (SDP, the windows Chat (`chat_href`: the chat last opened in this login, else `/chat`), Management and Queue, the live indicators, the settings box (`_settings.html`), the operator and the logout form), the tab bar of the open window when it has more than one page, and the window's main area (`shell`, which a window may replace with a layout of its own). The indicators are drawn grey here and filled by `GET /status` once the page has loaded, so that a slow service never slows the page. -#}
+{#- The frame of a page for a logged-in session, as the mock-up draws it: the top bar (SDP, the windows Chat (`chat_href`: the chat last opened in this login, else `/chat`), Management and Queue, the live indicators, the settings box (`_settings.html`), the operator and the logout form), the tab bar of the open window when it has more than one page (the Management window has its left column instead, `_side.html`), and the window's main area (`shell`, which a window may replace with a layout of its own). The indicators are drawn grey here and filled by `GET /status` once the page has loaded, so that a slow service never slows the page. -#}
 {% extends "layout.html" %}
 {% block body %}
 <header class="topbar">
@@ -20,9 +20,9 @@
 </header>
 <div id="prompt-box" class="prompt-box"></div>
 {#- A page may give `subbar_counts` (a tab's key to a number, shown after its label as the mock-up does: "Pending (2)") and fill the block `subbar_right` (the right end of the tab bar, empty unless filled). -#}
-{%- if pages | length > 1 %}
+{%- if not column and pages | length > 1 %}
 {%- set counts_of = subbar_counts if subbar_counts is defined and subbar_counts else {} %}
-<nav class="subbar" aria-label="{{ {'queue': 'Queue', 'chat': 'Chat'}.get(window, 'Management') }}">
+<nav class="subbar" aria-label="{{ {'queue': 'Queue', 'chat': 'Chat'}[window] }}">
   {%- for key, page_title, address in pages %}
   {%- if key == active %}
   <a class="tab on" href="{{ address }}" aria-current="page">{{ page_title }}{% if key in counts_of %} ({{ counts_of[key] }}){% endif %}</a>
@@ -30,8 +30,12 @@
   <a class="tab" href="{{ address }}">{{ page_title }}{% if key in counts_of %} ({{ counts_of[key] }}){% endif %}</a>
   {%- endif %}
   {%- endfor %}
-  <span class="right row small ink2">{% block subbar_right %}{% if window == "management" %}<a class="btn sm primary" href="/add-source">Add source</a>{% endif %}{% endblock %}</span>
+  <span class="right row small ink2">{% block subbar_right %}{% endblock %}</span>
 </nav>
+{%- endif %}
+{%- if column %}
+<div class="body">
+{% include "_side.html" %}
 {%- endif %}
 {% block shell %}
 <main class="main">
@@ -39,4 +43,7 @@
   {% block content %}{% endblock %}
 </main>
 {% endblock %}
+{%- if column %}
+</div>
+{%- endif %}
 {% endblock %}

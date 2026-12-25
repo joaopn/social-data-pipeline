@@ -154,7 +154,7 @@ def install(api, ctx):
             return ctx.to_login(request, clear_cookie=bool(session_id))
         back = (f"/sources/{name}", "Back to the source")
         if dict(request.scope.get("sdp.form", {})):
-            return ctx.frame("refused.html", "sources", session, 400, title="Not taken", line="The form carried a field it does not take.", field=None, back=back)
+            return ctx.frame("refused.html", "sources", session, 400, title="Not taken", line="The form carried a field it does not take.", field=None, back=back, source_name=name)
 
         def plan():
             answers = {}
@@ -168,7 +168,7 @@ def install(api, ctx):
 
         answers = await ctx.pages.run(plan)
         if answers is BUSY_GATE:
-            return ctx.frame("busy.html", "sources", session, 503, title="Busy", line="The web UI is busy with other requests: try again in a moment.")
+            return ctx.frame("busy.html", "sources", session, 503, title="Busy", line="The web UI is busy with other requests: try again in a moment.", source_name=name)
         read = answers.pop("classifiers", None)
         if read is not None and read[0] == "error" and session_ends(read[1]):
             ctx.sessions.forget(session_id)
@@ -178,16 +178,16 @@ def install(api, ctx):
                 if session_ends(value):
                     ctx.sessions.forget(session_id)
                     return ctx.to_login(request, why(value), clear_cookie=True)
-                return ctx.frame("refused.html", "sources", session, 502, title="Not read", line=NOT_READ + setup_source._refusal_text(value), field=None, back=back)
+                return ctx.frame("refused.html", "sources", session, 502, title="Not read", line=NOT_READ + setup_source._refusal_text(value), field=None, back=back, source_name=name)
         blocks = pages.build({key: answers[key] for key in ("status", "list")}, {"status": pages.databases_status_block, "list": overview.sources_block})
         try:
             if not blocks["status"]["ok"] or not blocks["list"]["ok"]:
                 raise NotUsable("The broker's answer about the databases or the sources did not have the expected shape.")
             settings = checked_settings(answers["settings"][1].get("data") if isinstance(answers["settings"][1], dict) else None, name)
         except NotUsable as refused:
-            return ctx.frame("refused.html", "sources", session, 502, title="Not read", line=NOT_READ + refused.line, field=None, back=back)
+            return ctx.frame("refused.html", "sources", session, 502, title="Not read", line=NOT_READ + refused.line, field=None, back=back, source_name=name)
         if mode == "classifiers" and "lingua" not in settings["profiles"] and "ml" not in settings["profiles"]:
-            return ctx.frame("refused.html", "sources", session, 400, title="Nothing to configure", line=NO_CLASSIFIER_PROFILE, field=None, back=back)
+            return ctx.frame("refused.html", "sources", session, 400, title="Nothing to configure", line=NO_CLASSIFIER_PROFILE, field=None, back=back, source_name=name)
         current = {key: settings[key] for key in ("data_types", "profiles", "typed_sr_indexes", "hf_dataset", "hf_token_set", "left_out")}
         current["mongo_collection_strategy"] = settings["answers"].get("mongo_collection_strategy", "per_data_type")
         classifiers, problem = [], None
@@ -203,7 +203,7 @@ def install(api, ctx):
         }
         wizard = session.work.add_pending(setup_source.MODE_ACTIONS[mode], state, ctx.clock(), weight=setup_source._weight(state), wizard=True)
         if wizard is None:
-            return ctx.frame("refused.html", "sources", session, 400, title="Not kept", line="The source's answers are too large to keep in this session: use the terminal.", field=None, back=back)
+            return ctx.frame("refused.html", "sources", session, 400, title="Not kept", line="The source's answers are too large to keep in this session: use the terminal.", field=None, back=back, source_name=name)
         return RedirectResponse(f"/add-source/{wizard.id}/{first}", status_code=303)
 
     @api.post("/sources/{name}/reconfigure")

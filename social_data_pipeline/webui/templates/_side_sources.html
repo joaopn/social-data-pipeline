@@ -1,0 +1,16 @@
+{#- The sources' rows of the left column (`column.rows`, `management.source_rows`), the open page's marked (`column.source_name`), and the request for their figures and the number of runs alive. `column.rows` none: the list could not be read. -#}
+{% import "_side_macros.html" as side %}
+{%- if not column.rows %}
+<p class="muted small">{{ "The sources could not be read." if column.rows is none else "No source is configured." }}</p>
+{%- endif %}
+{%- for row in column.rows or [] %}
+{%- set on = row.href and row.name == column.source_name %}
+{%- if row.href %}
+<a class="srow{{ ' on' if on }}" href="{{ row.href }}"{% if on %} aria-current="page"{% endif %}>{{ side.dot(row) }}<b>{{ row.name }}</b>{{ side.size(row) }}</a>
+{%- else %}
+<span class="srow">{{ side.dot(row) }}<b>{{ row.name }}</b>{{ side.size(row) }}</span>
+{%- endif %}
+{%- endfor %}
+{%- if column.rows is not none %}
+<span hx-get="/sources/_rail" hx-trigger="load" hx-swap="outerHTML" hidden></span>
+{%- endif %}

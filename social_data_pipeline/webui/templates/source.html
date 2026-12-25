@@ -1,33 +1,13 @@
-{#- The Sources tab, as the approved mock-up (variant A) draws it: the rail of sources on the left (a dot and the name, "N profiles" under it; each size and the dot of failed loads come from `GET /sources/_rail` once the page has loaded), the chosen source on the right: its header (Run…, Reconfigure…, Remove…), the strip of its figures, and the chip tabs Pipeline, Files & loads, Configuration and Errors as links `?tab=` (every tab rendered, the others hidden). Pipeline is the execution graph (`_graph.html`), then the Run card (one form per profile that can be run, `run_forms`, the chosen one shown: `run_chosen`) beside the selected step's details (`graph.selected`). Files & loads holds the finished files per stage and data type and the loads per database. `/sources` shows the first source with a plain name, or an empty state. -#}
+{#- The Sources tab, beside the window's left column: the chosen source, its header (Run…, Reconfigure…, Remove…), the strip of its figures, and the chip tabs Pipeline, Files & loads, Configuration and Errors as links `?tab=` (every tab rendered, the others hidden). Pipeline is the execution graph (`_graph.html`), then the Run card (one form per profile that can be run, `run_forms`, the chosen one shown: `run_chosen`) beside the selected step's details (`graph.selected`). Files & loads holds the finished files per stage and data type and the loads per database. `/sources` shows the first source with a plain name, or an empty state. -#}
 {% extends "frame.html" %}
 {% import "_forms.html" as forms with context %}
 
 {% block shell %}
-<div class="srcwin srcpage">
-<aside class="rail" aria-label="Sources">
-  <div class="rail-h"><h4>Sources</h4><a class="btn ghost sm" href="/add-source" title="Add source">+ Add</a></div>
-  {%- if not block.ok %}
-  {%- include "_failure.html" %}
-  {%- elif not rail %}
-  <p class="muted small">No source is configured.</p>
-  {%- endif %}
-  {%- for row in rail %}
-  {%- if row.href %}
-  <a class="srow{{ ' on' if row.name == source_name else '' }}" href="{{ row.href }}"{% if row.name == source_name %} aria-current="page"{% endif %}>
-  {%- else %}
-  <span class="srow">
-  {%- endif %}
-    <span class="dot{{ ' run' if row.running }}"{% if row.key %} id="rd-{{ row.key }}"{% endif %}{% if row.running %} title="running"{% endif %}></span><b>{{ row.name }}</b><span class="sub"{% if row.key %} id="rs-{{ row.key }}"{% endif %}>{{ row.profiles }}</span>
-  {%- if row.href %}</a>{% else %}</span>{% endif %}
-  {%- endfor %}
-  {%- if rail | selectattr("key") | list %}
-  <span hx-get="/sources/_rail" hx-trigger="load" hx-swap="outerHTML"></span>
-  {%- endif %}
-</aside>
 <main class="main pane">
 {%- if source_name is none %}
 <div class="row wrap"><h1>Sources</h1>{% include "_stamp.html" %}</div>
 <p class="muted mt">{% if block.ok %}No source is configured. Add one with <a href="/add-source">Add source</a>, or in a terminal with <code>python sdp.py source add &lt;name&gt;</code>.{% else %}The sources could not be read.{% endif %}</p>
+{%- if not block.ok %}{% include "_failure.html" %}{% endif %}
 {%- else %}
 {%- set status = source_status %}
 {%- set known = status.ok and status.found %}
@@ -321,5 +301,4 @@
 </div>
 {%- endif %}
 </main>
-</div>
 {% endblock %}

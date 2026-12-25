@@ -59,6 +59,11 @@ class Kept:
             if changes == self._changes:
                 self._answers[key] = (answer, at)
 
+    def alive(self):
+        """The source of each run alive in the last answer of `run.list`, one entry per run."""
+        with self._lock:
+            return list(self._alive.values())
+
     def see_runs(self, answer):
         """Drop what an answer of `run.list` shows to be out of date: the figures (`RUN_VERBS`) of a source of which a run has ended since they were read, and the finished files read more than PROGRESS_SECONDS ago of a source with a run alive. A run has ended when its row says so (`ended`), or when it was alive in the last answer and is not any more: a run started in a terminal leaves the list without an end, and a lost run has none."""
         if answer[0] != "ok":
@@ -132,14 +137,26 @@ def _seconds(value):
         return None
 
 
-def age_text(seconds):
-    """An age as the pages say it: "just now" under a minute, then whole minutes, hours, days."""
+def ago(value):
+    """The template filter `ago`: a time as the pages say it, from an ISO time (UTC when it names no zone) or a timestamp, as {"text", "title"}, the title for the element that shows the text: the exact time in UTC. The text is its age under a day ("just now", "9 min ago", "2 h ago"), then the clock in UTC ("yesterday 14:02", "15 Dec 09:00", another year's "15 Dec 2025"). A value that is no time is shown as it is, with no title."""
+    try:
+        at = datetime.fromisoformat(value) if isinstance(value, str) else datetime.fromtimestamp(value, timezone.utc)
+        at = (at if at.tzinfo else at.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return {"text": value, "title": None}
+    now = datetime.fromtimestamp(time.time(), timezone.utc)
+    seconds = (now - at).total_seconds()
     if seconds < 60:
-        return "just now"
-    if seconds < 3600:
-        return f"{int(seconds // 60)} min ago"
-    count, unit = (int(seconds // 3600), "hour") if seconds < 86400 else (int(seconds // 86400), "day")
-    return f"{count} {unit}{'' if count == 1 else 's'} ago"
+        said = "just now"
+    elif seconds < 3600:
+        said = f"{int(seconds // 60)} min ago"
+    elif seconds < 86400:
+        said = f"{int(seconds // 3600)} h ago"
+    elif (now.date() - at.date()).days == 1:
+        said = f"yesterday {at:%H:%M}"
+    else:
+        said = f"{at.day} {at:%b %H:%M}" if at.year == now.year else f"{at.day} {at:%b %Y}"
+    return {"text": said, "title": f"{at:%Y-%m-%d %H:%M:%S} UTC"}
 
 
 def wants_fresh(request):
@@ -147,7 +164,6 @@ def wants_fresh(request):
 
 
 def stamp(request, times):
-    """What a page's head says of its figures (`_stamp.html`): `age` of the oldest of `times`, `title` its exact time in UTC, and `href`, the page's own address with `fresh=1`."""
-    oldest = min(times)
+    """What a page's head says of its figures (`_stamp.html`): `at`, the oldest of `times`, and `href`, the page's own address with `fresh=1`."""
     query = [(key, value) for key, value in request.query_params.multi_items() if key != "fresh"] + [("fresh", "1")]
-    return {"age": age_text(time.time() - oldest), "title": datetime.fromtimestamp(oldest, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"), "href": f"{request.url.path}?{urllib.parse.urlencode(query)}"}
+    return {"at": min(times), "href": f"{request.url.path}?{urllib.parse.urlencode(query)}"}

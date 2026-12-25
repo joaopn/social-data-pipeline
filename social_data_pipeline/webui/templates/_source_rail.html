@@ -1,7 +1,15 @@
-{#- The figures of the Sources page's rail (`GET /sources/_rail`, `management.read_rail`): nothing in the placeholder's place, and per source its dot (unless the runs could not be read and its loads did not fail: the page's dot stays) and its line "N profiles · size", out of band by the ids the page drew (`rd-`/`rs-` and the hex of the name). A row whose size was not read shows no size. -#}
-{%- for row in rows %}
+{#- The figures of the Management window's left column (`GET /sources/_rail`, `management.read_rail`), in the placeholder's place: with `whole` the sources' rows, which the page had not; else nothing, and per source its dot (unless the runs could not be read and its loads did not fail: the page's dot stays) and its size out of band. The number of runs alive out of band with both, unless the runs could not be read. -#}
+{% import "_side_macros.html" as side %}
+{%- if whole %}
+{%- include "_side_sources.html" %}
+{%- else %}
+{%- for row in column.rows or [] %}
 {%- if row.dot is not none %}
-<span class="dot{{ ' ' ~ row.dot if row.dot }}" id="rd-{{ row.key }}" hx-swap-oob="true"{% if row.dot %} title="{{ {'run': 'running', 'bad': 'failed loads'}[row.dot] }}"{% endif %}></span>
+{{ side.dot(row, oob=true) }}
 {%- endif %}
-<span class="sub" id="rs-{{ row.key }}" hx-swap-oob="true"{% if row.size %} title="{{ row.size.title }}"{% endif %}>{{ row.profiles }}{% if row.size %} · {{ row.size.text }}{% endif %}</span>
+{{ side.size(row, oob=true) }}
 {%- endfor %}
+{%- endif %}
+{%- if column.running is not none %}
+{{ side.runs(column.running, oob=true) }}
+{%- endif %}

@@ -108,6 +108,8 @@ class Outcome:
         self.at_session_check = False
         # Where the outcome page of an action of the Queue links back to: (address, label), or None.
         self.back = None
+        # The source it is about, for an action of a source's page (`management.source_of`), or None.
+        self.source = None
         # What the scheduler answered (its entries only): `was_running`, `plan`, `plan_cut`, `auto_accept`, `phase`, `detail`.
         self.door = {}
         # The steps that follow this one (`Pending.then`), in order, or None: each {"action", "command", "state", "exit_code", "output", "errors", "run_id", "sentence"}, its state "waiting", "skipped" (the one before did not end with exit code 0), "result" (it ended, with its exit code), "started" (its run, `run_id`) or "refused" (`sentence`). It holds no field of a step.

@@ -670,7 +670,7 @@ def test_the_management_tab_and_the_overview_tab_lead_to_the_overview(client):
         assert re.findall(r'href="([^"]+)"', re.search(r'<nav class="wins"[^>]*>(.*?)</nav>', page, re.DOTALL).group(1))[1] == "/overview"
     page = client.get("/overview").text
     assert '<a class="win on" href="/overview" aria-current="page"><span class="ico" aria-hidden="true">▤</span>Management</a>' in page
-    assert '<a class="tab on" href="/overview" aria-current="page">Overview</a>' in page
+    assert '<a class="navi on" href="/overview" aria-current="page">Overview</a>' in page
 
 
 def test_the_left_column_has_no_bottom_note(client, scripted):

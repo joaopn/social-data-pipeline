@@ -1,0 +1,10 @@
+{#- The figures of the left column that `GET /sources/_rail` sends again, `oob` out of band by the ids the page drew: a source's dot (`rd-`) and size (`rs-`), each with the hex of its name (a name that is not plain has none), and the number of runs alive beside Runs (nothing when there is none). -#}
+{% macro dot(row, oob=false) -%}
+<span class="dot{{ ' ' ~ row.dot if row.dot }}"{% if row.key %} id="rd-{{ row.key }}"{% endif %}{% if oob %} hx-swap-oob="true"{% endif %}{% if row.dot %} title="{{ {'run': 'running', 'bad': 'failed loads'}[row.dot] }}"{% endif %}></span>
+{%- endmacro %}
+{% macro size(row, oob=false) -%}
+<span class="sub"{% if row.key %} id="rs-{{ row.key }}"{% endif %}{% if oob %} hx-swap-oob="true"{% endif %}{% if row.size %} title="{{ row.size.title }}"{% endif %}>{{ row.size.text if row.size else "–" }}</span>
+{%- endmacro %}
+{% macro runs(running, oob=false) -%}
+<span id="side-runs"{% if running %} class="n" title="{{ running }} running"{% endif %}{% if oob %} hx-swap-oob="true"{% endif %}>{{ running or "" }}</span>
+{%- endmacro %}

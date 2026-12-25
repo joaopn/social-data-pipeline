@@ -33,6 +33,7 @@ from webui_helpers import (
     error_logs,
     form_token,
     log_in,
+    main_html,
     pending_path,
     run_list,
     source_list,
@@ -158,8 +159,8 @@ def test_no_get_or_head_asks_the_broker_for_anything_but_reads_and_no_head_chang
     token = form_token(client)
     pending = pending_path(choose(client, "db.reset", token, db="postgres"))
     outcome = confirm(client, pending_path(choose(client, "db.stop", token)), token).headers["location"]
-    view = html.unescape(re.search(r'hx-get="([^"]+)" hx-trigger="load"', client.get(f"/runs/{RUN_ID}").text).group(1))
-    live_view = html.unescape(re.search(r'hx-get="([^"]+)" hx-trigger="load"', client.get("/runs/live-0123456789ab").text).group(1))
+    view = html.unescape(re.search(r'hx-get="([^"]+)" hx-trigger="load"', main_html(client.get(f"/runs/{RUN_ID}").text)).group(1))
+    live_view = html.unescape(re.search(r'hx-get="([^"]+)" hx-trigger="load"', main_html(client.get("/runs/live-0123456789ab").text)).group(1))
     broker.calls.clear()
     broker.requests.clear()
     routes = [view, live_view, "/", "/overview", "/sources", "/sources/demo", "/databases", "/databases/postgres", "/databases/mongo", "/runs", f"/runs/{RUN_ID}", f"/runs/{RUN_ID}?offset=5", "/runs/live-0123456789ab", "/system", pending, outcome, "/login", "/healthz", "/static/app.css"]
@@ -263,11 +264,11 @@ def test_no_new_page_or_partial_holds_inline_code(client, broker, monkeypatch):
     rendered += [client.get(outcome).text, client.get(outcome, headers=HX).text]
     for route in ("/sources", "/sources/demo", "/databases", "/databases/mongo", "/runs", f"/runs/{RUN_ID}", "/system"):
         rendered.append(client.get(route).text)
-    view = html.unescape(re.search(r'hx-get="([^"]+)" hx-trigger="load"', rendered[-2]).group(1))
+    view = html.unescape(re.search(r'hx-get="([^"]+)" hx-trigger="load"', main_html(rendered[-2])).group(1))
     rendered.append(client.get(view, headers=HX).text)
     from social_data_pipeline.webui import calls
 
-    view = html.unescape(re.search(r'hx-get="([^"]+)" hx-trigger="load"', client.get(f"/runs/{RUN_ID}").text).group(1))
+    view = html.unescape(re.search(r'hx-get="([^"]+)" hx-trigger="load"', main_html(client.get(f"/runs/{RUN_ID}").text)).group(1))
 
     async def full(self, function, wait_seconds=0):
         return calls.BUSY_GATE
@@ -312,21 +313,75 @@ def test_the_source_page_opens_on_its_graph_and_shows_a_selected_steps_details(c
 
 
 def test_the_rail_reads_the_sizes_after_the_page_and_a_failed_read_stays_in_its_row(client, broker):
-    """Bug class: the rail's sizes read while the page draws (a huge tree slows every Sources page), one source's failed size read taking the other rows' figures with it, an out-of-band id made of the raw name (a dot reads as a class), or the dot of failed loads lost."""
+    """Bug class: the left column's sizes read while the page draws (a huge tree slows every Sources page), one source's failed size read taking the other rows' figures with it, an out-of-band id made of the raw name (a dot reads as a class), or the dot of failed loads lost."""
     broker.answers["source.list"] = source_list({"name": "demo", "profiles": ["parse", "lingua"]}, {"name": "big.one", "profiles": ["parse"]})
     broker.answers["source.status"] = lambda fields: source_status(fields["name"], ingestion=[{"db_type": "mongo", "has_state_files": True, "entries": [{"label": "ingest_x", "count": 1, "latest": "x", "in_progress": None, "failed_count": 1 if fields["name"] == "demo" else 0, "last_updated": "x"}]}])
     failing("source.size", broker, lambda fields: fields["name"] == "big.one")
     demo, big = overview.cell_key("demo"), overview.cell_key("big.one")
     page = client.get("/sources/demo").text
-    assert '<span hx-get="/sources/_rail" hx-trigger="load" hx-swap="outerHTML"></span>' in page
-    assert f'<span class="sub" id="rs-{demo}">2 profiles</span>' in page and f'<span class="sub" id="rs-{big}">1 profile</span>' in page
+    assert '<span hx-get="/sources/_rail" hx-trigger="load" hx-swap="outerHTML" hidden></span>' in page
+    assert f'<span class="sub" id="rs-{big}">\u2013</span>' in page
     broker.requests.clear()
     part = client.get("/sources/_rail", headers=HX)
     assert part.status_code == 200 and "<span hx-get" not in part.text
-    assert re.search(f'<span class="sub" id="rs-{demo}" hx-swap-oob="true" title="[^"]*">2 profiles \u00b7 1.4 GB</span>', part.text)
-    assert f'<span class="sub" id="rs-{big}" hx-swap-oob="true">1 profile</span>' in part.text
+    assert re.search(f'<span class="sub" id="rs-{demo}" hx-swap-oob="true" title="[^"]*">1.4 GB</span>', part.text)
+    assert f'<span class="sub" id="rs-{big}" hx-swap-oob="true">\u2013</span>' in part.text
     assert f'<span class="dot bad" id="rd-{demo}" hx-swap-oob="true" title="failed loads"></span>' in part.text and f'<span class="dot" id="rd-{big}" hx-swap-oob="true"></span>' in part.text
     assert "big.one" not in part.text and [(request["verb"], request["fields"].get("name")) for request in broker.requests] == [("audit.list", None), ("run.list", None), ("source.status", "big.one"), ("source.size", "big.one")]
+
+
+def marked(page):
+    """The left column of a page (None without one), and the addresses it marks as the open page."""
+    column = re.search(r'<nav class="side" aria-label="Management">(.*?)</nav>', page, re.S)
+    return column and (column[1], re.findall(r'href="([^"]+)"[^>]* aria-current="page"', column[1]))
+
+
+def test_every_management_page_has_the_left_column_with_its_row_marked(client):
+    """Bug class: a page of the Management window without the column (no way out of it), with the old tab bar still above it, or with another page's row marked; the Queue window losing its tab bar with it."""
+    token = form_token(client)
+    pages = {"/overview": "/overview", "/sources": "/sources/demo", "/sources/demo": "/sources/demo", "/add-source": "/add-source"}
+    pages.update({path: path for path in ("/databases", "/workers", "/runs", "/system", "/config")})
+    pages.update({"/databases/postgres": "/databases", f"/runs/{RUN_ID}": "/runs", "/databases/setup?new=1": "/databases"})
+    pages[pending_path(choose(client, "db.stop", token))] = "/databases"
+    run = pending_path(choose(client, "run.start", token, profile="parse", source="demo"))
+    pages[run] = "/sources/demo"
+    for path, row in pages.items():
+        page = client.get(path, follow_redirects=True).text
+        assert marked(page) and marked(page)[1] == [row] and 'class="subbar"' not in page, path
+    # An action empties what is kept: its outcome page asks for the rows, and names the source to mark.
+    assert 'hx-get="/sources/_rail?rows=1&amp;open=demo"' in client.get(confirm(client, run, token).headers["location"]).text
+    page = client.get("/queue").text
+    assert marked(page) is None and '<nav class="subbar" aria-label="Queue">' in page
+
+
+def test_the_left_column_is_drawn_from_what_the_login_keeps(client, broker):
+    """Bug class: the column asking the broker while a page draws (every page as slow as the slowest folder), or drawn without the size, the failed loads and the runs already known."""
+    broker.answers["source.status"] = lambda fields: source_status(fields["name"], ingestion=[{"db_type": "mongo", "has_state_files": True, "entries": [{"label": "ingest_x", "count": 1, "latest": "x", "in_progress": None, "failed_count": 1, "last_updated": "x"}]}])
+    broker.answers["source.list"] = source_list({"name": "demo", "profiles": ["parse"]}, {"name": "live", "profiles": ["parse"]})
+    broker.answers["run.list"] = run_list(a_run(source="live"))
+    client.get("/overview")
+    client.get("/sources/_rail", headers=HX)
+    broker.calls.clear()
+    column, _ = marked(client.get("/system").text)
+    assert broker.verbs_called() == ["audit.list"]
+    for name, dot in (("demo", '<span class="dot bad" id="rd-{}" title="failed loads">'), ("live", '<span class="dot run" id="rd-{}" title="running">')):
+        key = overview.cell_key(name)
+        assert dot.format(key) in column and re.search(f'id="rs-{key}" title="[^"]*">1.4 GB</span>', column), name
+    assert '<span id="side-runs" class="n" title="1 running">1</span>' in column
+
+
+def test_the_column_part_brings_the_rows_and_the_runs_when_the_page_had_none(client, broker):
+    """Bug class: a column that stays without its sources on the first page of a login (and after every action, which empties what is kept), the open source's row not marked in it, or the number of runs missing."""
+    broker.answers["run.list"] = run_list(a_run())
+    column, _ = marked(client.get("/system").text)
+    assert "/sources/demo" not in column and 'hx-get="/sources/_rail?rows=1"' in column and '<span id="side-runs"></span>' in column
+    part = client.get("/sources/_rail?rows=1&open=demo", headers=HX).text
+    assert '<a class="srow on" href="/sources/demo" aria-current="page"><span class="dot run"' in part and 'hx-get="/sources/_rail" hx-trigger="load"' in part
+    assert '<span id="side-runs" class="n" title="1 running" hx-swap-oob="true">1</span>' in part
+    broker.answers["source.list"] = broker_client.BrokerError("failed", "x")
+    client.get("/overview?fresh=1")
+    part = client.get("/sources/_rail?rows=1", headers=HX).text
+    assert "The sources could not be read." in part and "/sources/_rail" not in part
 
 
 def run_card(page):
@@ -442,7 +497,7 @@ def test_a_task_shows_its_label_on_the_runs_page_its_page_and_the_overview(clien
 def test_the_navigation_links_every_management_page(client):
     """Bug class: a Management page that cannot be reached from the frame, or one still marked as coming later."""
     page = client.get("/overview").text
-    for address in ("/overview", "/sources", "/databases", "/runs", "/system"):
+    for address in ("/overview", "/sources/demo", "/databases", "/workers", "/runs", "/system", "/config"):
         assert f'href="{address}"' in page
     assert "next update" not in page and "next update" not in client.get("/runs").text
 

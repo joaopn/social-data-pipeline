@@ -44,7 +44,8 @@ PLANNED = {"state": "plan", "icon": "+", "word": "planned", "figure": "", "fract
 REDDIT_KINDS = ("submissions", "comments")
 DEFAULT_REMOVE_PATTERN = r"https?://\S+"
 GONE = "This wizard is no longer kept: a wizard is forgotten five minutes after its last step, and when the session keeps too many. Start again with Add source."
-NOT_ACTIVE = "sources"
+# What the left column marks on the wizard's pages: "+ Add" (a Reconfigure or Add classifiers wizard marks its source's row).
+ACTIVE = "add-source"
 # Lines of the refusals, each naming no value.
 LINES = {
     "name": "The source name must be a plain name: a letter or digit, then letters, digits, '_', '.' and '-', at most 64 characters, and not reddit (Reddit dumps are the source reddit).",
@@ -667,11 +668,6 @@ def cli_lines(fields_or_state, download=True, mode="add"):
     return lines
 
 
-def rail(names):
-    """The Sources rail of the wizard's pages: the sources read when the wizard began, each a link to its page when its name is plain."""
-    return [{"name": name, "href": f"/sources/{name}" if actions.is_plain_name(name) else None} for name in names]
-
-
 def install(api, ctx):
     """Add the wizard's routes to `api`, with what `ctx` (an `app.Context`) gives."""
     limits = ctx.limits
@@ -682,7 +678,7 @@ def install(api, ctx):
     def frame(session, status=200, **model):
         # The Origin page and a failed start are Add source's.
         model = {"mode": "add", "current": {}, "verb": "source.add", "source_name": None, **model}
-        return ctx.frame("source_add.html", NOT_ACTIVE, session, status, title=title_of(model), steps=STEPS, origins=ORIGINS, **model)
+        return ctx.frame("source_add.html", ACTIVE if model["mode"] == "add" else "sources", session, status, title=title_of(model), steps=STEPS, origins=ORIGINS, **model)
 
     def stepper(current, needed, mode="add"):
         index = STEP_KEYS.index(current)
@@ -703,7 +699,7 @@ def install(api, ctx):
             "raw": state["raw"].get(step, {}), "visited": step in state["raw"], "answers": answers.fields, "offered": offered_profiles(state["databases"]),
             "databases": state["databases"], "reddit_kinds": REDDIT_KINDS, "default_pattern": DEFAULT_REMOVE_PATTERN, "token_kept": isinstance(state["raw"].get("classifiers", {}).get("hf_token"), actions.Hidden),
             "cli": cli_lines(answers.fields, answers.download, mode), "scope_names": _split(state["raw"].get("classifiers", {}).get("ml_classifiers", "")) if mode == "classifiers" else answers.fields.get("ml_classifiers", []),
-            "review": None, "rail": rail(state["existing"]),
+            "review": None,
             "hf": state.get("hf"), "dataset_token_kept": isinstance(state["raw"].get("files", {}).get("dataset_token"), actions.Hidden), "download": answers.download, "sql_choices": [(name, name) for name in HF_SQL_TYPES],
         }
         if step == "what":
@@ -745,7 +741,7 @@ def install(api, ctx):
 
         answers = await ctx.pages.run(plan)
         if answers is BUSY_GATE:
-            return ctx.frame("busy.html", NOT_ACTIVE, session, 503, title="Add a source", line="The web UI is busy with other requests: try again in a moment.")
+            return ctx.frame("busy.html", ACTIVE, session, 503, title="Add a source", line="The web UI is busy with other requests: try again in a moment.")
         for kind, value in answers.values():
             if kind == "error" and session_ends(value):
                 ctx.sessions.forget(session_id)
@@ -827,7 +823,7 @@ def install(api, ctx):
         if session is None:
             return ctx.to_login(request, clear_cookie=bool(session_id))
         if wizard is None:
-            return ctx.frame("refused.html", NOT_ACTIVE, session, 404, title="Not kept", line=GONE, field=None, back=("/add-source", "Add source"))
+            return ctx.frame("refused.html", ACTIVE, session, 404, title="Not kept", line=GONE, field=None, back=("/add-source", "Add source"))
         if step not in steps_of(wizard.fields):
             return not_found()
         return show(session, wizard, step)
@@ -865,7 +861,7 @@ def install(api, ctx):
         if session is None:
             return ctx.to_login(request, clear_cookie=bool(session_id))
         if wizard is None:
-            return ctx.frame("refused.html", NOT_ACTIVE, session, 404, title="Not kept", line=GONE, field=None, back=("/add-source", "Add source"))
+            return ctx.frame("refused.html", ACTIVE, session, 404, title="Not kept", line=GONE, field=None, back=("/add-source", "Add source"))
         state = wizard.fields
         if step not in steps_of(state):
             return not_found()

@@ -1,0 +1,15 @@
+{#- The left column of the Management window (`column`, `management.column`): the Overview, the sources (`_side_sources.html`) with "+ Add", and the window's other pages (`pages`), the open one marked. It is drawn from what the login keeps; once the page has loaded, `GET /sources/_rail` answers the sources' figures and the number of runs alive (#side-runs). -#}
+{% import "_side_macros.html" as side %}
+<nav class="side" aria-label="Management">
+  <a class="navi{{ ' on' if active == 'overview' }}" href="/overview"{% if active == "overview" %} aria-current="page"{% endif %}>Overview</a>
+  <div class="side-h"><h4>Sources</h4><a class="btn ghost sm{{ ' on' if active == 'add-source' }}" href="/add-source" title="Add source"{% if active == "add-source" %} aria-current="page"{% endif %}>+ Add</a></div>
+  {%- if column.rows is none %}
+  <p class="muted small" hx-get="/sources/_rail?rows=1{% if column.source_name %}&amp;open={{ column.source_name | urlencode }}{% endif %}" hx-trigger="load" hx-swap="outerHTML">Reading the sources…</p>
+  {%- else %}
+  {%- include "_side_sources.html" %}
+  {%- endif %}
+  <div class="side-h"><h4>Deployment</h4></div>
+  {%- for key, page_title, address in pages %}
+  <a class="navi{{ ' on' if key == active }}" href="{{ address }}"{% if key == active %} aria-current="page"{% endif %}>{{ page_title }}{% if key == "runs" %}{{ side.runs(column.running) }}{% endif %}</a>
+  {%- endfor %}
+</nav>

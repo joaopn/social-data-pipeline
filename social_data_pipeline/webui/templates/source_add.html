@@ -1,4 +1,4 @@
-{#- The Add source wizard (`setup_source`), also as Reconfigure and Add classifiers (`mode`: add, configure, classifiers; `setup_source_change`), in the mock-up's look: the Sources rail on the left, the pane with the stepper, the step's fields (label.f in the two-column .form), "What this will do" as .cli lines, the write-verb tag and Cancel, Back and Next. One form per step; Cancel posts to the wizard's cancel address (formaction), so nothing needs a script. A token is never drawn back. -#}
+{#- The Add source wizard (`setup_source`), also as Reconfigure and Add classifiers (`mode`: add, configure, classifiers; `setup_source_change`), in the mock-up's look: the pane with the stepper, the step's fields (label.f in the two-column .form), "What this will do" as .cli lines, the write-verb tag and Cancel, Back and Next. One form per step; Cancel posts to the wizard's cancel address (formaction), so nothing needs a script. A token is never drawn back. -#}
 {% extends "frame.html" %}
 {% import "_forms.html" as forms with context %}
 
@@ -22,14 +22,6 @@
 {%- endmacro %}
 
 {% block shell %}
-<div class="srcwin">
-<aside class="rail" aria-label="Sources">
-  <h4>Sources</h4>
-  {%- for row in (rail if rail is defined else []) %}
-  {%- if row.href %}<a class="srcbtn" href="{{ row.href }}"><b>{{ row.name }}</b></a>{% else %}<span class="srcbtn"><b>{{ row.name }}</b></span>{% endif %}
-  {%- endfor %}
-  <a class="btn sm{{ ' on' if mode == 'add' else '' }} add-source" href="/add-source"{% if mode == 'add' %} aria-current="page"{% endif %}>+ Add source</a>
-</aside>
 <main class="main pane">
 {%- if mode == "configure" %}
 <div class="row wrap"><h1>Reconfigure {{ source_name }}</h1><span class="muted small">the same questions <code>sdp source configure {{ source_name }}</code> asks in the terminal, with the current values; both write the same files</span></div>
@@ -328,5 +320,4 @@
 </form>
 {%- endif %}
 </main>
-</div>
 {% endblock %}

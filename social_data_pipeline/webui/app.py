@@ -67,10 +67,8 @@ PROMPT_BUSY = "The starting prompt could not be asked now: close the box and ope
 PROMPT_BUSY_SAVE = "The server is busy: nothing was saved. Save again in a moment."
 BUSY = "The web UI is busy with other requests: try again in a moment."
 
-# The Management pages of the frame: (key, title, address).
-MANAGEMENT_PAGES = (
-    ("overview", "Overview", "/overview"),
-    ("sources", "Sources", "/sources"),
+# The pages under "Deployment" in the Management window's left column: (key, title, address).
+DEPLOYMENT_PAGES = (
     ("databases", "Databases", "/databases"),
     ("workers", "Workers", "/workers"),
     ("runs", "Runs", "/runs"),
@@ -197,6 +195,7 @@ def create_app(settings, *, broker, scheduler=None, assistant=None, clock=time.m
     remote_logins = Gate(limits.remote_login_workers)
     logouts = Gate(limits.logout_workers)
     templates = jinja2.Environment(loader=jinja2.FileSystemLoader(str(templates_dir)), autoescape=True, undefined=jinja2.StrictUndefined)
+    templates.filters["ago"] = kept.ago
 
     api = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     api.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
@@ -214,10 +213,11 @@ def create_app(settings, *, broker, scheduler=None, assistant=None, clock=time.m
         return f"/chat/{session.last_chat}" if session.last_chat else "/chat"
 
     def frame(name, active, session, status=200, **context):
-        """A page in the frame: the Queue window's navigation when `active` is one of its pages (`queue:...`), the Chat window's for `chat:...`, the Management window's otherwise. The top bar's Chat tab leads to the chat last opened in this login (`/chat` before one is opened or after it was deleted)."""
+        """A page in the frame: the Queue window's navigation when `active` is one of its pages (`queue:...`), the Chat window's for `chat:...`, otherwise the Management window's left column, drawn from the login's kept figures (`management.column`) with the row of `active`, or of the source `source_name` when the page is about one, marked. The top bar's Chat tab leads to the chat last opened in this login (`/chat` before one is opened or after it was deleted)."""
         window = "queue" if active.startswith("queue:") else "chat" if active.startswith("chat:") else "management"
-        pages = {"queue": queue.QUEUE_PAGES, "chat": chat.CHAT_PAGES}.get(window, MANAGEMENT_PAGES)
-        return render(name, status, active=active, window=window, pages=pages, form_token=session.form_token, chat_href=chat_address(session), **context)
+        pages = {"queue": queue.QUEUE_PAGES, "chat": chat.CHAT_PAGES}.get(window, DEPLOYMENT_PAGES)
+        column = management.column(session.kept, context.get("source_name")) if window == "management" else None
+        return render(name, status, active=active, window=window, pages=pages, column=column, form_token=session.form_token, chat_href=chat_address(session), **context)
 
     def to_login(request, why=None, clear_cookie=False):
         """The way to the login page: a redirect, or for a request of htmx (`HX-Request`) an empty answer whose `HX-Redirect` makes the browser load the login page, so that the login page is never swapped into a part of a page."""

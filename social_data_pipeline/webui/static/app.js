@@ -742,3 +742,65 @@ var sdpTabStore = {
     } catch (error) {}
   });
 })();
+
+// The Management window's menus (`details.menu`): one that opens closes the others, and so does a click outside it (toggle does not bubble, so it is caught on its way down).
+function closeMenus(but) {
+  document.querySelectorAll("details.menu[open]").forEach(function (menu) {
+    if (menu !== but) {
+      menu.open = false;
+    }
+  });
+}
+document.addEventListener("toggle", function (event) {
+  if (event.target.matches("details.menu[open]")) {
+    closeMenus(event.target);
+  }
+}, true);
+document.addEventListener("click", function (event) {
+  closeMenus(event.target.closest("details.menu"));
+});
+
+// The Management window's side panels (`.drawer`): an element with `data-open="<id>"` opens the panel of that id and closes any other and the menus; its Close button (`data-close`), the scrim and Escape close it. The focus goes to the panel's first field, else its Close button, and back to what opened it.
+(function () {
+  var opener = null;
+
+  function close() {
+    var panel = document.querySelector(".drawer.open");
+    if (!panel) {
+      return;
+    }
+    panel.classList.remove("open");
+    if (opener && opener.isConnected) {
+      opener.focus();
+    }
+    opener = null;
+  }
+
+  document.addEventListener("click", function (event) {
+    var from = event.target.closest("[data-open]");
+    if (from) {
+      var panel = document.getElementById(from.getAttribute("data-open"));
+      if (!panel) {
+        return;
+      }
+      event.preventDefault();
+      close();
+      closeMenus();
+      panel.classList.add("open");
+      var menu = from.closest("details.menu");
+      opener = menu ? menu.querySelector("summary") : from;
+      var first = panel.querySelector(".db input:not([type=hidden]), .db select, .db textarea") || panel.querySelector("[data-close]");
+      if (first) {
+        first.focus();
+      }
+    } else if (event.target.closest(".drawer [data-close], .scrim")) {
+      event.preventDefault();
+      close();
+    }
+  });
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape") {
+      close();
+    }
+  });
+})();

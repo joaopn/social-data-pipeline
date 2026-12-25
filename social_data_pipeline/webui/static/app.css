@@ -90,8 +90,7 @@ p { margin: 0; } code, .mono { font-family: var(--mono); font-size: 12.5px; }
 .brand { font-weight: 700; letter-spacing: -.02em; font-size: 15px; } .brand span { color: var(--muted); font-weight: 500; }
 .body { display: flex; flex: 1; min-height: 0; }
 .main { flex: 1; min-width: 0; overflow: auto; padding: 18px 22px 40px; }
-.side { width: 208px; flex: none; background: var(--surface); border-right: 1px solid var(--line); padding: 12px 8px; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
-.side h4 { padding: 12px 10px 4px; }
+.side { width: 232px; flex: none; background: var(--surface); border-right: 1px solid var(--line); padding: 12px 8px; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
 .navi { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 6px; color: var(--ink-2); cursor: pointer; user-select: none; border: 0; background: none; font: inherit; text-align: left; width: 100%; }
 .navi:hover { background: var(--surface-2); color: var(--ink); text-decoration: none; } .navi.on { background: var(--accent-soft); color: var(--ink); font-weight: 600; }
 .navi .ico { width: 16px; text-align: center; opacity: .8; } .navi .n { margin-left: auto; font-size: 11px; padding: 0 6px; border-radius: 999px; background: var(--surface-3); color: var(--ink-2); }
@@ -183,7 +182,7 @@ details.tool { display: block; } details.tool summary { display: flex; align-ite
 /* notes */
 .note { font-size: 12px; color: var(--ink-2); padding: 8px 10px; border-radius: 6px; background: var(--surface-2); border: 1px solid var(--line); }
 .note.warn { background: var(--warn-soft); } .note.crit { background: var(--crit-soft); border-color: var(--crit); }
-@media (max-width: 900px) { .side { width: 56px; } .side .lbl, .side h4, .navi .n { display: none; } .hide-s { display: none !important; } .main { padding: 14px; } }
+@media (max-width: 900px) { .hide-s { display: none !important; } .main { padding: 14px; } }
 
 /* ── base rules for unclassed content, so that a page without the kit's classes reads like the mock-up ── */
 .main > h1 { margin-bottom: 14px; }

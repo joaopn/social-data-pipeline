@@ -2,7 +2,7 @@
 
 Pages, each read in one worker of the pages' bound, each block failing on its own; the Sources, Databases and Workers pages and their parts are drawn from the login's kept figures (`kept`: read again on `?fresh=1`, after an action and after a run's end):
 
-- `GET /sources` and `GET /sources/<name>` (a plain name, else not found): the rail of sources (`source.list`: each with "N profiles" and, while a run of it is alive, a running dot) and one source, the one named or the first with a plain name: its ingestion state (`source.status`), the finished files per stage (`source.progress`), the runs (`run.list`, for the stages that run now), the error logs (`source.error_logs`, once per profile of the source among `postgres_ingest`, `postgres_ml`, `mongo_ingest`; one too large to send is answered with the terminal command to use instead), its settings (`source.settings`, from which `graph` builds its execution graph) and the files of its folders (`source.size`, with the Overview's short time limit: its size and its dumps folder's file count), shown as the header with Run…, Reconfigure… and Remove…, a strip of figures (`source_stats`) and four tabs (`?tab=`: Pipeline, Files & loads, Configuration, Errors; `pipeline`, the old name of the first, is the graph; every tab is rendered, the others hidden, so each read still fails in one place only). Pipeline: the graph's steps with their states drawn from those reads (`graph_model`; `?step=` the step whose details are shown beside the Run card), and the Run card (`run_card`: one form per profile the source can run, the one of `?run=` shown, else the selected step's, else the first). Files & loads: `files_matrix` and `loads_rows`. `GET /sources/_rail`: the rail's sizes and dots, read after the page has loaded (`read_rail`).
+- `GET /sources` and `GET /sources/<name>` (a plain name, else not found): one source (of `source.list`), the one named or the first with a plain name: its ingestion state (`source.status`), the finished files per stage (`source.progress`), the runs (`run.list`, for the stages that run now), the error logs (`source.error_logs`, once per profile of the source among `postgres_ingest`, `postgres_ml`, `mongo_ingest`; one too large to send is answered with the terminal command to use instead), its settings (`source.settings`, from which `graph` builds its execution graph) and the files of its folders (`source.size`, with the Overview's short time limit: its size and its dumps folder's file count), shown as the header with Run…, Reconfigure… and Remove…, a strip of figures (`source_stats`) and four tabs (`?tab=`: Pipeline, Files & loads, Configuration, Errors; `pipeline`, the old name of the first, is the graph; every tab is rendered, the others hidden, so each read still fails in one place only). Pipeline: the graph's steps with their states drawn from those reads (`graph_model`; `?step=` the step whose details are shown beside the Run card), and the Run card (`run_card`: one form per profile the source can run, the one of `?run=` shown, else the selected step's, else the first). Files & loads: `files_matrix` and `loads_rows`. `GET /sources/_rail`: the sizes and dots of the sources in the window's left column (`column`, drawn with every page of the window from what the login keeps) and the number of runs alive, read after the page has loaded (`read_rail`).
 - `GET /databases` and `GET /databases/<database>` (one of the three, else not found): `db.status` and `db.verify` per database (`?tab=`: Servers, MCP servers, Queue setup, Verify); the forms to start and stop services, to reset and remove a database, to remove the MCP servers' and the scheduler's configuration, and to keep or forget the database admin password for the session.
 - `GET /workers`: the GPU workers (`worker.list` without a ping, so nothing waits), each card "checking…" until `GET /workers/state` (a part asked once the page has loaded, on a bound of its own) pings them and answers each one's state: responding, with its SDP version, GPU image and the run in hand (a link when `run.list` lists it as a recorded run), or not responding and why; its start line folded, with Copy; Remove… (`worker.remove`), and the form that adds one (`worker.add`, whose outcome shows the one line to run on the GPU machine with Copy, and Done back to this tab). The `ml` form of a source's page offers "Run on" its workers (`run.start`'s `worker`), and while a recorded run of `ml` on a worker is alive the source's classifier steps carry the worker's name.
 - `GET /runs`: `run.list`. `GET /runs/<run id>` (either form of a run id, else not found; `?offset=` where a view starts): the run's facts, a cancel form while it is alive, and the output view.
@@ -69,9 +69,14 @@ RUN_WHAT = {
     "sr_ml": "Load the classifier results into StarRocks.", "postgres_ml": "Load the classifier results into PostgreSQL.",
 }
 # The Management page each action belongs to.
-ACTIVE = {"run.start": "sources", "source.remove": "sources", "run.cancel": "runs", "source.add": "sources", "source.configure": "sources", "source.add_classifiers": "sources", "chat.query_limit": "chat:list", "chat.auto_title": "chat:list", "chat.claude_code": "chat:list", "worker.add": "workers", "worker.remove": "workers"}
+ACTIVE = {"run.start": "sources", "source.remove": "sources", "run.cancel": "runs", "source.add": "add-source", "source.configure": "sources", "source.add_classifiers": "sources", "chat.query_limit": "chat:list", "chat.auto_title": "chat:list", "chat.claude_code": "chat:list", "worker.add": "workers", "worker.remove": "workers"}
 
 log = logging.getLogger("social_data_pipeline.webui")
+
+
+def source_of(action, fields):
+    """The source an action of a source's page is about, whose row the left column marks on its confirm and outcome pages; None for any other action."""
+    return fields.get("source") or fields.get("name") if ACTIVE.get(action) == "sources" else None
 
 
 def _not_found():
@@ -258,7 +263,7 @@ def install(api, ctx, queue_hooks):
     # ── sources ──
 
     def source_plan(chosen):
-        """The reads of a Sources page: the list (the rail), then for the source `chosen(list answer)` names (None: none) the runs (before the source's figures: they say which kept ones are out of date), its state, finished files, its settings, its folders' files (in the Overview's time limit: a huge tree costs a missing count, never a slow page), the GPU workers (the `ml` form's "Run on") and its error logs, stopping once the session has ended."""
+        """The reads of a Sources page: the list, then for the source `chosen(list answer)` names (None: none) the runs (before the source's figures: they say which kept ones are out of date), its state, finished files, its settings, its folders' files (in the Overview's time limit: a huge tree costs a missing count, never a slow page), the GPU workers (the `ml` form's "Run on") and its error logs, stopping once the session has ended."""
 
         def plan(ask):
             answers = {"list": ask("source.list", {})}
@@ -287,7 +292,6 @@ def install(api, ctx, queue_hooks):
             tab = SOURCE_TAB_ALIASES.get(tab, tab)
             model = {"block": listed, "source_name": None, "tab": tab if tab in SOURCE_TABS else SOURCE_TABS[0], "tabs": SOURCE_TABS}
             if "name" not in answers:
-                model["rail"] = rail_rows(listed, {"ok": False})
                 return model
             name = answers["name"][1]
             runs = pages.build(answers, {"runs": pages.runs_block})["runs"]
@@ -306,13 +310,12 @@ def install(api, ctx, queue_hooks):
             step = request.query_params.get("step")
             graph_view = graph_model(name, blocks["settings"], status, answers.get("progress"), answers.get("size"), alive, writing, profiles, step)
             graph_view["caption"] = "Click a step for its details and to run it."
-            rail = rail_rows(listed, alive)
             model.update({
                 "source_name": name, "source_status": status, "progress": blocks["progress"], "error_logs": error_logs, "failed_files": failed,
                 "db_password_kept": session.work.db_password_kept, "database_profiles": actions.DATABASE_PROFILES, "workers": blocks["workers"],
-                "rail": rail, "graph": graph_view, "step": step if graph_view["selected"] else None,
+                "graph": graph_view, "step": step if graph_view["selected"] else None,
                 "platform_titles": overview.PLATFORM_TITLES, "step_words": {key: word for key, (_, word) in STEP_STATES.items()},
-                "stats": source_stats(name, status, answers.get("size"), alive, next((row for row in rail if row["name"] == name), None)),
+                "stats": source_stats(name, status, answers.get("size"), alive, listed),
                 "files": files_matrix(blocks["progress"]) if blocks["progress"]["ok"] else None,
                 "loads": loads_rows(status) if status["ok"] and status["found"] else {"views": [], "in_progress": []},
             })
@@ -326,19 +329,22 @@ def install(api, ctx, queue_hooks):
     # Before `/sources/<name>`: `_rail` is no plain name, so it is never a source's page.
     @api.get("/sources/_rail")
     async def sources_rail(request: Request):
-        """The rail's figures, a part the Sources page asks once it has loaded (`read_rail`): per source its size and its dot, out of band. Its own bound; a full bound answers 204, which leaves the rail as it is."""
+        """The left column's figures, a part every Management page asks once it has loaded (`read_rail`): per source its size and its dot, and the number of runs alive, out of band. `?rows=1`: the page had no rows to draw, so the part is the rows themselves (`open`: the source whose page it is), without the figures of each, which they ask for next. Its own bound; a full bound answers 204, which leaves the column as it is, or the rows' line that they could not be read."""
         session_id, session = ctx.current(request)
         if session is None:
             return ctx.to_login(request, clear_cookie=bool(session_id))
 
         ask = kept.Reader(session.kept, lambda verb, fields: call_broker(lambda: ctx.broker(token=session.token, timeout=overview.LIVE_SECONDS), lambda made: actions.call(made, verb, fields)), ends=kept.code_ends)
-        made = await rail_gate.run(lambda: read_rail(lambda: queue.broker_session_error(ctx, session, timeout=overview.LIVE_SECONDS), ask))
+        whole = request.query_params.get("rows") == "1"
+        made = await rail_gate.run(lambda: read_rail(lambda: queue.broker_session_error(ctx, session, timeout=overview.LIVE_SECONDS), ask, rows_only=whole))
         if made is BUSY_GATE:
-            return Response(status_code=204)
+            if not whole:
+                return Response(status_code=204)
+            made = {"rows": None, "running": None}
         if isinstance(made, overview.LiveSessionEnded):
             ctx.sessions.forget(session_id)
             return ctx.to_login(request, why(made.error), clear_cookie=True)
-        return ctx.render("_source_rail.html", rows=made)
+        return ctx.render("_source_rail.html", whole=whole, column={**made, "source_name": request.query_params.get("open")})
 
     @api.get("/sources")
     async def sources_page(request: Request):
@@ -527,7 +533,7 @@ def install(api, ctx, queue_hooks):
             model = queue_hooks.pending_model(pending, ctx.clock(), limits.pending_seconds)
             return await queue_hooks.render_pending(lambda: ctx.frame("pending.html", active_of(pending.action), session, status, title=model["title"], pending=model, line=line, refusal=refusal))
         model = pending_model(pending, ctx.clock(), limits.pending_seconds)
-        return ctx.frame("pending.html", active_of(pending.action), session, status, title=model["title"], pending=model, line=line, refusal=refusal)
+        return ctx.frame("pending.html", active_of(pending.action), session, status, title=model["title"], pending=model, line=line, refusal=refusal, source_name=source_of(pending.action, pending.fields))
 
     @api.post("/pending")
     async def make_pending(request: Request):
@@ -547,7 +553,7 @@ def install(api, ctx, queue_hooks):
             fields = actions.parse_form(action, form)
         except actions.Refused as refused:
             label = action.inputs[refused.field].label if refused.field in action.inputs else None
-            return ctx.frame("refused.html", ACTIVE.get(name, "databases"), session, 400, title="Not taken", line=FORM_REFUSED, field=label)
+            return ctx.frame("refused.html", ACTIVE.get(name, "databases"), session, 400, title="Not taken", line=FORM_REFUSED, field=label, source_name=source_of(name, form))
         pending = session.work.add_pending(name, fields, ctx.clock())
         return RedirectResponse(f"/pending/{pending.id}", status_code=303)
 
@@ -658,6 +664,7 @@ def install(api, ctx, queue_hooks):
         outcome = Outcome(new_id(), taken.action, command, ctx.clock())
         if taken.action == "db.setup" and isinstance(taken.shown, dict):
             outcome.back = taken.shown.get("back")
+        outcome.source = source_of(taken.action, taken.fields)
         work.add_outcome(outcome)
         try:
             if queue_action:
@@ -724,7 +731,7 @@ def install(api, ctx, queue_hooks):
             return ctx.render("_outcome.html", headers={"HX-Refresh": "true"}, outcome=model)
         if _is_htmx(request):
             return ctx.render("_outcome.html", outcome=model)
-        return ctx.frame("outcome.html", active_of(outcome.action), session, title=model["title"], outcome=model)
+        return ctx.frame("outcome.html", active_of(outcome.action), session, title=model["title"], outcome=model, source_name=outcome.source)
 
 
 def run_chain(ask, outcome, chain, password, text_max_bytes):
@@ -755,10 +762,32 @@ def _plural(count, word):
     return f"{count} {word}" if count == 1 else f"{count} {word}s"
 
 
-def rail_rows(listed, alive):
-    """The rows of the Sources page's rail from the blocks of `source.list` and of the runs alive: `name`, `href`, `key` (`overview.cell_key`, None for a name that is not plain: no link, no figures read later), `count` (its profiles), `profiles` ("N profiles") and `running` (a run of the source is alive). The size and the failed loads come later, from `GET /sources/_rail`."""
-    running = {row["source"] for row in alive["rows"]} if alive["ok"] else set()
-    return [{"name": row["name"], "href": row["href"], "key": overview.cell_key(row["name"]) if row["href"] else None, "count": len(row["profiles"]), "profiles": _plural(len(row["profiles"]), "profile"), "running": row["name"] in running} for row in (listed["rows"] if listed["ok"] else [])]
+def source_rows(listed, running):
+    """The sources' rows of the left column from the block of `source.list` (ok): `name`, `href`, `key` (`overview.cell_key`, None for a name that is not plain: no link, no figures), `size` (None: not known) and `dot`: "run" when the source is in `running` (the sources of the runs alive; None: not known), else "" (neutral; None when `running` is not known)."""
+    return [{"name": row["name"], "href": row["href"], "key": overview.cell_key(row["name"]) if row["href"] else None, "size": None, "dot": None if running is None else "run" if row["name"] in running else ""} for row in listed["rows"]]
+
+
+def add_figures(row, status_answer, size_answer):
+    """Fill a row of `source_rows` from the source's answers (None: not asked): its size, and the dot "bad" when its loads have failed files and no run of it is alive."""
+    row["size"] = _size_text(size_answer)
+    if row["dot"] != "run" and _has_failed_loads(status_answer):
+        row["dot"] = "bad"
+
+
+def column(figures, source_name):
+    """The Management window's left column as a page draws it, from what the login keeps (`figures`, a `kept.Kept`) and without asking anything: `source_name` (the source the page is about, or None), `rows` (`source_rows` with the kept figures; None when no list of sources is kept: `GET /sources/_rail` brings them) and `running`, how many runs were alive in the last list of runs."""
+
+    def answer(verb, **fields):
+        found, _ = figures.find((verb, *sorted(fields.items())))
+        return found[0] if found else None
+
+    alive, listed = figures.alive(), answer("source.list")
+    block = pages.build({"list": listed}, {"list": overview.sources_block})["list"] if listed else {"ok": False}
+    rows = source_rows(block, set(alive)) if block["ok"] else None
+    for row in rows or []:
+        if row["key"]:
+            add_figures(row, answer("source.status", name=row["name"]), answer("source.size", name=row["name"]))
+    return {"source_name": source_name, "rows": rows, "running": len(alive)}
 
 
 def failed_loads(status):
@@ -774,10 +803,18 @@ def _size_text(size_answer):
         return None
 
 
-def source_stats(name, status, size_answer, alive, rail_row):
+def _has_failed_loads(status_answer):
+    try:
+        status = pages.source_status_block(status_answer[1]) if status_answer and status_answer[0] == "ok" else None
+        return bool(status and status["found"] and (failed_loads(status) or 0) > 0)
+    except Exception:
+        return False
+
+
+def source_stats(name, status, size_answer, alive, listed):
     """The strip of figures under a source's header: `size` (`overview.size_figure` of its `source.size` answer, or None), `dumps` (the files in its dumps folder, or None), `profiles` (how many it has, or None), `running` (the profiles of its runs alive, joined, or None) and `failed` (`failed_loads`, or None)."""
     found = status["ok"] and status["found"]
-    profiles = len(status["profiles"]) if found else rail_row["count"] if rail_row else None
+    profiles = len(status["profiles"]) if found else next((len(row["profiles"]) for row in listed["rows"] if row["name"] == name), None) if listed["ok"] else None
     running = sorted({row["profile"] for row in alive["rows"] if row["source"] == name}) if alive["ok"] else []
     return {"size": _size_text(size_answer), "dumps": _dumps_files(size_answer), "profiles": profiles, "running": ", ".join(running) or None, "failed": failed_loads(status) if found else None}
 
@@ -857,57 +894,36 @@ def run_card(name, forms, graph_view, settings_block, asked):
     return {"run_forms": made, "run_chosen": chosen}
 
 
-def read_rail(session_error, ask, clock=time.monotonic):
-    """The figures of the Sources page's rail, read after the page was drawn so that a large source never slows it: per source with a plain name (the first `overview.LIVE_SOURCES_MAX`) {"key", "profiles", "size": None or `overview.size_figure`, "dot": None (leave the page's dot), "" (neutral), "run" (a run of it is alive) or "bad" (its loads have failed files)}, or `overview.LiveSessionEnded`. The broker's check of the session first (`session_error()`; any other failure of it: no rows), then `source.list` and `run.list`, then `source.status` and `source.size` per source with `ask(verb, fields)` (`overview.LIVE_SECONDS` each), while `overview.LIVE_TOTAL_SECONDS` last; a failed read leaves that row without its figure."""
+def read_rail(session_error, ask, rows_only=False, clock=time.monotonic):
+    """The figures of the left column, read after the page was drawn so that a large source never slows it: {"rows": the sources' rows (`source_rows`, a dot None where the page's stays), or None when the list could not be read, "running": how many runs are alive, or None when the runs could not be read}, or `overview.LiveSessionEnded`. The broker's check of the session first (`session_error()`; any other failure of it: nothing is read), then `source.list` and `run.list`, then, unless `rows_only`, `source.status` and `source.size` per source with a plain name (the first `overview.LIVE_SOURCES_MAX`; `rows` holds these alone) with `ask(verb, fields)` (`overview.LIVE_SECONDS` each), while `overview.LIVE_TOTAL_SECONDS` last; a failed read leaves that row without its figure."""
 
     def ended(answer):
         return answer[0] == "error" and getattr(answer[1], "code", None) in SESSION_ENDING_CODES
 
     error = session_error()
     if error is not None:
-        return overview.LiveSessionEnded(error) if getattr(error, "code", None) in SESSION_ENDING_CODES else []
-    answer = ask("source.list", {})
-    if ended(answer):
-        return overview.LiveSessionEnded(answer[1])
-    try:
-        listed = [row for row in overview.sources_block(answer[1])["rows"] if row["href"]] if answer[0] == "ok" else []
-    except Exception:
-        listed = []
-    running = None
-    if listed:
-        answer = ask("run.list", {})
-        if ended(answer):
-            return overview.LiveSessionEnded(answer[1])
-        runs = pages.build({"runs": answer}, {"runs": pages.runs_block})["runs"]
-        # The runs could not be read: the dots the page drew stay, but for failed loads.
-        running = {row["source"] for row in runs["rows"] if row["alive"]} if runs["ok"] else None
-    deadline = clock() + overview.LIVE_TOTAL_SECONDS
-    rows = []
-    for row in listed[:overview.LIVE_SOURCES_MAX]:
-        name, bad = row["name"], False
-        entry = {"key": overview.cell_key(name), "profiles": _plural(len(row["profiles"]), "profile"), "size": None, "dot": None}
-        for verb in ("source.status", "source.size"):
-            if clock() >= deadline:
-                break
-            answer = ask(verb, {"name": name})
-            if ended(answer):
-                return overview.LiveSessionEnded(answer[1])
-            if answer[0] != "ok":
-                continue
-            try:
-                if verb == "source.size":
-                    entry["size"] = overview.size_figure(answer[1])
-                else:
-                    status = pages.source_status_block(answer[1])
-                    bad = status["found"] and (failed_loads(status) or 0) > 0
-            except Exception:
-                continue
-        if running is not None:
-            entry["dot"] = "run" if name in running else "bad" if bad else ""
-        elif bad:
-            entry["dot"] = "bad"
-        rows.append(entry)
-    return rows
+        return overview.LiveSessionEnded(error) if getattr(error, "code", None) in SESSION_ENDING_CODES else {"rows": None, "running": None}
+    answers = {}
+    for key, verb in (("list", "source.list"), ("runs", "run.list")):
+        answers[key] = ask(verb, {})
+        if ended(answers[key]):
+            return overview.LiveSessionEnded(answers[key][1])
+    blocks = pages.build(answers, {"list": overview.sources_block, "runs": pages.runs_block})
+    alive = [row["source"] for row in blocks["runs"]["rows"] if row["alive"]] if blocks["runs"]["ok"] else None
+    rows = source_rows(blocks["list"], alive) if blocks["list"]["ok"] else None
+    if rows and not rows_only:
+        rows = [row for row in rows if row["key"]][:overview.LIVE_SOURCES_MAX]
+        deadline = clock() + overview.LIVE_TOTAL_SECONDS
+        for row in rows:
+            read = {}
+            for verb in ("source.status", "source.size"):
+                if clock() >= deadline:
+                    break
+                read[verb] = ask(verb, {"name": row["name"]})
+                if ended(read[verb]):
+                    return overview.LiveSessionEnded(read[verb][1])
+            add_figures(row, read.get("source.status"), read.get("source.size"))
+    return {"rows": rows, "running": None if alive is None else len(alive)}
 
 
 def _graph_block(result, name):

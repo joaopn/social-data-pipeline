@@ -1,6 +1,6 @@
 """The Management pages besides the Overview, the way an action travels from a form to its outcome, and the output view of a run; `install(api, context)` adds their routes to the application of `app.create_app`.
 
-Pages, each read in one worker of the pages' bound, each block failing on its own:
+Pages, each read in one worker of the pages' bound, each block failing on its own; the Sources, Databases and Workers pages and their parts are drawn from the login's kept figures (`kept`: read again on `?fresh=1`, after an action and after a run's end):
 
 - `GET /sources` and `GET /sources/<name>` (a plain name, else not found): the rail of sources (`source.list`: each with "N profiles" and, while a run of it is alive, a running dot) and one source, the one named or the first with a plain name: its ingestion state (`source.status`), the finished files per stage (`source.progress`), the runs (`run.list`, for the stages that run now), the error logs (`source.error_logs`, once per profile of the source among `postgres_ingest`, `postgres_ml`, `mongo_ingest`; one too large to send is answered with the terminal command to use instead), its settings (`source.settings`, from which `graph` builds its execution graph) and the files of its folders (`source.size`, with the Overview's short time limit: its size and its dumps folder's file count), shown as the header with Run…, Reconfigure… and Remove…, a strip of figures (`source_stats`) and four tabs (`?tab=`: Pipeline, Files & loads, Configuration, Errors; `pipeline`, the old name of the first, is the graph; every tab is rendered, the others hidden, so each read still fails in one place only). Pipeline: the graph's steps with their states drawn from those reads (`graph_model`; `?step=` the step whose details are shown beside the Run card), and the Run card (`run_card`: one form per profile the source can run, the one of `?run=` shown, else the selected step's, else the first). Files & loads: `files_matrix` and `loads_rows`. `GET /sources/_rail`: the rail's sizes and dots, read after the page has loaded (`read_rail`).
 - `GET /databases` and `GET /databases/<database>` (one of the three, else not found): `db.status` and `db.verify` per database (`?tab=`: Servers, MCP servers, Queue setup, Verify); the forms to start and stop services, to reset and remove a database, to remove the MCP servers' and the scheduler's configuration, and to keep or forget the database admin password for the session.
@@ -24,7 +24,7 @@ import anyio
 from fastapi import Request
 from fastapi.responses import PlainTextResponse, RedirectResponse, Response
 
-from social_data_pipeline.webui import actions, graph, output, overview, pages, queue, words
+from social_data_pipeline.webui import actions, graph, kept, output, overview, pages, queue, words
 from social_data_pipeline.webui.setup_source_change import NotUsable, checked_settings
 from social_data_pipeline.webui.calls import BUSY_GATE, SESSION_ENDING_CODES, Gate, call_broker, session_ends, why
 from social_data_pipeline.webui.work import ID_PATTERN, VIEW_ID_PATTERN, Outcome, View, new_id
@@ -233,23 +233,32 @@ def install(api, ctx, queue_hooks):
 
         return plan
 
-    async def page(request, active, title, template, plan, build):
+    async def page(request, active, title, template, plan, build, keeps=None):
+        """A page read with `plan` in a worker of the pages' bound and drawn by `build`. `keeps`: it is drawn from the login's kept figures (`kept`), its head says how old they are, and `?fresh=1` reads again the page's own ("own") or, the store emptied, all of them ("all")."""
         session_id, session = ctx.current(request)
         if session is None:
             return ctx.to_login(request, clear_cookie=bool(session_id))
-        answers = await ctx.pages.run(lambda: plan(asker(session)))
+        fresh = kept.wants_fresh(request)
+        ask = kept.Reader(session.kept, asker(session), fresh=fresh and keeps == "own")
+
+        def read():
+            if fresh and keeps == "all":
+                session.kept.empty()
+            return plan(ask)
+
+        answers = await ctx.pages.run(read)
         if answers is BUSY_GATE:
             return ctx.frame("busy.html", active, session, 503, title=title, line=BUSY)
         ending = _first_ending(answers)
         if ending is not None:
             ctx.sessions.forget(session_id)
             return ctx.to_login(request, why(ending), clear_cookie=True)
-        return ctx.frame(template, active, session, title=title, **build(session, answers))
+        return ctx.frame(template, active, session, title=title, **({"stamp": kept.stamp(request, ask.times)} if keeps else {}), **build(session, answers))
 
     # ── sources ──
 
     def source_plan(chosen):
-        """The reads of a Sources page: the list (the rail), then for the source `chosen(list answer)` names (None: none) its state, finished files, the runs, its settings, its folders' files (in the Overview's time limit: a huge tree costs a missing count, never a slow page), the GPU workers (the `ml` form's "Run on") and its error logs, stopping once the session has ended."""
+        """The reads of a Sources page: the list (the rail), then for the source `chosen(list answer)` names (None: none) the runs (before the source's figures: they say which kept ones are out of date), its state, finished files, its settings, its folders' files (in the Overview's time limit: a huge tree costs a missing count, never a slow page), the GPU workers (the `ml` form's "Run on") and its error logs, stopping once the session has ended."""
 
         def plan(ask):
             answers = {"list": ask("source.list", {})}
@@ -259,7 +268,7 @@ def install(api, ctx, queue_hooks):
             if name is None:
                 return answers
             answers["name"] = ("ok", name)
-            for key, verb, fields, timeout in (("status", "source.status", {"name": name}, None), ("progress", "source.progress", {"name": name}, None), ("runs", "run.list", {}, None), ("settings", "source.settings", {"name": name}, None), ("size", "source.size", {"name": name}, overview.LIVE_SECONDS), ("workers", "worker.list", {"ping": False}, None)):
+            for key, verb, fields, timeout in (("runs", "run.list", {}, None), ("status", "source.status", {"name": name}, None), ("progress", "source.progress", {"name": name}, None), ("settings", "source.settings", {"name": name}, None), ("size", "source.size", {"name": name}, overview.LIVE_SECONDS), ("workers", "worker.list", {"ping": False}, None)):
                 answers[key] = ask(verb, fields, timeout)
                 if answers[key][0] == "error" and session_ends(answers[key][1]):
                     return answers
@@ -322,9 +331,7 @@ def install(api, ctx, queue_hooks):
         if session is None:
             return ctx.to_login(request, clear_cookie=bool(session_id))
 
-        def ask(verb, fields):
-            return call_broker(lambda: ctx.broker(token=session.token, timeout=overview.LIVE_SECONDS), lambda made: actions.call(made, verb, fields))
-
+        ask = kept.Reader(session.kept, lambda verb, fields: call_broker(lambda: ctx.broker(token=session.token, timeout=overview.LIVE_SECONDS), lambda made: actions.call(made, verb, fields)), ends=kept.code_ends)
         made = await rail_gate.run(lambda: read_rail(lambda: queue.broker_session_error(ctx, session, timeout=overview.LIVE_SECONDS), ask))
         if made is BUSY_GATE:
             return Response(status_code=204)
@@ -342,13 +349,13 @@ def install(api, ctx, queue_hooks):
                 return None
             return next((row["name"] for row in rows if row["href"]), None)
 
-        return await page(request, "sources", "Sources", "source.html", source_plan(first_plain), source_build(request))
+        return await page(request, "sources", "Sources", "source.html", source_plan(first_plain), source_build(request), keeps="own")
 
     @api.get("/sources/{name}")
     async def source_page(request: Request, name: str):
         if not actions.is_plain_name(name):
             return _not_found()
-        return await page(request, "sources", f"Source {name}", "source.html", source_plan(lambda answer: name), source_build(request))
+        return await page(request, "sources", f"Source {name}", "source.html", source_plan(lambda answer: name), source_build(request), keeps="own")
 
     # ── databases ──
 
@@ -370,13 +377,13 @@ def install(api, ctx, queue_hooks):
 
     @api.get("/databases")
     async def databases_page(request: Request):
-        return await page(request, "databases", "Databases", "databases.html", plan_of(("status", "db.status", {}), ("verify", "db.verify", {})), databases_build(None, request))
+        return await page(request, "databases", "Databases", "databases.html", plan_of(("status", "db.status", {}), ("verify", "db.verify", {})), databases_build(None, request), keeps="all")
 
     @api.get("/databases/{name}")
     async def database_page(request: Request, name: str):
         if name not in actions.DATABASES:
             return _not_found()
-        return await page(request, "databases", f"Database {name}", "databases.html", plan_of(("status", "db.status", {}), ("verify", "db.verify", {})), databases_build(name, request))
+        return await page(request, "databases", f"Database {name}", "databases.html", plan_of(("status", "db.status", {}), ("verify", "db.verify", {})), databases_build(name, request), keeps="all")
 
     # ── workers ──
 
@@ -387,7 +394,7 @@ def install(api, ctx, queue_hooks):
             blocks = pages.build(answers, {"workers": pages.workers_block})
             return {"workers": blocks["workers"], "rows": blocks["workers"]["rows"] if blocks["workers"]["ok"] else [], "add_inputs": actions.TABLE["worker.add"].inputs}
 
-        return await page(request, "workers", "Workers", "workers.html", plan_of(("workers", "worker.list", {"ping": False})), build)
+        return await page(request, "workers", "Workers", "workers.html", plan_of(("workers", "worker.list", {"ping": False})), build, keeps="all")
 
     worker_states = Gate(limits.worker_state_workers)
 
@@ -398,8 +405,7 @@ def install(api, ctx, queue_hooks):
         if session is None:
             return ctx.to_login(request, clear_cookie=bool(session_id))
 
-        def ask(verb, fields):
-            return call_broker(lambda: ctx.broker(token=session.token, timeout=WORKER_STATE_SECONDS), lambda made: actions.call(made, verb, fields))
+        ask = kept.Reader(session.kept, lambda verb, fields: call_broker(lambda: ctx.broker(token=session.token, timeout=WORKER_STATE_SECONDS), lambda made: actions.call(made, verb, fields)), ends=kept.code_ends)
 
         def work():
             error = queue.broker_session_error(ctx, session, timeout=WORKER_STATE_SECONDS)
@@ -579,7 +585,7 @@ def install(api, ctx, queue_hooks):
 
     def start_action(session, name, fields, step_up, outcome, then=None):
         """Run the call in a thread of its own, through a client without a time limit; the thread writes the outcome and gives the place back. With `then` (the steps of `Pending.then`) the call and its steps run as one chain (`run_chain`)."""
-        token, work = session.token, session.work
+        token, work, figures = session.token, session.work, session.kept
         places = places_of(name)
         if then:
             outcome.expect_then([(step, actions.TABLE[step].command(step_fields)) for step, step_fields in then])
@@ -589,7 +595,8 @@ def install(api, ctx, queue_hooks):
         def run():
             try:
                 def ask(call):
-                    return call_broker(lambda: ctx.broker(token=token, timeout=None), call)
+                    # The figures are emptied before the outcome is written, so that the page after it reads them again.
+                    return figures.empty_after(lambda: call_broker(lambda: ctx.broker(token=token, timeout=None), call))
 
                 if then:
                     run_chain(ask, outcome, chain, step_up, limits.outcome_text_bytes)
@@ -655,6 +662,7 @@ def install(api, ctx, queue_hooks):
         try:
             if queue_action:
                 queue_hooks.start(session, taken, password if step_up else None, outcome)
+                session.kept.empty()
             else:
                 start_action(session, taken.action, taken.fields, password if step_up else None, outcome, then=taken.then)
         except Exception as error:

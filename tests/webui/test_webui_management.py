@@ -121,7 +121,7 @@ def test_hostile_text_is_escaped_everywhere_and_never_an_attribute(client, broke
                 assert value in allowed_values, (route, value)
             if name in ("href", "hx-get", "action"):
                 assert value.startswith("/") and not value.startswith("//"), (route, value)
-        assert [value for name, value in attributes(page) if name == "href" and value.startswith(("/sources/", "/runs/r", "/runs/l"))] == [value for name, value in attributes(page) if name == "href" and re.fullmatch(r"/sources/demo(\?tab=[a-z]+(&step=[a-z_]+)?(&run=[a-z_]+#run)?)?|/runs/(r[0-9]{8}T[0-9]{6}-[0-9a-f]{6}|live-[0-9a-f]{12})", value)], route
+        assert [value for name, value in attributes(page) if name == "href" and value.startswith(("/sources/", "/runs/r", "/runs/l"))] == [value for name, value in attributes(page) if name == "href" and re.fullmatch(r"/sources/demo(\?fresh=1|\?tab=[a-z]+(&step=[a-z_]+)?(&run=[a-z_]+#run)?)?|/runs/(r[0-9]{8}T[0-9]{6}-[0-9a-f]{6}|live-[0-9a-f]{12})", value)], route
     assert pages["/sources"].count(ESCAPED_MARK) >= 2
     assert pages["/sources/demo"].count("&lt;script&gt;") >= 15
     assert pages["/system"].count(ESCAPED_MARK) >= 5
@@ -326,7 +326,7 @@ def test_the_rail_reads_the_sizes_after_the_page_and_a_failed_read_stays_in_its_
     assert re.search(f'<span class="sub" id="rs-{demo}" hx-swap-oob="true" title="[^"]*">2 profiles \u00b7 1.4 GB</span>', part.text)
     assert f'<span class="sub" id="rs-{big}" hx-swap-oob="true">1 profile</span>' in part.text
     assert f'<span class="dot bad" id="rd-{demo}" hx-swap-oob="true" title="failed loads"></span>' in part.text and f'<span class="dot" id="rd-{big}" hx-swap-oob="true"></span>' in part.text
-    assert "big.one" not in part.text and [request["verb"] for request in broker.requests][:3] == ["audit.list", "source.list", "run.list"]
+    assert "big.one" not in part.text and [(request["verb"], request["fields"].get("name")) for request in broker.requests] == [("audit.list", None), ("run.list", None), ("source.status", "big.one"), ("source.size", "big.one")]
 
 
 def run_card(page):
@@ -351,7 +351,7 @@ def test_the_run_card_shows_the_chosen_profile_and_lists_the_sources_classifiers
     assert run_card(client.get("/sources/demo?step=sr_ml").text)[0] == ["sr_ml"]
     assert run_card(client.get("/sources/demo?run=mongo_ingest").text)[0] == ["parse"]
     failing("source.settings", broker)
-    page = client.get("/sources/demo").text
+    page = client.get("/sources/demo?fresh=1").text
     assert run_card(page)[1] == {} and page.count('<input type="text" name="classifier"') == 3
 
 

@@ -5,7 +5,7 @@
 
 {% block shell %}
 <main class="main">
-<div class="row wrap"><h1>Workers</h1><span class="muted small">GPU machines that run the <code>ml</code> profile's classifiers through a shared folder</span></div>
+<div class="row wrap"><h1>Workers</h1><span class="muted small">GPU machines that run the <code>ml</code> profile's classifiers through a shared folder</span>{% include "_stamp.html" %}</div>
 <section class="mt" aria-label="GPU workers">
   {%- if not workers.ok %}
   {%- with block = workers %}{% include "_failure.html" %}{% endwith %}

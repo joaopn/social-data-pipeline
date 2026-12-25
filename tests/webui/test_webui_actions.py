@@ -136,7 +136,7 @@ def test_each_profile_has_one_form_with_exactly_its_inputs(client, broker):
         assert fields["source"] == "demo"
         assert set(fields) - {"form_token", "action", "profile", "source"} == EXPECTED_PROFILE_INPUTS[fields["profile"]], fields["profile"]
     broker.answers["source.status"] = lambda fields: source_status(fields["name"], profiles=["lingua"])
-    assert [fields["profile"] for fields in forms_of(client.get("/sources/demo").text) if fields["action"] == "run.start"] == ["lingua"]
+    assert [fields["profile"] for fields in forms_of(client.get("/sources/demo?fresh=1").text) if fields["action"] == "run.start"] == ["lingua"]
 
 
 REFUSED_FORMS = [

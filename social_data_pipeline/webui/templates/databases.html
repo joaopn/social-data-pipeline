@@ -22,7 +22,7 @@
   </nav>
   {%- endif %}
   {#- The mock-up's header row: Create indexes…, Change the setup… (when a database is set up), then the primary Set up a database… rightmost (on the page of all databases). #}
-  <span class="right row"><a class="btn" href="/indexes">Create indexes…</a>{% if not only %}{% if db_status.ok and db_status.configured %}<a class="btn" href="/databases/setup?change=1">Change the setup…</a>{% endif %}<a class="btn primary" href="/databases/setup?new=1">Set up a database…</a>{% endif %}</span>
+  <span class="right row">{% include "_stamp.html" %}<a class="btn" href="/indexes">Create indexes…</a>{% if not only %}{% if db_status.ok and db_status.configured %}<a class="btn" href="/databases/setup?change=1">Change the setup…</a>{% endif %}<a class="btn primary" href="/databases/setup?new=1">Set up a database…</a>{% endif %}</span>
 </div>
 
 <div class="mt-l"{% if not only and tab != "servers" %} hidden{% endif %}>

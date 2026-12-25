@@ -1,4 +1,4 @@
-{#- The Overview: the alerts on top, one thin line each (every notice, a failed read, the live figures' lines in the place of their placeholder); then the sources as badges at the left (`_overview_row.html`: folded, a badge shows its size and the state of each step; open, its compact execution graph) and a right column: the runs alive, the services, the GPU workers. The page shows what its five reads say at once; the queue's line, each source's badge with its graph and the sources' total size come from `/overview/live` once the page has loaded (`_overview_live.html`), first the login's kept figures (`?kept=1`, when `live_kept`) and then the fresh ones. `from_kept`: the page is drawn from the login's kept read, so the main area asks the fresh page (`/overview?fresh=1`) once drawn and takes its main area in its place (`hx-disinherit` keeps its `hx-select` from the live part's request), and the live part shows only the kept figures (`?kept=only`; nothing is asked when none are kept), since the fresh main area asks for the fresh ones itself. -#}
+{#- The Overview: the alerts on top, one thin line each (every notice, a failed read, the live figures' lines in the place of their placeholder); then the sources as badges at the left (`_overview_row.html`: folded, a badge shows its size and the state of each step; open, its compact execution graph) and a right column: the runs alive, the services, the GPU workers. The page shows what its five reads say at once; the queue's line, each source's badge with its graph and the sources' total size come from `/overview/live` once the page has loaded (`_overview_live.html`). -#}
 {% extends "frame.html" %}
 {% from "_overview_row.html" import row with context %}
 {% import "_worker_macros.html" as wm %}
@@ -8,7 +8,7 @@
 {%- set runs = blocks["run.list"] %}
 {%- set restarts = blocks["db.restart_needed"] %}
 {%- set workers = blocks["worker.list"] %}
-<main class="main"{% if from_kept %} hx-get="/overview?fresh=1" hx-trigger="load" hx-select="main.main" hx-swap="outerHTML" hx-disinherit="*"{% endif %}>
+<main class="main">
 <section class="ov-alerts" aria-labelledby="attention-title">
   <h2 id="attention-title" class="vh">Needs attention</h2>
   {%- set quiet = databases.ok and sources.ok and runs.ok and not databases.unauthenticated and not databases.open_ports and runs.docker_available and restarts.ok and not restarts.services and workers.ok %}
@@ -34,14 +34,12 @@
   {%- if runs.ok and not runs.docker_available %}
   <div class="ov-alert"><span class="dot warn"></span><p class="grow"><b>Docker:</b> it cannot be asked, so runs started in a terminal are not listed.</p></div>
   {%- endif %}
-  {%- set live_query = ("?kept=only" if from_kept else "?kept=1") if live_kept else "" %}
-  {%- set live_query = live_query ~ (("&" if live_query else "?") ~ "quiet=1" if quiet else "") %}
-  <div class="ov-alert quiet live"{% if live_kept or not from_kept %} hx-get="/overview/live{{ live_query }}" hx-trigger="load" hx-swap="outerHTML"{% endif %}><span class="dot"></span><p class="muted">Asking the scheduler and the sources' folders…</p></div>
+  <div class="ov-alert quiet live" hx-get="/overview/live{{ '?quiet=1' if quiet }}" hx-trigger="load" hx-swap="outerHTML"><span class="dot"></span><p class="muted">Asking the scheduler and the sources' folders…</p></div>
 </section>
 
 <div class="ov-grid">
 <section aria-labelledby="sources-title">
-  <div class="ov-sec-h"><h2 id="sources-title">Sources</h2>{% if sources.ok and sources.rows %}<span class="muted small">{{ sources.rows | length }} source{{ "s" if sources.rows | length != 1 }}<span id="ov-total"></span></span>{% endif %}</div>
+  <div class="ov-sec-h"><h2 id="sources-title">Sources</h2>{% if sources.ok and sources.rows %}<span class="muted small">{{ sources.rows | length }} source{{ "s" if sources.rows | length != 1 }}<span id="ov-total"></span></span>{% endif %}{% include "_stamp.html" %}</div>
   {%- if not sources.ok %}
   <p class="muted">The sources could not be read.</p>
   {%- elif not sources.rows %}

@@ -186,8 +186,6 @@ details.startline > summary { font-size: 13px; color: var(--ink-2); }
 .ov-alert b { color: var(--ink); }
 .ov-alert .grow pre { margin-top: 6px; }
 .ov-alert > .btn { flex: none; }
-/* The kept live figures' lines, held by one element that asks the fresh ones (`_overview_live.html`): it draws no box, so the lines look as the fresh ones do. */
-.live-chain { display: contents; }
 .ov-grid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 20px; align-items: start; }
 .main > .ov-grid { margin-top: 0; }
 @media (max-width: 900px) { .ov-grid { grid-template-columns: minmax(0, 1fr); } }

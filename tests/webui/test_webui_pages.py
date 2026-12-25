@@ -22,7 +22,7 @@ pytest.importorskip("fastapi")
 pytest.importorskip("starlette.testclient")
 
 from markupsafe import escape
-from webui_helpers import ORIGIN, a_job, a_run, db_status, form_token, log_in, main_html, run_list, session_cookie, source_list, source_progress, source_settings, source_size, source_status, with_cookie
+from webui_helpers import ORIGIN, a_job, a_run, a_worker, choose, confirm, db_status, form_token, log_in, main_html, pending_path, run_list, session_cookie, source_list, source_progress, source_settings, source_size, source_status, with_cookie, workers_by_ping
 
 from social_data_pipeline.control import client as broker_client
 from social_data_pipeline.control import verbs
@@ -337,10 +337,10 @@ def test_the_live_figures_fill_the_queue_line_and_each_sources_graph_from_table_
     asked = [(call[2], call[3]) for call in broker.calls if call[0] == "call"]
     per_source = ["source.settings", "source.progress", "source.status", "source.size"]
     # The workers are pinged in a thread of their own, alongside the rest, with a time limit above the ping's 10 s.
-    assert asked.count(("worker.list", {"ping": True})) == 1 and {timeout for kind, verb, timeout in broker.timeouts[-12:] if verb == "worker.list"} == {overview.LIVE_WORKERS_SECONDS}
+    assert asked.count(("worker.list", {"ping": True})) == 1 and {timeout for kind, verb, timeout in broker.timeouts[-11:] if verb == "worker.list"} == {overview.LIVE_WORKERS_SECONDS}
     asked.remove(("worker.list", {"ping": True}))
-    assert asked == [("audit.list", {"limit": 1}), ("source.list", {}), ("run.list", {})] + [(verb, {"name": name}) for name in ("demo", "b.2") for verb in per_source]
-    assert {timeout for kind, verb, timeout in broker.timeouts[-12:] if verb != "worker.list"} == {overview.LIVE_SECONDS}
+    assert asked == [("audit.list", {"limit": 1}), ("run.list", {})] + [(verb, {"name": name}) for name in ("demo", "b.2") for verb in per_source]
+    assert {timeout for kind, verb, timeout in broker.timeouts[-11:] if verb != "worker.list"} == {overview.LIVE_SECONDS}
     assert door.ops() == ["counts"] and door.timeouts == [("counts", overview.LIVE_SECONDS)]
 
     door.jobs.clear()
@@ -371,129 +371,78 @@ def test_a_source_whose_settings_cannot_be_read_says_so_in_its_row_only(client, 
     assert [verb for verb, name in asked if name != "demo"] == ["source.settings", "source.size"] * 2
 
 
-# ── k. what the Overview keeps per login ────────────────────────────────────
-
-REFRESH = 'hx-get="/overview?fresh=1" hx-trigger="load" hx-select="main.main" hx-swap="outerHTML"'
+# ── k. what the Management window keeps per login ───────────────────────────
 
 
-def without_live(markup):
-    """A page's markup with the live part's placeholder reduced to its class (what it asks differs between a fresh and a kept page)."""
-    return re.sub(r'<div class="ov-alert quiet live"[^>]*>', '<div class="ov-alert quiet live">', markup)
-
-
-def main_tag(page):
-    """The opening tag of a page's `<main>`."""
-    return re.search(r"<main[^>]*>", page)[0]
-
-
-def test_a_second_opening_is_drawn_from_the_kept_read_and_asks_the_fresh_page(client, broker):
-    """Bug class: the second opening of the Overview waiting for the four reads again (the kept read not used), or drawn from the kept read with no request that refreshes it (stale forever); the first opening drawing nothing fresh or carrying the refresh request (two reads per opening)."""
+def test_a_second_opening_asks_for_the_runs_and_no_kept_figure(client, broker):
+    """Bug class: a page of the Management window that starts the host's slow reads again on every view."""
+    broker.answers["source.status"] = lambda fields: source_status(fields["name"], profiles=("parse", "mongo_ingest"))
+    broker.answers["worker.list"] = workers_by_ping(a_worker())
+    openings = (("/overview", "/overview/live"), ("/sources/demo?tab=files", "/sources/_rail"), ("/databases?tab=verify",), ("/workers", "/workers/state"))
+    for paths in openings:
+        for path in paths:
+            assert client.get(path).status_code == 200
+    for paths, asked in zip(openings, (["run.list"] * 2, ["run.list"] * 2, [], [])):
+        broker.calls.clear()
+        pages = [client.get(path) for path in paths]
+        assert [page.status_code for page in pages] == [200] * len(paths) and [verb for verb in broker.verbs_called() if verb != "audit.list"] == asked
+        assert 'figures from <span title="' in pages[0].text
+    # Refresh keeps the page's own address, and reads the page's figures again.
+    assert 'href="/sources/demo?tab=files&amp;fresh=1"' in client.get("/sources/demo?tab=files").text
     broker.calls.clear()
-    first = client.get("/overview")
-    assert first.status_code == 200 and sorted(broker.verbs_called()) == sorted(overview.READ_VERBS)
-    assert "hx-get" not in main_tag(first.text) and "/overview?fresh=1" not in first.text
+    client.get("/sources/demo?tab=files&fresh=1")
+    assert {"source.status", "source.progress", "source.settings", "source.size", "source.error_logs"} <= set(broker.verbs_called())
+
+
+def test_a_run_that_ended_reads_its_source_again_and_no_other(client, broker):
+    """Bug class: the figures of a source as they were before its run, shown after it, or every source read again because one run ended."""
+    broker.answers["source.list"] = source_list({"name": "one", "profiles": ["parse"]}, {"name": "two", "profiles": ["parse"]})
+    broker.answers["run.list"] = run_list(a_run(id="live-0123456789ab", kind="terminal", source="one"))
+    client.get("/overview")
+    client.get("/overview/live")
+    # A run started in a terminal leaves the list when it ends, without an end time.
+    broker.answers["run.list"] = run_list()
     broker.calls.clear()
-    second = client.get("/overview")
-    assert second.status_code == 200 and broker.calls == []
-    assert REFRESH in main_tag(second.text) and 'hx-disinherit="*"' in main_tag(second.text)
-    assert without_live(main_html(second.text)) == without_live(main_html(first.text))
+    client.get("/overview")
+    client.get("/overview/live")
+    asked = [(call[2], call[3]["name"]) for call in broker.calls if call[0] == "call" and "name" in call[3]]
+    assert asked == [("source.progress", "one"), ("source.status", "one"), ("source.size", "one")]
+
+
+def test_a_confirmed_action_empties_the_kept_figures(client, broker):
+    """Bug class: a page that shows a database as stopped after the web UI started it."""
+    client.get("/overview")
+    token = form_token(client)
+    broker.answers["db.status"] = db_status(databases=[{"db": "postgres", "port": "5432", "running": False}], configured=["postgres"])
+    assert confirm(client, pending_path(choose(client, "db.stop", token, service="postgres")), token).status_code == 303
+    broker.calls.clear()
+    assert "PostgreSQL stopped" in flat(client.get("/overview").text)
+    assert sorted(broker.verbs_called()) == sorted(overview.READ_VERBS)
 
 
 def test_a_fresh_read_asks_every_verb_and_replaces_the_kept_answers(client, broker):
-    """Bug class: `?fresh=1` drawn from the kept read (the page never refreshes), carrying the refresh request itself (a loop), or not keeping what it read (the next opening shows the first read for ever)."""
+    """Bug class: `?fresh=1` drawn from the kept read (the page never refreshes), or not keeping what it read (the next opening shows the first read for ever)."""
     assert "PostgreSQL running MongoDB stopped" in flat(client.get("/overview").text)
     broker.answers["db.status"] = db_status(databases=[{"db": "postgres", "port": "5432", "running": False}], configured=["postgres"])
     broker.calls.clear()
-    fresh = client.get("/overview?fresh=1", headers=HX)
+    fresh = client.get("/overview?fresh=1")
     assert fresh.status_code == 200 and sorted(broker.verbs_called()) == sorted(overview.READ_VERBS)
-    assert "hx-get" not in main_tag(fresh.text) and "PostgreSQL stopped" in flat(fresh.text)
+    assert "PostgreSQL stopped" in flat(fresh.text)
     broker.calls.clear()
     kept = client.get("/overview")
-    assert broker.calls == [] and "PostgreSQL stopped" in flat(kept.text) and "PostgreSQL running" not in flat(kept.text)
+    assert broker.verbs_called() == ["run.list"] and "PostgreSQL stopped" in flat(kept.text) and "PostgreSQL running" not in flat(kept.text)
 
 
-def test_kept_live_figures_are_answered_at_once_and_ask_the_fresh_ones(client, broker, door):
-    """Bug class: `?kept=1` asking the broker (no gain), drawing nothing, or not chaining to the fresh figures (stale figures for ever); the fresh part carrying a load request (it would ask itself again without end); the page drawn from the kept read asking the fresh figures as well as its fresh main area (two live reads per opening)."""
-    key = overview.cell_key("demo")
-    page = client.get("/overview").text
-    assert 'hx-get="/overview/live" hx-trigger="load"' in page
-    broker.calls.clear()
-    plain = client.get("/overview/live", headers=HX)
-    assert plain.status_code == 200 and broker.verbs_called() and f'id="r-{key}" hx-swap-oob="innerHTML"' in plain.text
-    assert 'hx-trigger="load"' not in plain.text and "hx-get" not in plain.text
-
-    broker.calls.clear()
-    asked = len(door.requests)
-    kept = client.get("/overview/live?kept=1&quiet=1", headers=HX)
-    assert kept.status_code == 200 and broker.calls == [] and len(door.requests) == asked
-    assert f'id="r-{key}" hx-swap-oob="innerHTML"' in kept.text
-    assert re.search(r'^<div class="live-chain" hx-get="/overview/live\?quiet=1" hx-trigger="load" hx-swap="outerHTML">.*Nothing needs attention\..*</div>', kept.text, re.S)
-    only = client.get("/overview/live?kept=only", headers=HX)
-    assert broker.calls == [] and f'id="r-{key}" hx-swap-oob="innerHTML"' in only.text and "hx-get" not in only.text
-
-    from_kept = client.get("/overview").text
-    assert 'hx-get="/overview/live?kept=only" hx-trigger="load"' in from_kept
-    fresh = client.get("/overview?fresh=1", headers=HX).text
-    assert 'hx-get="/overview/live?kept=1" hx-trigger="load"' in fresh
-
-
-def test_kept_live_without_kept_figures_is_the_plain_route(client, broker, clock):
-    """Bug class: `?kept=1` answering nothing when nothing is kept (the figures never come); figures the broker did not confirm kept and shown at the next opening."""
-    key = overview.cell_key("demo")
-    broker.calls.clear()
-    part = client.get("/overview/live?kept=1", headers=HX)
-    assert part.status_code == 200 and broker.verbs_called() and f'id="r-{key}" hx-swap-oob="innerHTML"' in part.text and "hx-get" not in part.text
-    assert client.get("/overview/live?kept=1", headers=HX).text.startswith('<div class="live-chain"')
-    broker.answers["audit.list"] = broker_client.BrokerError("timeout", "x")
-    clock.now += 60
-    assert "<b>Live figures:</b>" in client.get("/overview/live", headers=HX).text
-    broker.calls.clear()
-    again = client.get("/overview/live?kept=1", headers=HX)
-    assert broker.verbs_called() == ["audit.list"] and "live-chain" not in again.text
-    assert client.get("/overview/live?kept=only", headers=HX).status_code == 204
+def test_an_ended_session_goes_to_the_login_and_drops_what_was_kept(client, app, broker):
+    """Bug class: the kept figures surviving the end of the session and drawn to the next request with the old cookie."""
     client.get("/overview")
-    assert "/overview/live?kept" not in client.get("/overview").text and 'class="ov-alert quiet live">' in client.get("/overview").text
-
-
-def test_an_ended_session_on_the_kept_pages_refresh_goes_to_the_login_and_drops_what_was_kept(client, app, broker):
-    """Bug class: the login page swapped into the Overview's main area by its refresh (htmx follows a redirect), or the kept read surviving the end of the session and drawn to the next request with the old cookie."""
-    client.get("/overview")
-    client.get("/overview/live", headers=HX)
     session_id = client.cookies.get("__Host-sdp_session")
-    session = app.sessions.get(session_id)
-    assert session.overview is not None and session.live is not None
-    broker.answers["db.status"] = broker_client.BrokerError("session_ended", "x")
-    ended = client.get("/overview?fresh=1", headers=HX)
-    assert ended.status_code == 204 and ended.headers["hx-redirect"] == "/login?why=ended"
+    assert app.sessions.get(session_id) is not None
+    broker.answers["run.list"] = broker_client.BrokerError("session_ended", "x")
+    ended = client.get("/overview")
+    assert ended.status_code == 303 and ended.headers["location"] == "/login?why=ended"
     assert app.sessions.get(session_id) is None and len(app.sessions) == 0
     assert client.get("/overview").status_code == 303
-
-
-def test_a_busy_bound_leaves_the_kept_page_as_it_is(make_app, make_client, broker):
-    """Bug class: the kept page's refresh answered with the busy page, which htmx would put in place of the Overview's main area."""
-    from starlette.testclient import TestClient
-
-    app = make_app(page_workers=1)
-    cookie = session_cookie(log_in(make_client(app)))
-    broker.gate = threading.Event()
-    broker.gate_kinds = {"call"}
-    broker.entered = 0
-    results = []
-    with TestClient(app, base_url="https://localhost:8443", client=("172.30.0.1", 50000), follow_redirects=False) as shared:
-        slow = threading.Thread(target=lambda: results.append(shared.get("/overview", headers=with_cookie(cookie)).status_code))
-        slow.start()
-        deadline = time.monotonic() + 10
-        while broker.entered < 1 and time.monotonic() < deadline:
-            time.sleep(0.01)
-        try:
-            refresh = shared.get("/overview?fresh=1", headers={**with_cookie(cookie), **HX})
-            page = shared.get("/overview?fresh=1", headers=with_cookie(cookie))
-        finally:
-            broker.gate.set()
-            slow.join(10)
-    assert refresh.status_code == 204 and refresh.text == ""
-    assert page.status_code == 503 and webapp.BUSY in page.text
-    assert results == [200]
 
 
 SIZES = [(0, "0 B"), (999, "999 B"), (1000, "1.0 kB"), (999_949, "999.9 kB"), (999_950, "1.0 MB"), (12_345_678, "12.3 MB"), (1_449_999_999, "1.4 GB"), (1_450_000_000, "1.5 GB"), (2 * 10 ** 12, "2.0 TB"), (999_950 * 10 ** 12, "1000.0 PB"), (10 ** 27 - 1, "1000000000000.0 PB"), (10 ** 27, "more than 1000000000000 PB"), (10 ** 5000, "more than 1000000000000 PB")]

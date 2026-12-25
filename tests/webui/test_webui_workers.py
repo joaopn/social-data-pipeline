@@ -81,8 +81,8 @@ def test_the_ml_form_posts_its_worker_and_never_a_rebuild_with_it(client, broker
     """Bug class: "Run on" offered on another profile's form or not sent with `run.start` (the run then starts on this machine), or a rebuild sent together with a worker, which the broker refuses after the operator confirmed."""
     broker.answers["source.status"] = lambda fields: source_status(fields["name"], profiles=["parse", "ml"])
     broker.answers["worker.list"] = worker_list(a_worker())
-    page = client.get("/sources/demo").text
-    forms = dict(re.findall(r'id="run-(\w+)" data-run-form="\w+"[^>]*>(.*?)</form>', page, re.S))
+    broker.answers["source.settings"] = lambda fields: source_settings(fields["name"], profiles=["parse", "ml"])
+    forms = {profile: client.get(f"/sources/demo?step={profile}").text for profile in ("parse", "ml")}
     assert '<select name="worker">' in forms["ml"] and '<option value="gpu-01">' in forms["ml"] and 'name="worker"' not in forms["parse"]
     # The source page never waits on a ping: its "Run on" needs the names only.
     assert [request["fields"] for request in broker.requests if request["verb"] == "worker.list"] == [{"ping": False}]
@@ -139,6 +139,6 @@ def test_a_classifier_step_names_the_worker_its_running_run_is_on(client, broker
 
     page = client.get("/sources/demo").text
 
-    nodes = dict(re.findall(r'step=ml\.(\w+)">(.*?)</a>', page, re.S))
-    assert '<text class="gchipt worker"' in nodes["toxic_roberta"] and ">gpu-01</text>" in nodes["toxic_roberta"]
-    assert "gpu-01" not in nodes["go_emotions"]
+    nodes = dict(re.findall(r'step=ml\.(\w+)"[^>]*>(.*?)</a>', page, re.S))
+    assert "toxic_roberta: running on the GPU worker gpu-01" in nodes["toxic_roberta"] and "gpu-01" not in nodes["go_emotions"]
+    assert "<dt>Runs on</dt><dd>GPU worker gpu-01</dd>" in page and "gpu-01</dd>" not in client.get("/sources/demo?step=ml.go_emotions").text

@@ -35,6 +35,7 @@ from webui_helpers import (
     form_token,
     log_in,
     pending_path,
+    source_settings,
     source_status,
     state_changing_requests,
     wait_until,
@@ -129,14 +130,16 @@ EXPECTED_PROFILE_INPUTS = {
 
 def test_each_profile_has_one_form_with_exactly_its_inputs(client, broker):
     """Bug class: a form offering an input the profile refuses (a filter for StarRocks, which is then dropped without a word; a classifier for parse), missing one it takes, or a form for a profile the source does not have."""
+    broker.answers["source.settings"] = lambda fields: source_settings(fields["name"], profiles=actions.VALID_PROFILES)
     broker.answers["source.status"] = lambda fields: source_status(fields["name"], profiles=list(reversed(actions.VALID_PROFILES)) + ["made_up_profile"])
-    forms = [fields for fields in forms_of(client.get("/sources/demo").text) if fields["action"] == "run.start"]
+    forms = [fields for profile in actions.VALID_PROFILES for fields in forms_of(client.get(f"/sources/demo?step={profile}").text) if fields["action"] == "run.start"]
     assert [fields["profile"] for fields in forms] == list(actions.VALID_PROFILES)
     for fields in forms:
         assert fields["source"] == "demo"
         assert set(fields) - {"form_token", "action", "profile", "source"} == EXPECTED_PROFILE_INPUTS[fields["profile"]], fields["profile"]
     broker.answers["source.status"] = lambda fields: source_status(fields["name"], profiles=["lingua"])
-    assert [fields["profile"] for fields in forms_of(client.get("/sources/demo?fresh=1").text) if fields["action"] == "run.start"] == ["lingua"]
+    client.get("/sources/demo?fresh=1")
+    assert [fields["profile"] for step in ("lingua", "parse") for fields in forms_of(client.get(f"/sources/demo?step={step}").text) if fields["action"] == "run.start"] == ["lingua"]
 
 
 REFUSED_FORMS = [

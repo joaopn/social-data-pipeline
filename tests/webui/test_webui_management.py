@@ -201,14 +201,15 @@ TIMEOUT = words.CODE_SENTENCES["timeout"]
 
 @pytest.mark.parametrize("verb, when, kept, gone", [
     ("source.status", None, ["newest RS_2024-01.parquet", "Finished files per stage"], ["Platform"]),
-    ("source.progress", None, ["Platform", "No errors.", "Run postgres_ingest"], ["newest RS_2024-01.parquet"]),
+    ("source.progress", None, ["Platform", "No errors.", "Run parse"], ["newest RS_2024-01.parquet"]),
     ("source.error_logs", lambda fields: fields["profile"] == "postgres_ingest", ["Platform", "newest RS_2024-01.parquet", re.compile(r'<h3 class="mono">mongo_ingest</h3>\s*<div class="cli mt">[^<]*</div>\s*<p class="muted">No errors.</p>'), "Run parse"], []),
 ])
 def test_each_read_of_the_source_page_fails_on_its_own(client, broker, verb, when, kept, gone):
     """Bug class: one failed read of a source (a damaged state file, a time-out) failing the whole page, or taking the forms with it when it is not the read they need."""
+    broker.answers["source.settings"] = lambda fields: source_settings(fields["name"], profiles=["parse", "postgres_ingest", "mongo_ingest"])
     broker.answers["source.status"] = lambda fields: source_status(fields["name"], profiles=["parse", "postgres_ingest", "mongo_ingest"])
     failing(verb, broker, when)
-    response = client.get("/sources/demo")
+    response = client.get("/sources/demo?step=parse")
     assert response.status_code == 200
     assert response.text.count(TIMEOUT) == 1
     for text in kept:
@@ -216,7 +217,7 @@ def test_each_read_of_the_source_page_fails_on_its_own(client, broker, verb, whe
     for text in gone:
         assert text not in response.text, text
     if verb == "source.status":
-        assert "profiles are not known" in response.text and "Remove this source" in response.text
+        assert "profiles are not known" in response.text and "Remove the source…</button>" in response.text
 
 
 @pytest.mark.parametrize("verb, kept", [("db.status", ['<span class="ok">ok   </span> postgres', '<span class="ok">ok   </span> mongo']), ("db.verify", ["PostgreSQL", "MongoDB", "Reset postgres", "The checks could not be read"])])
@@ -289,27 +290,27 @@ def test_the_source_page_shows_state_progress_and_error_logs(client, broker):
     broker.answers["source.status"] = lambda fields: source_status(fields["name"], profiles=["parse", "mongo_ingest"], ingestion=[{"db_type": "mongo", "has_state_files": True, "entries": [{"label": "ingest_submissions", "count": 12, "latest": "RS_2024-02", "in_progress": None, "failed_count": 1, "last_updated": "2026-11-20T09:00:00Z"}]}])
     broker.answers["source.error_logs"] = lambda fields: error_logs(fields["profile"], files=[{"label": "submissions", "failed": [{"filename": "RS_2024-03", "error": "made-up import error", "timestamp": "2026-11-20"}]}], sections=[{"log_file": "mongoimport_1.log", "header": ["File: RS_2024-03"], "output": ["made-up mongoimport line"]}])
     page = client.get("/sources/demo").text
-    for text in ('<td rowspan="1">MongoDB</td><td>ingest_submissions</td><td>12</td><td class="bad"><b>1</b></td><td class="nw">RS_2024-02</td>', '<b>3</b><span class="unfinished">1 unfinished file, left by a run that ended</span>', "RS_2024-01.parquet", "RS_2024-03", "made-up import error", "made-up mongoimport line", "Run parse", "Run mongo_ingest"):
+    for text in ('<td rowspan="1">MongoDB</td><td>ingest_submissions</td><td>12</td><td class="bad"><b>1</b></td><td class="nw">RS_2024-02</td>', '<b>3</b><span class="unfinished">1 unfinished file, left by a run that ended</span>', "RS_2024-01.parquet", "RS_2024-03", "made-up import error", "made-up mongoimport line", 'Errors <span class="n">1</span>', "1 failed load<"):
         assert text in page, text
     assert [request["fields"].get("profile") for request in broker.requests if request["verb"] == "source.error_logs"] == ["mongo_ingest"]
 
 
 def test_the_source_page_opens_on_its_graph_and_shows_a_selected_steps_details(client, broker):
-    """Bug class: the graph not the first tab (or the old `?tab=pipeline` link landing nowhere), a step of the source's settings not drawn or not a link, or a selected step's details naming another step's state, folder or command."""
+    """Bug class: the graph not the first tab (or the old `?tab=pipeline` link landing nowhere), a step of the source's settings not drawn or not a link, or the panel of a step naming another step's state, folder or command, or offering a second run of a step that runs."""
     profiles = ["parse", "lingua", "ml", "sr_ingest", "sr_ml"]
     broker.answers["source.settings"] = lambda fields: source_settings(fields["name"], profiles=profiles, ml_classifiers=["toxic_roberta", "go_emotions"])
     broker.answers["source.status"] = lambda fields: source_status(fields["name"], profiles=profiles, paths={"dumps": "./data/dumps/demo", "parsed": "./data/parsed/demo", "output": "./data/output/demo"})
-    broker.answers["run.list"] = run_list(a_run(profile="ml", source="demo"))
+    broker.answers["run.list"] = run_list(a_run(profile="ml", source="demo", flags={"classifier": "toxic_roberta"}))
     page = client.get("/sources/demo").text
-    assert '<a class="chipbtn on" href="/sources/demo?tab=graph" aria-current="page">Pipeline</a>' in page and 'class="gsvg"' in page and "Click a step in the graph for its details." in page
+    assert '<a class="tab on" href="/sources/demo?tab=graph" aria-current="page">Pipeline</a>' in page and 'class="gsvg"' in page
     for step in ("dumps", "parse", "lingua", "ml.toxic_roberta", "ml.go_emotions", "sr_ingest", "sr_ml"):
         assert f'href="/sources/demo?tab=graph&amp;step={step}"' in page, step
     page = client.get("/sources/demo?tab=pipeline&step=ml.toxic_roberta").text
-    assert '<a class="gn run gpu sel" href="/sources/demo?tab=graph&amp;step=ml.toxic_roberta" aria-current="true">' in page and '<h3 id="step-title"><span class="mono">toxic_roberta</span>' in page
-    assert '<dt>Folder</dt><dd class="mono">./data/output/demo/toxic_roberta</dd>' in page and '<dt>Reads</dt><dd class="mono">./data/output/demo/lingua</dd>' in page
-    assert f'href="/runs/{RUN_ID}">Follow the run</a>' in page and "Click a step in the graph" not in page
-    assert "python sdp.py run ml --source demo --classifier toxic_roberta" in page
-
+    assert '<a class="gn run gpu sel" href="/sources/demo?tab=graph&amp;step=ml.toxic_roberta" aria-current="true">' in page and 'id="step-title">toxic_roberta</h2>' in page
+    assert '<dt>Writes</dt><dd class="mono">./data/output/demo/toxic_roberta</dd>' in page and '<dt>Reads</dt><dd class="mono">./data/output/demo/lingua</dd>' in page
+    assert f'href="/runs/{RUN_ID}">Follow the run</a>' in page and 'value="run.start"' not in page
+    page = client.get("/sources/demo?step=ml.go_emotions").text
+    assert "<span>python sdp.py run <b>ml</b> --source demo --classifier go_emotions</span>" in page and "Run go_emotions</button>" in page
 
 
 def test_the_rail_reads_the_sizes_after_the_page_and_a_failed_read_stays_in_its_row(client, broker):
@@ -384,30 +385,27 @@ def test_the_column_part_brings_the_rows_and_the_runs_when_the_page_had_none(cli
     assert "The sources could not be read." in part and "/sources/_rail" not in part
 
 
-def run_card(page):
-    """The profile whose form the Run card shows, and the Classifier list's options (value, selected) per profile."""
-    shown = re.findall(r'<div class="rc-form" id="run-(\w+)" data-run-form="\w+">', page)
-    forms = re.findall(r'id="run-(\w+)" data-run-form="\w+"[^>]*>(.*?)</form>', page, re.S)
-    options = {profile: re.findall(r'<option value="([^"]*)"( selected)?>', select) for profile, body in forms for select in re.findall(r'<select name="classifier">(.*?)</select>', body, re.S)}
-    return shown, options
+def run_form(page):
+    """The profile the panel's run form starts (None without one), and its Classifier list's options (value, selected; None without a list)."""
+    form = re.search(r'name="profile" value="(\w+)"(.*?)</form>', page, re.S)
+    select = re.search(r'<select name="classifier">(.*?)</select>', form[2], re.S) if form else None
+    return form and form[1], select and re.findall(r'<option value="([^"]*)"( selected)?>', select[1])
 
 
-def test_the_run_card_shows_the_chosen_profile_and_lists_the_sources_classifiers(client, broker):
-    """Bug class: the Run card showing another profile than the one asked for or clicked in the graph, a classifier step not preselecting its classifier, the Classifier list offering classifiers the profile does not read (or missing lingua's own table for sr_ml), or a list drawn from settings that could not be read."""
+def test_the_run_form_is_the_steps_and_lists_the_sources_classifiers(client, broker):
+    """Bug class: the panel's form running another profile than the step's or the one the address asks for, a classifier step not preselecting its classifier, the Classifier list offering classifiers the profile does not read (or missing lingua's own table for sr_ml), or a source whose settings could not be read with no way to run its profiles, or with a list drawn from those settings."""
     profiles = ["parse", "lingua", "ml", "sr_ingest", "sr_ml"]
     broker.answers["source.settings"] = lambda fields: source_settings(fields["name"], profiles=profiles, ml_classifiers=["toxic_roberta", "go_emotions"], sr_prefer_lingua=False)
     broker.answers["source.status"] = lambda fields: source_status(fields["name"], profiles=profiles)
-    shown, options = run_card(client.get("/sources/demo").text)
-    assert shown == ["parse"]
-    assert options == {"lingua": [("", " selected"), ("lingua", "")], "ml": [("", " selected"), ("toxic_roberta", ""), ("go_emotions", "")], "sr_ml": [("", " selected"), ("toxic_roberta", ""), ("go_emotions", ""), ("lingua", "")]}
-    shown, options = run_card(client.get("/sources/demo?step=ml.go_emotions").text)
-    assert shown == ["ml"] and options["ml"] == [("", ""), ("toxic_roberta", ""), ("go_emotions", " selected")]
-    assert run_card(client.get("/sources/demo?step=ml.go_emotions&run=sr_ingest").text)[0] == ["sr_ingest"]
-    assert run_card(client.get("/sources/demo?step=sr_ml").text)[0] == ["sr_ml"]
-    assert run_card(client.get("/sources/demo?run=mongo_ingest").text)[0] == ["parse"]
+    assert run_form(client.get("/sources/demo?step=lingua").text) == ("lingua", [("", " selected"), ("lingua", "")])
+    assert run_form(client.get("/sources/demo?step=ml.go_emotions").text) == ("ml", [("", ""), ("toxic_roberta", ""), ("go_emotions", " selected")])
+    assert run_form(client.get("/sources/demo?step=sr_ml").text) == ("sr_ml", [("", " selected"), ("toxic_roberta", ""), ("go_emotions", ""), ("lingua", "")])
+    assert run_form(client.get("/sources/demo?run=sr_ingest").text) == ("sr_ingest", None)
+    assert run_form(client.get("/sources/demo?step=dumps").text) == (None, None)
     failing("source.settings", broker)
-    page = client.get("/sources/demo?fresh=1").text
-    assert run_card(page)[1] == {} and page.count('<input type="text" name="classifier"') == 3
+    page = client.get("/sources/demo?fresh=1&run=ml").text
+    assert run_form(page) == ("ml", None) and '<input type="text" name="classifier"' in page
+    assert re.findall(r'href="/sources/demo\?tab=graph&run=(\w+)"', page) == profiles
 
 
 @pytest.mark.parametrize("classifier, sent", [("", {}), ("go_emotions", {"classifier": "go_emotions"})])

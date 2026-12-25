@@ -33,52 +33,49 @@
 .pane { padding: 18px 22px 40px; }
 .pane > h1 { margin-bottom: 0; }
 @media (max-width: 900px) { .srcwin { grid-template-columns: 64px minmax(0, 1fr); } .rail h4 { display: none; } }
-/* A source's execution graph (_graph.html, the graph mock-up of 2026-12-09): an SVG drawn from attributes computed in Python, its look here. A node is a link: its box, its name and state icon, a line of what it does, its kind's chip, its figure and its bar. */
+/* A source's execution graph (_graph.html): an SVG drawn from attributes computed in Python, its look here. A node is a link: a box with its state's icon and name, the tag of where it runs, its figure, and its bar along the lower edge. */
 .gcard { padding: 14px 16px; }
-.hf-download + .gcard { margin-top: 20px; }
 .graph { overflow-x: auto; padding: 2px 0 4px; }
 .gsvg { display: block; font-family: inherit; max-width: 100%; height: auto; }
-.gsvg .gch { font-size: 11px; letter-spacing: .06em; fill: var(--muted); }
-.gsvg .gchl { stroke: var(--line); stroke-width: 1; }
-.gsvg .gedge { fill: none; stroke: var(--line-2); stroke-width: 1.6; }
+.gsvg .gch { font-size: 10.5px; font-weight: 650; letter-spacing: .07em; fill: var(--muted); }
+.gsvg .gedge { fill: none; stroke: color-mix(in srgb, var(--muted) 45%, var(--line)); stroke-width: 1.4; }
 .gsvg .gedge.dash { stroke-dasharray: 4 4; }
-.gsvg .gedge.hot { stroke: var(--accent); }
-.gsvg .gedge.ok { stroke: color-mix(in srgb, var(--good) 55%, var(--line-2)); }
 .gsvg a { cursor: pointer; }
 .gsvg a:focus { outline: none; }
 .gsvg .gbox { fill: var(--surface); stroke: var(--line-2); stroke-width: 1; }
-.gsvg a:hover .gbox { stroke: var(--muted); }
-.gsvg a:focus-visible .gbox, .gsvg .sel .gbox { stroke: var(--accent); stroke-width: 2.5; }
-.gsvg .gicon { font-size: 12px; fill: var(--ink-2); }
-.gsvg .gname { font-family: var(--mono); font-size: 12.5px; font-weight: 600; fill: var(--ink); }
-.gsvg .gsub { font-size: 11.5px; fill: var(--ink-2); }
-.gsvg .gfig { font-family: var(--mono); font-size: 11px; fill: var(--ink-2); text-anchor: end; }
+.gsvg a:hover .gbox { fill: var(--surface-2); }
+.gsvg .gring { fill: none; stroke: var(--accent-soft); stroke-width: 3; }
+.gsvg .gicon { font-size: 12px; fill: var(--muted); text-anchor: middle; }
+.gsvg .gname { font-family: var(--mono); font-size: 11.5px; font-weight: 650; fill: var(--ink); }
+.gsvg .gfig { font-family: var(--mono); font-size: 12px; fill: var(--muted); text-anchor: end; }
 .gsvg .gchip { fill: var(--surface-3); }
 .gsvg .gchip.db { fill: var(--good-soft); }
 .gsvg .gchip.gpu { fill: color-mix(in srgb, var(--serious) 22%, transparent); }
-.gsvg .gchip.files { fill: none; stroke: var(--line-2); }
-.gsvg .gchipt { font-size: 10.5px; fill: var(--ink-2); text-anchor: middle; }
-/* A classifier step running on a GPU worker: the worker's name as a chip (compact: a label before the bar), in the accent of a running step. */
-.gsvg .gchip.worker { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1; }
-.gsvg .gchipt.worker { fill: var(--ink); }
-.gsvg .gwork { font-family: var(--mono); font-size: 9.5px; fill: var(--accent); }
+.gsvg .gchipt { font-size: 10px; font-weight: 550; fill: var(--ink-2); text-anchor: middle; }
+.gsvg .gchipt.db { fill: color-mix(in srgb, var(--good) 50%, var(--ink)); }
+.gsvg .gchipt.gpu { fill: color-mix(in srgb, var(--serious) 60%, var(--ink)); }
 .gsvg .gtrack { fill: var(--surface-3); }
 .gsvg .gfill { fill: var(--ink-2); }
-.gsvg .done .gbox { stroke: color-mix(in srgb, var(--good) 60%, var(--line-2)); }
 .gsvg .done .gfill, .gsvg .done .gicon { fill: var(--good); }
-.gsvg .run .gbox { stroke: var(--accent); stroke-width: 2; }
 .gsvg .run .gfill, .gsvg .run .gicon { fill: var(--accent); }
-.gsvg .fail .gbox { stroke: var(--crit); }
 .gsvg .fail .gfill, .gsvg .fail .gicon { fill: var(--crit); }
 .gsvg .queued .gfill, .gsvg .queued .gicon { fill: var(--warn); }
-.gsvg .idle .gbox { fill: var(--surface-2); stroke-dasharray: 4 3; }
-.gsvg .sel .gbox, .gsvg .run.sel .gbox, .gsvg .done.sel .gbox, .gsvg .fail.sel .gbox { stroke: var(--accent); stroke-width: 3.5; }
+.gsvg .idle .gbox { stroke-dasharray: 4 3; }
+.gsvg a:focus-visible .gbox, .gsvg .sel .gbox { stroke: var(--accent); stroke-width: 1.5; }
+/* The Overview's smaller graph: the state colours the box and its lines; a GPU worker's name stands before the bar. */
+.gsvg.compact .gicon { text-anchor: start; }
+.gsvg.compact .gedge.hot, .gsvg.compact .run .gbox { stroke: var(--accent); }
+.gsvg.compact .gedge.ok, .gsvg.compact .done .gbox { stroke: color-mix(in srgb, var(--good) 55%, var(--line-2)); }
+.gsvg.compact .fail .gbox { stroke: var(--crit); }
+.gsvg .gwork { font-family: var(--mono); font-size: 9.5px; fill: var(--accent); }
 .legend2 { display: flex; gap: 10px; font-size: 12px; color: var(--ink-2); flex-wrap: wrap; align-items: center; }
 .gkey { font-size: 10.5px; padding: 1px 6px; border-radius: 4px; background: var(--surface-3); color: var(--ink-2); white-space: nowrap; }
-.gkey.db { background: var(--good-soft); color: var(--ink); }
-.gkey.gpu { background: color-mix(in srgb, var(--serious) 22%, transparent); color: var(--ink); }
-.gkey.files { background: none; border: 1px solid var(--line-2); }
-.gkey.worker { background: var(--accent-soft); color: var(--ink); border: 1px solid var(--accent); }
+.gkey.db { background: var(--good-soft); color: color-mix(in srgb, var(--good) 50%, var(--ink)); }
+.gkey.gpu { background: color-mix(in srgb, var(--serious) 22%, transparent); color: color-mix(in srgb, var(--serious) 60%, var(--ink)); }
+/* A state's icon in the line under the graph and in the panel's heading. */
+.g { display: inline-block; width: 14px; text-align: center; font-size: 12px; color: var(--muted); }
+.g.done { color: var(--good); } .g.run { color: var(--accent); } .g.fail { color: var(--crit); } .g.queued { color: var(--warn); }
+.glegend { margin-top: 14px; color: var(--muted); font-size: 12px; } .glegend .g { margin-left: 6px; } .glegend .g:first-child { margin-left: 0; }
 .forms { margin-top: 10px; }
 .action-form h3 { font-size: 12.5px; }
 .action-form input[type="text"], .action-form input[type="password"], .action-form select { width: 100%; }
@@ -217,63 +214,42 @@ details.att { display: block; }
 .ovr .what { width: 32%; } .ovr td:first-child { width: 150px; } .ovr .what a { color: inherit; }
 @media (max-width: 1330px) { .tbl.ovt th, .tbl.ovt td { padding-left: 8px; padding-right: 8px; } .ovt .src { width: 18%; } .ovt .disk { width: 108px; } .ovt .pipe { width: 230px; } .ovt .prob { width: 134px; } .ovt th.act { width: 104px; } }
 
-/* ── The source page (source.html, the approved mock-up's variant A): the header with its buttons, the strip of five figures, the chip tabs; under the graph the Run card (a switch of profiles, one form per profile, the chosen one shown) beside the selected step's card; Files & loads as two cards of compact tables. ── */
+/* ── The source page (source.html): the head row, the tabs, the graph beside the panel of the selected step (.insp: its details, its run's inputs folded, one button); Files & loads as two cards of tables. ── */
 /* A row of the left column's sources, and of the Config tab's files. */
 .srow { display: grid; grid-template-columns: 10px minmax(0, 1fr); column-gap: 8px; align-items: center; padding: 7px 8px; border-radius: 6px; border: 1px solid transparent; color: var(--ink); }
 .srow:hover { background: var(--surface-2); text-decoration: none; }
 .srow.on { background: var(--accent-soft); border-color: var(--line-2); }
 .srow b { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .srow .sub { grid-column: 2; color: var(--muted); font-size: 12px; }
-.shead { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.shead h1 { font-size: 22px; }
-.shead > .right { gap: 8px; }
-.sstats { display: flex; margin-top: 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
-.sstat { flex: 1; min-width: 0; padding: 9px 14px; border-left: 1px solid var(--line); }
-.sstat:first-child { border-left: 0; }
-.sstat small { display: block; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .5px; }
-.sstat b { font-size: 17px; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sstat b.bad { color: var(--crit); } .sstat b.run { color: var(--accent); }
-.pane > .stabs { margin: 16px 0 14px; }
+.shead { flex-wrap: wrap; row-gap: 6px; }
+.shead .sfacts, .shead .sfacts + .st { margin-left: 8px; }
+.pane > .stabs { margin: 14px 0 16px; }
 .pane > .stabs + * { margin-top: 0; }
-.slower { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 14px; margin-top: 14px; align-items: start; }
-.slower > .card { padding: 14px 16px; }
-@media (max-width: 1100px) { .slower { grid-template-columns: minmax(0, 1fr); } }
-.runcard { scroll-margin-top: 12px; }
-.rc-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--line-2); border-radius: 8px; overflow: hidden; }
-.seg a { display: flex; gap: 6px; align-items: center; padding: 6px 11px; border-left: 1px solid var(--line-2); color: var(--ink-2); font: 12.5px var(--mono); }
-.seg a:first-child { border-left: 0; }
-.seg a:hover { background: var(--surface-2); text-decoration: none; }
-.seg a.on { background: var(--accent); color: var(--accent-ink); }
-.seg i { font-style: normal; font-size: 10px; }
-.seg i.done { color: var(--good); } .seg i.run { color: var(--accent); } .seg i.fail { color: var(--crit); } .seg i.queued { color: var(--warn); }
-.seg a.on i { color: var(--accent-ink); }
-/* One profile's form: the what, the fields three to a row, the boxes on one line, then a line across and the command beside the Run button. */
-.rc-form .action-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 10px; align-items: center; border: 0; padding: 0; background: none; min-width: 0; }
-.rc-form .action-form > * { grid-column: 1 / -1; }
-.rc-form .action-form > .cli, .rc-form .action-form > button { grid-column: auto; }
-.rc-what { color: var(--muted); font-size: 12.5px; margin-top: 10px; }
-.rc-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 12px; align-items: start; }
-.rc-fields:empty { display: none; }
-.rc-fields input, .rc-fields select { width: 100%; }
-.rc-fields .hint { color: var(--muted); font-size: 11px; }
-.rc-form .action-form > p.small { margin-top: 8px; }
-.rc-checks { display: flex; gap: 18px; flex-wrap: wrap; margin-top: 12px; font-size: 13px; color: var(--ink-2); }
-.rc-checks label { display: flex; gap: 6px; align-items: center; }
-.rc-line { border-top: 1px solid var(--line); margin-top: 14px; height: 12px; }
-.rc-form .action-form > .cli { margin: 0; }
-@media (max-width: 800px) { .rc-fields { grid-template-columns: minmax(0, 1fr); } }
+.stabs .n { margin-left: 3px; padding: 0 6px; border-radius: 8px; background: var(--crit-soft); color: color-mix(in srgb, var(--crit) 60%, var(--ink)); font-size: 11px; font-weight: 600; }
+/* The graph scrolls sideways in its own column when it has less room than it needs; the panel keeps its width, and goes under the graph where the left column is a row above the page. The margin gives the selected box's ring its room. */
+.pipe { display: grid; grid-template-columns: minmax(0, 1fr) 284px; gap: 20px; align-items: start; }
+.pipe-graph .graph { margin: 0 -4px; padding: 0 0 4px; }
+.pipe-graph .gsvg { max-width: none; }
+.insp { padding: 14px 16px; border-radius: 10px; font-size: 13px; }
+.insp h2 { font-size: 14px; overflow-wrap: anywhere; }
+.insp > .row + p { margin-top: 2px; }
+.insp .kv { grid-template-columns: 76px minmax(0, 1fr); gap: 7px 12px; margin-top: 14px; font-size: 13px; }
+.insp .kv dd { overflow-wrap: anywhere; }
+.insp .att { margin-top: 14px; font-size: 12px; }
+.insp .action-form { align-items: stretch; gap: 0; min-width: 0; margin-top: 0; padding: 0; border: 0; background: none; }
+.insp .action-form > p { margin-top: 14px; }
+.insp .action-form > button, .insp > .btn { width: 100%; margin-top: 16px; justify-content: center; }
+.insp .more > label, .insp .more > p, .insp .more > .cli { margin-top: 12px; }
+.insp .more input:not([type="checkbox"]), .insp .more select { width: 100%; }
+.insp .hint { color: var(--muted); font-size: 11.5px; }
 /* The ml form: no rebuild box while a GPU worker is chosen in "Run on" (the worker builds its GPU image itself; `run.start` refuses the two together). */
-.rc-form:has(select[name="worker"] option:checked:not([value=""])) .build-box { display: none; }
-.stepcard h3 { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.stepcard .kv dd { overflow-wrap: anywhere; }
+.insp:has(select[name="worker"] option:checked:not([value=""])) .build-box { display: none; }
+@media (max-width: 1150px) { .pipe { grid-template-columns: minmax(0, 1fr); } .insp { max-width: 480px; } }
 .stwo { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 14px; align-items: start; }
 .stwo > .card { padding: 14px 16px; min-width: 0; overflow-x: auto; }
 .stwo h3 { margin-bottom: 8px; }
-table.matrix td { vertical-align: top; }
 table.matrix .nw { white-space: nowrap; }
-table.matrix th, table.matrix td { padding-left: 8px; padding-right: 8px; }
-table.matrix td[rowspan] { vertical-align: middle; }
+.tbl.matrix th { padding: 0 8px 8px; } .tbl.matrix td { padding: 6px 8px; }
 table.matrix td.mono > span { display: block; font-family: var(--sans); margin-top: 2px; overflow-wrap: anywhere; }
 table.matrix td.n b { display: block; font-size: 14px; }
 table.matrix td.n span { display: block; color: var(--muted); font-size: 11.5px; }

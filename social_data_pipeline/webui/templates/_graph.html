@@ -1,77 +1,85 @@
-{#- A source's execution graph (`management.graph_model`, or `setup_source.graph_model` for the Add source wizard): an SVG whose geometry is attributes computed in Python (`graph.layout`) and whose look is classes (manage.css), the column headings, the edges under the nodes, each node a link to the source's page with it selected (a node whose state has no `href`, as in the wizard, is no link); then the legend (with `legend_states`, the source page's, also the states and what a figure is). A classifier step running on a GPU worker (its state's `worker`) carries the worker's name: a chip after its kind's, or, compact, a label before its bar. Takes `graph` (with an optional `caption`) and `source_name`; with `edit_graph` (the source page's Reconfigure address) the card's heading has Edit the graph…; and `compact` (the Overview's graph of a source, laid out with `graph.COMPACT`): the SVG alone, without headings, each node one line (state, name, figure) over its bar, without description or chips. -#}
+{#- A source's execution graph (`management.graph_model`, or `setup_source.graph_model` for the Add source wizard): an SVG whose geometry is attributes computed in Python (`graph.layout`) and whose look is classes (manage.css): the column headings, the edges under the nodes, and each node a link to the source's page with it selected (a node whose state has no `href`, as in the wizard, is no link). A node is a box of one size: its state's icon and its name, a tag for where it runs and its figure, and its bar along the box's bottom edge; what it does and the GPU worker it runs on are in its tooltip and in the page's panel. Takes `graph` (with an optional `caption`) and `source_name`; with `legend_states` (the source page) the drawing and one line of legend alone, else (the wizard) a card with a heading and the legend of the tags; with `compact` (the Overview's graph of a source, laid out with `graph.COMPACT`) the SVG alone, without headings, each node one line (state, name, figure) over its bar, a GPU worker's name before that bar. -#}
 {%- set compact = compact | default(false) %}
 {%- set g = graph.layout %}
 {%- set states = graph.states %}
 {%- macro drawing() %}
   <svg class="gsvg{{ ' compact' if compact }}" width="{{ g.width }}" height="{{ g.height }}" viewBox="0 0 {{ g.width }} {{ g.height }}" role="group" aria-label="Execution graph of {{ source_name }}">
-    {%- for c in (g.columns if not compact else []) %}
-    <text class="gch" x="{{ c.x + 2 }}" y="14">{{ c.label | upper }}</text>
-    <line class="gchl" x1="{{ c.x }}" y1="22.5" x2="{{ c.x + c.width }}" y2="22.5"/>
+    {%- if not compact %}
+    {#- The bar's ends follow the box's lower corners: every node is drawn from its own corner (a transform), so one shape serves them all. #}
+    {%- if g.nodes %}<clipPath id="gbar"><rect x="1" y="1" width="{{ g.nodes[0].width - 2 }}" height="{{ g.nodes[0].height - 2 }}" rx="7"/></clipPath>{% endif %}
+    {%- for c in g.columns %}
+    <text class="gch" x="{{ c.x }}" y="14">{{ c.label | upper }}</text>
     {%- endfor %}
+    {%- endif %}
     {%- for e in g.edges %}
     {%- set a, b = states[e.source].state, states[e.target].state %}
-    <path class="gedge{{ ' dash' if e.dashed }}{{ ' hot' if b == 'run' else ' ok' if a == 'done' and b == 'done' else '' }}" d="{{ e.d }}"/>
+    <path class="gedge{{ ' dash' if e.dashed }}{{ '' if not compact else ' hot' if b == 'run' else ' ok' if a == 'done' and b == 'done' else '' }}" d="{{ e.d }}"/>
     {%- endfor %}
-    {%- set pad, line, figure_y, bar_y = (9, 16, 16, 26) if compact else (12, 21, 61, 72) %}
     {%- for n in g.nodes %}
     {%- set s = states[n.id] %}
-    {#- A compact node holds the name and the figure on one line: the name is cut to the room the figure leaves. -#}
-    {%- set room = (((n.width - 2 * pad - 22 - (s.figure | length) * 6.6) / 7.6) | int) if compact else 16 %}
-    {%- set shown = n.label if n.label | length <= room else n.label[:room - 1] ~ "…" %}
-    {#- The GPU worker the step runs on, cut to the room a node has for it. -#}
     {%- set worker = s.get("worker") %}
-    {%- set wroom = 10 if compact else 14 %}
-    {%- set wshown = (worker if worker | length <= wroom else worker[:wroom - 1] ~ "…") if worker else "" %}
-    {%- set wwidth = ((wshown | length) * (5.7 if compact else 6.3) + (4 if compact else 12)) | round(1) if worker else 0 %}
+    {%- set selected = graph.selected and graph.selected.id == n.id %}
     {%- if s.href %}
-    <a class="gn {{ s.state }} {{ n.kind }}{{ ' sel' if graph.selected and graph.selected.id == n.id }}" href="{{ s.href }}"{% if graph.selected and graph.selected.id == n.id %} aria-current="true"{% endif %}>
+    <a class="gn {{ s.state }} {{ n.kind }}{{ ' sel' if selected }}" href="{{ s.href }}"{% if selected %} aria-current="true"{% endif %}>
     {%- else %}
     <g class="gn {{ s.state }} {{ n.kind }}">
     {%- endif %}
       <title>{{ n.label }}: {{ s.word }}{% if worker %} on the GPU worker {{ worker }}{% endif %}{% if s.figure %} · {{ s.figure }}{% endif %}{% if s.note %} · {{ s.note.text }}{% endif %}</title>
-      <rect class="gbox" x="{{ n.x + 0.5 }}" y="{{ n.y + 0.5 }}" width="{{ n.width - 1 }}" height="{{ n.height - 1 }}" rx="{{ 7 if compact else 9 }}"/>
-      <text class="gicon" x="{{ n.x + pad }}" y="{{ n.y + line }}">{{ s.icon }}</text>
-      <text class="gname" x="{{ n.x + pad + 16 }}" y="{{ n.y + line }}">{{ shown }}</text>
-      {%- if not compact %}
-      <text class="gsub" x="{{ n.x + 12 }}" y="{{ n.y + 40 }}">{{ n.description }}</text>
-      <rect class="gchip {{ n.kind }}" x="{{ n.x + 12 }}" y="{{ n.y + 49 }}" width="{{ 38 if n.kind == 'files' else 32 }}" height="16" rx="4"/>
-      <text class="gchipt" x="{{ n.x + (31 if n.kind == 'files' else 28) }}" y="{{ n.y + 61 }}">{{ {"files": "files", "cpu": "CPU", "gpu": "GPU", "db": "DB"}[n.kind] }}</text>
-      {%- if worker %}
-      <rect class="gchip worker" x="{{ n.x + 50 }}" y="{{ n.y + 49 }}" width="{{ wwidth }}" height="16" rx="4"/>
-      <text class="gchipt worker" x="{{ n.x + 50 + wwidth / 2 }}" y="{{ n.y + 61 }}">{{ wshown }}</text>
-      {%- endif %}
-      {%- endif %}
-      {%- if s.figure %}
-      <text class="gfig" x="{{ n.x + n.width - pad }}" y="{{ n.y + figure_y }}">{{ s.figure }}</text>
-      {%- endif %}
-      {#- Compact, the worker's label takes the start of the bar's line. -#}
-      {%- set bar_x = n.x + pad + (wwidth if compact else 0) %}
-      {%- set bar_w = n.width - 2 * pad - (wwidth if compact else 0) %}
-      {%- if compact and worker %}
-      <text class="gwork" x="{{ n.x + pad }}" y="{{ n.y + bar_y + 5 }}">{{ wshown }}</text>
-      {%- endif %}
-      {%- if s.fraction is not none %}
-      <rect class="gtrack" x="{{ bar_x }}" y="{{ n.y + bar_y }}" width="{{ bar_w }}" height="4" rx="2"/>
-      <rect class="gfill" x="{{ bar_x }}" y="{{ n.y + bar_y }}" width="{{ (bar_w * s.fraction) | round(1) }}" height="4" rx="2"/>
-      {%- endif %}
+      {%- if compact %}{{ line_node(n, s, worker) }}{% else %}{{ box_node(n, s, selected) }}{% endif %}
     {%- if s.href %}</a>{% else %}</g>{% endif %}
     {%- endfor %}
   </svg>
 {%- endmacro %}
+{%- macro box_node(n, s, selected) %}
+      {%- set tag_width = {"files": 34, "cpu": 32, "gpu": 32, "db": 26}[n.kind] %}
+      <g transform="translate({{ n.x }} {{ n.y }})">
+        {%- if selected %}
+        <rect class="gring" x="-1.5" y="-1.5" width="{{ n.width + 3 }}" height="{{ n.height + 3 }}" rx="9.5"/>
+        {%- endif %}
+        <rect class="gbox" x="0.5" y="0.5" width="{{ n.width - 1 }}" height="{{ n.height - 1 }}" rx="7.5"/>
+        {%- if s.fraction is not none %}
+        <g clip-path="url(#gbar)"><rect class="gtrack" x="1" y="{{ n.height - 4 }}" width="{{ n.width - 2 }}" height="3"/><rect class="gfill" x="1" y="{{ n.height - 4 }}" width="{{ ((n.width - 2) * s.fraction) | round(1) }}" height="3"/></g>
+        {%- endif %}
+        <text class="gicon" x="16" y="20">{{ s.icon }}</text>
+        <text class="gname" x="28" y="20">{{ n.label if n.label | length <= 13 else n.label[:12] ~ "…" }}</text>
+        <rect class="gchip {{ n.kind }}" x="10" y="27" width="{{ tag_width }}" height="15" rx="4"/>
+        <text class="gchipt {{ n.kind }}" x="{{ 10 + tag_width / 2 }}" y="38">{{ {"files": "files", "cpu": "CPU", "gpu": "GPU", "db": "DB"}[n.kind] }}</text>
+        {%- if s.figure %}
+        <text class="gfig" x="{{ n.width - 10 }}" y="39">{{ s.count if n.kind == "files" else s.figure }}</text>
+        {%- endif %}
+      </g>
+{%- endmacro %}
+{%- macro line_node(n, s, worker) %}
+      {#- The name is cut to the room the figure leaves; the worker's name takes the start of the bar's line. -#}
+      {%- set room = ((n.width - 40 - (s.figure | length) * 6.6) / 7.6) | int %}
+      {%- set shown = (worker if worker | length <= 10 else worker[:9] ~ "…") if worker else "" %}
+      {%- set taken = ((shown | length) * 5.7 + 4) | round(1) if worker else 0 %}
+      <rect class="gbox" x="{{ n.x + 0.5 }}" y="{{ n.y + 0.5 }}" width="{{ n.width - 1 }}" height="{{ n.height - 1 }}" rx="7"/>
+      <text class="gicon" x="{{ n.x + 9 }}" y="{{ n.y + 16 }}">{{ s.icon }}</text>
+      <text class="gname" x="{{ n.x + 25 }}" y="{{ n.y + 16 }}">{{ n.label if n.label | length <= room else n.label[:room - 1] ~ "…" }}</text>
+      {%- if s.figure %}
+      <text class="gfig" x="{{ n.x + n.width - 9 }}" y="{{ n.y + 16 }}">{{ s.figure }}</text>
+      {%- endif %}
+      {%- if worker %}
+      <text class="gwork" x="{{ n.x + 9 }}" y="{{ n.y + 31 }}">{{ shown }}</text>
+      {%- endif %}
+      {%- if s.fraction is not none %}
+      <rect class="gtrack" x="{{ n.x + 9 + taken }}" y="{{ n.y + 26 }}" width="{{ n.width - 18 - taken }}" height="4" rx="2"/>
+      <rect class="gfill" x="{{ n.x + 9 + taken }}" y="{{ n.y + 26 }}" width="{{ ((n.width - 18 - taken) * s.fraction) | round(1) }}" height="4" rx="2"/>
+      {%- endif %}
+{%- endmacro %}
 {%- if compact %}
 <div class="graph">{{ drawing() }}
 </div>
+{%- elif legend_states | default(false) %}
+<div class="graph">{{ drawing() }}
+</div>
+<p class="glegend"><span class="g done">✓</span>done <span class="g run">▶</span>running <span class="g fail">✕</span>failed <span class="g queued">…</span>waiting <span class="g">○</span>not run · N/M: files done of those from the steps before · dashed: loads into that step's table</p>
 {%- else %}
 <div class="card gcard">
-  <div class="row"><h3>Execution graph</h3><span class="muted small">{{ graph.caption | default("Every step this source has, from its settings. Click a step for its details.") }}</span>{% if edit_graph is defined %}<form method="post" action="{{ edit_graph }}" class="inline-form right"><input type="hidden" name="form_token" value="{{ form_token }}"><button type="submit" class="btn sm">Edit the graph…</button></form>{% endif %}</div>
-  {%- if not graph.block.ok %}
-  <div class="mt">{% with block = graph.block %}{% include "_failure.html" %}{% endwith %}</div>
-  {%- elif "unusable" in graph.block %}
-  <p class="notice notice-warn mt">{{ graph.block.unusable }}</p>
-  {%- else %}
+  <div class="row"><h3>Execution graph</h3>{% if graph.caption %}<span class="muted small">{{ graph.caption }}</span>{% endif %}</div>
   <div class="graph mt">{{ drawing() }}
   </div>
-  {%- endif %}
 </div>
-<div class="legend2 mt"><span class="gkey files">files</span><span class="gkey cpu">CPU</span><span class="gkey gpu">GPU</span><span class="gkey db">DB</span>{% for worker in graph.get("workers") or [] %}<span><span class="gkey worker">{{ worker }}</span> running on that GPU worker</span>{% endfor %}{% if legend_states | default(false) %}<span>✓ done</span><span>▶ running</span><span>✕ failed</span><span>… waiting</span><span>○ not run</span><span>N/M: files done / files of the steps before</span>{% endif %}<span>solid line: reads the files of the step before · dashed: loads into the table the step before made</span></div>
+<div class="legend2 mt"><span class="gkey files">files</span><span class="gkey cpu">CPU</span><span class="gkey gpu">GPU</span><span class="gkey db">DB</span><span>solid line: reads the files of the step before · dashed: loads into the table the step before made</span></div>
 {%- endif %}

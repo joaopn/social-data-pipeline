@@ -2,7 +2,7 @@
 
 Pages, each read in one worker of the pages' bound, each block failing on its own; the Sources, Databases and Workers pages and their parts are drawn from the login's kept figures (`kept`: read again on `?fresh=1`, after an action and after a run's end):
 
-- `GET /sources` and `GET /sources/<name>` (a plain name, else not found): one source (of `source.list`), the one named or the first with a plain name: its ingestion state (`source.status`), the finished files per stage (`source.progress`), the runs (`run.list`, for the stages that run now), the error logs (`source.error_logs`, once per profile of the source among `postgres_ingest`, `postgres_ml`, `mongo_ingest`; one too large to send is answered with the terminal command to use instead), its settings (`source.settings`, from which `graph` builds its execution graph) and the files of its folders (`source.size`, with the Overview's short time limit: its size and its dumps folder's file count), shown as the header with Run…, Reconfigure… and Remove…, a strip of figures (`source_stats`) and four tabs (`?tab=`: Pipeline, Files & loads, Configuration, Errors; `pipeline`, the old name of the first, is the graph; every tab is rendered, the others hidden, so each read still fails in one place only). Pipeline: the graph's steps with their states drawn from those reads (`graph_model`; `?step=` the step whose details are shown beside the Run card), and the Run card (`run_card`: one form per profile the source can run, the one of `?run=` shown, else the selected step's, else the first). Files & loads: `files_matrix` and `loads_rows`. `GET /sources/_rail`: the sizes and dots of the sources in the window's left column (`column`, drawn with every page of the window from what the login keeps) and the number of runs alive, read after the page has loaded (`read_rail`).
+- `GET /sources` and `GET /sources/<name>` (a plain name, else not found): one source (of `source.list`), the one named or the first with a plain name: its ingestion state (`source.status`), the finished files per stage (`source.progress`), the runs (`run.list`, for the stages that run now), the error logs (`source.error_logs`, once per profile of the source among `postgres_ingest`, `postgres_ml`, `mongo_ingest`; one too large to send is answered with the terminal command to use instead), its settings (`source.settings`, from which `graph` builds its execution graph) and the files of its folders (`source.size`, with the Overview's short time limit: its size and its dumps folder's file count), shown as a head row (its figures and states, `source_stats`, and a menu: Reconfigure…, Edit the graph…, Add classifiers…, Create indexes…, Remove the source…) and four tabs (`?tab=`: Pipeline, Files & loads, Errors, Configuration; `pipeline`, the old name of the first, is the graph; every tab is rendered, the others hidden, so each read still fails in one place only). Pipeline: the graph's steps with their states drawn from those reads (`graph_model`), and beside it the panel of one step (`chosen_step`: the one of `?step=`, else one of the profile `?run=` names, else the first that needs attention): its details, and its one button, Run with the profile's inputs folded (`run_form`), Follow the run while it runs, or Download for the files of a Hugging Face source not downloaded. Files & loads: `files_matrix` and `loads_rows`. `GET /sources/_rail`: the sizes and dots of the sources in the window's left column (`column`, drawn with every page of the window from what the login keeps) and the number of runs alive, read after the page has loaded (`read_rail`).
 - `GET /databases` and `GET /databases/<database>` (one of the three, else not found): `db.status` and `db.verify` per database (`?tab=`: Servers, MCP servers, Queue setup, Verify); the forms to start and stop services, to reset and remove a database, to remove the MCP servers' and the scheduler's configuration, and to keep or forget the database admin password for the session.
 - `GET /workers`: the GPU workers (`worker.list` without a ping, so nothing waits), each card "checking…" until `GET /workers/state` (a part asked once the page has loaded, on a bound of its own) pings them and answers each one's state: responding, with its SDP version, GPU image and the run in hand (a link when `run.list` lists it as a recorded run), or not responding and why; its start line folded, with Copy; Remove… (`worker.remove`), and the form that adds one (`worker.add`, whose outcome shows the one line to run on the GPU machine with Copy, and Done back to this tab). The `ml` form of a source's page offers "Run on" its workers (`run.start`'s `worker`), and while a recorded run of `ml` on a worker is alive the source's classifier steps carry the worker's name.
 - `GET /runs`: `run.list`. `GET /runs/<run id>` (either form of a run id, else not found; `?offset=` where a view starts): the run's facts, a cancel form while it is alive, and the output view.
@@ -53,21 +53,13 @@ RUN_PAGE_LIST_LIMIT = 1000
 WORKER_STATE_SECONDS = 20
 AUDIT_LINES = 200
 # The tabs of a source's page, of the Databases page and of the System page (`?tab=`); the first is the one shown without one.
-SOURCE_TABS = ("graph", "files", "configuration", "errors")
+SOURCE_TABS = ("graph", "files", "errors", "configuration")
 # The old name of the source page's first tab, still taken.
 SOURCE_TAB_ALIASES = {"pipeline": "graph"}
 DATABASE_TABS = ("servers", "mcp", "queue", "verify")
 SYSTEM_TABS = ("broker", "audit")
 # A graph step's state: its icon and word (`graph_model`).
 STEP_STATES = {"done": ("✓", "done"), "run": ("▶", "running"), "fail": ("✕", "failed"), "queued": ("…", "waiting"), "idle": ("○", "not run")}
-# The state a profile's item of the Run card shows when the profile has several steps (`ml`, one per classifier): the first of these its steps have.
-RUN_STATE_ORDER = ("run", "fail", "queued", "done", "idle")
-# What each profile does, in one line (the Run card).
-RUN_WHAT = {
-    "parse": "Turn the dumps into typed Parquet files.", "lingua": "Detect the language of each record.", "ml": "Run the GPU classifiers on the records.",
-    "sr_ingest": "Load the records into StarRocks.", "mongo_ingest": "Load the records into MongoDB.", "postgres_ingest": "Load the records into PostgreSQL.",
-    "sr_ml": "Load the classifier results into StarRocks.", "postgres_ml": "Load the classifier results into PostgreSQL.",
-}
 # The Management page each action belongs to.
 ACTIVE = {"run.start": "sources", "source.remove": "sources", "run.cancel": "runs", "source.add": "add-source", "source.configure": "sources", "source.add_classifiers": "sources", "chat.query_limit": "chat:list", "chat.auto_title": "chat:list", "chat.claude_code": "chat:list", "worker.add": "workers", "worker.remove": "workers"}
 
@@ -307,19 +299,17 @@ def install(api, ctx, queue_hooks):
                 forms = [{"profile": profile, "inputs": actions.run_form_inputs(profile)} for profile in status["run_profiles"]]
             error_logs = [{"profile": profile, "block": blocks["errors:" + profile], "command": f"python sdp.py source error-logs {name} --profile={profile}"} for profile in profiles]
             failed = sum(len(state_file["failed"]) for entry in error_logs if entry["block"]["ok"] for state_file in entry["block"]["files"])
-            step = request.query_params.get("step")
-            graph_view = graph_model(name, blocks["settings"], status, answers.get("progress"), answers.get("size"), alive, writing, profiles, step)
-            graph_view["caption"] = "Click a step for its details and to run it."
+            run = request.query_params.get("run")
+            graph_view = graph_model(name, blocks["settings"], status, answers.get("progress"), answers.get("size"), alive, writing, profiles, request.query_params.get("step"), run)
             model.update({
                 "source_name": name, "source_status": status, "progress": blocks["progress"], "error_logs": error_logs, "failed_files": failed,
-                "db_password_kept": session.work.db_password_kept, "database_profiles": actions.DATABASE_PROFILES, "workers": blocks["workers"],
-                "graph": graph_view, "step": step if graph_view["selected"] else None,
-                "platform_titles": overview.PLATFORM_TITLES, "step_words": {key: word for key, (_, word) in STEP_STATES.items()},
-                "stats": source_stats(name, status, answers.get("size"), alive, listed),
+                "db_password_kept": session.work.db_password_kept, "workers": blocks["workers"],
+                "graph": graph_view, "platform_titles": overview.PLATFORM_TITLES,
+                "stats": source_stats(name, status, answers.get("size"), alive),
                 "files": files_matrix(blocks["progress"]) if blocks["progress"]["ok"] else None,
                 "loads": loads_rows(status) if status["ok"] and status["found"] else {"views": [], "in_progress": []},
             })
-            model.update(run_card(name, forms, graph_view, blocks["settings"], request.query_params.get("run")))
+            model.update(run_form=run_form(forms, graph_view, blocks["settings"], run), run_profiles=None if forms is None else [form["profile"] for form in forms])
             return model
 
         return build
@@ -811,12 +801,10 @@ def _has_failed_loads(status_answer):
         return False
 
 
-def source_stats(name, status, size_answer, alive, listed):
-    """The strip of figures under a source's header: `size` (`overview.size_figure` of its `source.size` answer, or None), `dumps` (the files in its dumps folder, or None), `profiles` (how many it has, or None), `running` (the profiles of its runs alive, joined, or None) and `failed` (`failed_loads`, or None)."""
-    found = status["ok"] and status["found"]
-    profiles = len(status["profiles"]) if found else next((len(row["profiles"]) for row in listed["rows"] if row["name"] == name), None) if listed["ok"] else None
-    running = sorted({row["profile"] for row in alive["rows"] if row["source"] == name}) if alive["ok"] else []
-    return {"size": _size_text(size_answer), "dumps": _dumps_files(size_answer), "profiles": profiles, "running": ", ".join(running) or None, "failed": failed_loads(status) if found else None}
+def source_stats(name, status, size_answer, alive):
+    """The figures and states of a source's head row: `size` (`overview.size_figure` of its `source.size` answer, or None), `dumps` (the files in its dumps folder, or None), `running` (the profiles of its runs alive, joined, or None) and `failed` (`failed_loads`, or None)."""
+    running = sorted({row["profile"] for row in alive["rows"] if row["source"] == name})
+    return {"size": _size_text(size_answer), "dumps": _dumps_files(size_answer), "running": ", ".join(running) or None, "failed": failed_loads(status) if status["ok"] and status["found"] else None}
 
 
 def files_matrix(progress):
@@ -857,7 +845,7 @@ def loads_rows(status):
 
 
 def _classifier_options(profile, graph_view, settings_block):
-    """The classifiers the Run card's Classifier list offers a profile, or None (a text box): `ml` the source's classifiers, `sr_ml` the steps its graph node reads (the classifiers, and lingua when that load takes lingua's output as a table of its own), `lingua` lingua; None when the source's settings could not be read."""
+    """The classifiers the Classifier list of a profile's run form offers, or None (a text box): `ml` the source's classifiers, `sr_ml` the steps its graph node reads (the classifiers, and lingua when that load takes lingua's output as a table of its own), `lingua` lingua; None when the source's settings could not be read."""
     if profile not in actions.CLASSIFIER_PROFILES or not settings_block["ok"] or "unusable" in settings_block:
         return None
     if profile == "lingua":
@@ -870,28 +858,17 @@ def _classifier_options(profile, graph_view, settings_block):
     return [name for name in read if name and actions.is_plain_name(name)]
 
 
-def run_card(name, forms, graph_view, settings_block, asked):
-    """The Run card of a source's Pipeline tab: `run_forms` (None: the profiles are not known; else per runnable profile `profile`, `inputs`, `what`, `state` and `icon` (of its step in the graph; for `ml` the first of RUN_STATE_ORDER its classifier steps have; None when not drawn), `classifiers` (`_classifier_options`), `preset` (the classifier of a selected classifier step) and `href` (the page with it chosen)), and `run_chosen`: `asked` (`?run=`) when runnable, else the profile of the selected step, else the first."""
-    if forms is None:
-        return {"run_forms": None, "run_chosen": None}
+def run_form(forms, graph_view, settings_block, asked):
+    """The run form of the panel of a source's Pipeline tab, or None (the profiles are not known, `forms` None; the step has none): of the selected step's profile, or, when the graph is not drawn, of the profile `asked` (`?run=`), else of the first. `profile`, `inputs`, `label` (what Run names: the step, for a classifier the classifier), `classifiers` (`_classifier_options`) and `preset` (the classifier of a classifier's step, chosen in that list)."""
     selected = graph_view["selected"]
-    states = graph_view["states"]
-    nodes = graph_view["layout"]["nodes"] if graph_view["layout"] else []
-    runnable = [form["profile"] for form in forms]
-    chosen = asked if asked in runnable else selected["profile"] if selected and selected["profile"] in runnable else runnable[0] if runnable else None
-    step = f"&step={selected['id']}" if selected else ""
-    made = []
-    for form in forms:
-        profile = form["profile"]
-        held = [states[node["id"]]["state"] for node in nodes if node["profile"] == profile and node["id"] in states]
-        state = next((key for key in RUN_STATE_ORDER if key in held), None)
-        made.append({
-            **form, "what": RUN_WHAT.get(profile, ""), "state": state, "icon": STEP_STATES[state][0] if state else None,
-            "classifiers": _classifier_options(profile, graph_view, settings_block) if "classifier" in form["inputs"] else None,
-            "preset": selected["classifier"] if selected and selected["profile"] == profile and selected["classifier"] else None,
-            "href": f"/sources/{name}?tab=graph{step}&run={profile}#run",
-        })
-    return {"run_forms": made, "run_chosen": chosen}
+    runnable = {form["profile"]: form for form in forms or []}
+    form = runnable.get(selected["profile"] if selected else asked)
+    if form is None and graph_view["layout"] is None:
+        form = next(iter(runnable.values()), None)
+    if form is None or (selected is None and graph_view["layout"] is not None):
+        return None
+    classifiers = _classifier_options(form["profile"], graph_view, settings_block) if "classifier" in form["inputs"] else None
+    return {**form, "label": selected["label"] if selected else form["profile"], "description": graph.DESCRIPTIONS[form["profile"]], "classifiers": classifiers, "preset": selected["classifier"] if selected else None}
 
 
 def read_rail(session_error, ask, rows_only=False, clock=time.monotonic):
@@ -947,14 +924,27 @@ def _dumps_files(size_answer):
     return stage["files"]
 
 
-def graph_model(name, block, status, progress_answer, size_answer, alive, writing, error_profiles, step, compact=False):
-    """The Graph tab of a source, or with `compact` the Overview's smaller graph of it (`graph.COMPACT`): `block` (its settings' block: drawn only when it is ok and usable), `layout` (`graph.layout`, None when not drawn), `states` (per node id: `state`, a key of STEP_STATES; `icon`, `word`, `count` and `total` (its files, and those of the steps feeding it; None: not known), `figure` (the short figure drawn at the node's right), `fraction` (of the bar, None for none), `line` (the figures as a sentence), `note` (None or {"text", "warn", "count"}: the stage's unfinished files), `title`, `href` (the page with the node selected), `worker` (the GPU worker a running classifier step is on, else None)), `workers` (the names of those workers) and `selected` (the details of the node `step` names, or None) and `feeds` (per node id, the ids of the steps whose files it reads: its solid edges). The states come from the page's reads (the Overview's from its live figures, `overview.read_live`): a run of the profile on this source alive is `run`; failed files, a folder that could not be read or state files of another shape are `fail`; fewer files than the steps feeding it hold is `queued`; some files is `done`; none is `idle`. A step's files are the finished files of `source.progress` (one figure per classifier), a load's the files its state files say were loaded (`pages.load_figure`), the source's files the files in its dumps folder (`source.size`); the steps feeding a node are its solid edges, and their files summed are its total. A run of `ml` marks the step of the classifier it was started for (its `classifier` flag), or every classifier's step when it names none; a run sent to a GPU worker (its `worker` flag) names that worker on those steps."""
+def chosen_step(nodes, states, step, run, downloadable):
+    """The node whose panel a source's Pipeline tab shows: the one `step` (`?step=`) names; else, of the steps of the profile `run` (`?run=`) names, or of all when it names none, from the left the first that failed, else the first that runs, else the first that is not done; else the first of that profile, or None. The source's files count as a step only while they can be downloaded (`downloadable`), and are not done then."""
+    named = next((node for node in nodes if node["id"] == step), None)
+    if named:
+        return named
+    steps = sorted((node for node in nodes if node["profile"] or downloadable), key=lambda node: node["column"])
+    of_run = [node for node in steps if node["profile"] and node["profile"] == run]
+    for wanted in (("fail",), ("run",), ("queued", "idle")):
+        for node in of_run or steps:
+            if (states[node["id"]]["state"] if node["profile"] else "idle") in wanted:
+                return node
+    return of_run[0] if of_run else None
+
+
+def graph_model(name, block, status, progress_answer, size_answer, alive, writing, error_profiles, step, asked=None, compact=False):
+    """The graph of a source's Pipeline tab, or with `compact` the Overview's smaller graph of it (`graph.COMPACT`): `block` (its settings' block: drawn only when it is ok and usable), `layout` (`graph.layout`, None when not drawn), `states` (per node id: `state`, a key of STEP_STATES; `icon`, `word`, `count` and `total` (its files, and those of the steps feeding it; None: not known), `figure` (the short figure drawn at the node's right), `fraction` (of the bar, None for none), `line` (the figures in words), `failed` (how many files a load failed), `note` (None or {"text", "warn", "count"}: the stage's unfinished files), `title`, `href` (the page with the node selected), `worker` (the GPU worker a running classifier step is on, else None)), `workers` (the names of those workers) and `selected` (the details of the step whose panel is shown, `chosen_step` of `step` and the profile `asked`, or None; None with `compact`) and `feeds` (per node id, the ids of the steps whose files it reads: its solid edges). The states come from the page's reads (the Overview's from its live figures, `overview.read_live`): a run of the profile on this source alive is `run`; failed files, a folder that could not be read or state files of another shape are `fail`; fewer files than the steps feeding it hold is `queued`; some files is `done`; none is `idle`. A step's files are the finished files of `source.progress` (one figure per classifier), a load's the files its state files say were loaded (`pages.load_figure`), the source's files the files in its dumps folder (`source.size`); the steps feeding a node are its solid edges, and their files summed are its total. A run of `ml` marks the step of the classifier it was started for (its `classifier` flag), or every classifier's step when it names none; a run sent to a GPU worker (its `worker` flag) names that worker on those steps."""
     model = {"block": block, "layout": None, "states": {}, "selected": None, "workers": [], "feeds": {}}
     if not block["ok"] or "unusable" in block:
         return model
     built = block["graph"]
     found = status["ok"] and status["found"]
-    run_profiles = status["run_profiles"] if found else []
     paths = dict(status["paths"]) if found else {}
     running = {row["profile"]: row for row in alive["rows"] if row["source"] == name}
     try:
@@ -1003,28 +993,26 @@ def graph_model(name, block, status, progress_answer, size_answer, alive, writin
             state = "queued"
         else:
             state = "done" if count else "idle"
-        before = "steps before" if len(parents) > 1 else "step before"
+        files = f"{count} of {total} files" if count is not None and total else _plural(count, "file") if count is not None else None
         if node["id"] == "dumps":
             figure = (f"{count} file" if count == 1 else f"{count} files") if count is not None else ""
-            line = f"{count} files in the folder" if count is not None else "the files were not counted"
-        elif node["kind"] == "db":
-            figure = f"{count}/{total}" if count is not None and total else str(count) if count is not None else ""
-            line = f"{count} files loaded" + (f", {failed} failed" if failed else "") + (f"; {total} in the {before}" if total else "") if count is not None else broken or "nothing loaded yet"
+            line = _plural(count, "file") if count is not None else "the files were not counted"
         else:
             figure = f"{count}/{total}" if count is not None and total else str(count) if count is not None else ""
-            line = (f"{count} finished files" + (f"; {total} in the {before}" if total else "") + (f"; {broken}" if broken else "")) if count is not None else "no files yet"
+            line = "; ".join(part for part in (files, broken) if part) or ("nothing loaded yet" if node["kind"] == "db" else "no files yet")
         icon, word = STEP_STATES[state]
         if node["id"] == "dumps":
             word = "not counted" if count is None else "files here" if count else "no files yet"
         states[node["id"]] = {
             "state": state, "icon": icon, "word": word, "count": count, "total": total, "figure": figure, "line": line, "note": note, "title": title,
-            "fraction": min(count / total, 1) if count is not None and total else None, "run_href": run["href"] if run else None,
+            "fraction": min(count / total, 1) if count is not None and total else None, "run_href": run["href"] if run else None, "failed": failed,
             # The GPU worker a running classifier step is on (its run's `worker` flag), else None.
             "worker": worker,
             "href": f"/sources/{name}?tab=graph&step={node['id']}",
         }
     model.update(layout=graph.layout(built, **(graph.COMPACT if compact else {})), states=states, workers=sorted({state["worker"] for state in states.values() if state["worker"]}), feeds=feeds)
-    chosen = next((node for node in built["nodes"] if node["id"] == step), None)
+    downloadable = found and status["hf_dataset"] is not None and not status["hf_downloaded"]
+    chosen = None if compact else chosen_step(built["nodes"], states, step, asked, downloadable)
     if chosen is not None:
         profile = chosen["profile"]
         reads = [paths.get("extracted")] if profile == "mongo_ingest" else [folders.get(source) for source in feeds[chosen["id"]]]
@@ -1032,9 +1020,9 @@ def graph_model(name, block, status, progress_answer, size_answer, alive, writin
             **chosen, **states[chosen["id"]],
             "folder": folders.get(chosen["id"]),
             "reads": [folder for folder in reads if folder],
-            "run_form": profile in run_profiles,
+            "loads_into": next((title for load, _, results, title in graph.LOADS if profile in (load, results)), None) if profile else None,
+            "download": status["hf_dataset"] if downloadable and not profile else None,
             "errors": profile in error_profiles,
-            "command": f"python sdp.py run {profile} --source {name}" + (f" --classifier {chosen['classifier']}" if chosen["classifier"] else "") if profile else None,
         }
     return model
 

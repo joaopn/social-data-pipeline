@@ -12,7 +12,7 @@ Routes, each behind the checks of `guard` (host, origin, body, form token):
 - `GET /overview`: the Overview, from five read verbs (`overview.READ_VERBS`); a block whose read failed says why, and the others stay. A session the broker no longer knows (`unauthorized`, `session_ended`) or a broker that cannot be reached ends the session here too, and the browser is sent to the login page with a line saying why (an htmx request gets 204 with `HX-Redirect`). The Management window's figures are kept per login (`kept`): the page is drawn from the answers kept since they were last read (a source's row from what is kept of it, `overview.kept_answers`), only `run.list` is asked on every view, its head says how old they are, and `?fresh=1` (Refresh) reads everything again.
 - `GET /overview/live`: the Overview's live figures (the queries that wait for approval, whether the GPU workers answer, each source's figures and the states of its stages), a part of the page that the Overview asks once it has loaded, so that a slow scheduler or a large source never slows it: see `overview.read_live`. Its own bound (`Limits.live_workers`); a full bound answers 204, which leaves the page as it is. Its broker reads are kept as the page's are.
 - The Management pages (`/sources`, `/sources/<name>`, `/services` with its state part `/workers/state`, `/runs`, `/runs/<run id>`, `/system`), the actions (`POST /pending`, `/pending/<id>`, `POST /pending/<id>/confirm`, `/actions/<id>`) and the output view of a run (`/runs/<run id>/output`): see `management`.
-- The Config tab (`/config`, `POST /config/save`): the configuration files under config/, an editable one saved with one click: see `config_editor`.
+- The System page's tab Config files (`/config` leads there, `POST /config/save`): the configuration files under config/, an editable one saved with one click: see `config_editor`.
 - The Queue window (`/queue`, `/queue/running-rows`, `/queue/auto-accept`, `/queue/<job id>`, `/queue/<job id>/preview`, `/queue/<job id>/download/<part>`), whose actions go through the same pending, confirm and outcome routes: see `queue`.
 - The Chat window (`/chat`, `/chat/new`, `/chat/reach`, `/chat/<id>`, its events part, send, stop, delete, its files and images): see `chat`. Its notice of Claude Code and the one-click install (`/chat/claude-code`, `/chat/claude-code/install`), which the settings box uses too: see `claude_install`.
 - `GET /settings/deployment`: the settings box's section "This deployment" (the read-only query limit for chats, `chat.settings`, and its form, which goes through `POST /pending` like every action; Claude Code's install form, which posts to `POST /chat/claude-code/install` with one click), a part the box asks the first time it is opened.
@@ -72,7 +72,6 @@ DEPLOYMENT_PAGES = (
     ("services", "Services", "/services"),
     ("runs", "Runs", "/runs"),
     ("system", "System", "/system"),
-    ("config", "Config", "/config"),
 )
 
 log = logging.getLogger("social_data_pipeline.webui")

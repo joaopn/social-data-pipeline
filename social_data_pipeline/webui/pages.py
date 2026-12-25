@@ -323,22 +323,49 @@ def hello_block(result):
     return {"protocol": value_text(result.get("protocol")), "password_set": {True: "yes", False: "no", None: "cannot be told (the password file cannot be used)"}.get(password_set, value_text(password_set))}
 
 
+# The events of the audit log that are no call of an action, in words (`control.audit.EVENTS`).
+AUDIT_EVENTS = {
+    "broker_start": "The broker started", "broker_stop": "The broker stopped", "login": "Logged in", "logout": "Logged out", "session_end": "The session ended",
+    "step_up_failed": "A wrong management password was given", "password_checked": "The management password was checked", "counts": "Reads and refused logins counted",
+    "tail_changed": "The end of the log was changed from outside", "repaired": "A cut-off line of the log was closed",
+}
+# The fields of a call that say what it was about, in the order the row names them.
+AUDIT_SUBJECT = ("profile", "source", "name", "service", "db", "database", "file", "run_id", "worker")
+
+
+def _audit_outcome(line):
+    """The outcome of a line of the audit log as (a class of the kit's `.st`, the words, a refused call's sentence as their title or None)."""
+    event, value, exit_code = line.get("event"), next((line[key] for key in ("outcome", "code", "reason") if line.get(key) is not None), None), line.get("exit_code")
+    if event == "call_accepted":
+        return "", "accepted", None
+    if event == "call_refused":
+        return "bad", "refused \u00b7 " + value_text(value), words.CODE_SENTENCES.get(value) if isinstance(value, str) else None
+    if event == "call_ended" and value == "exited" and exit_code is not None:
+        return ("ok", "done", None) if exit_code == 0 else ("bad", "failed \u00b7 exit " + value_text(exit_code), None)
+    said = value_text(value) + (" \u00b7 exit " + value_text(exit_code) if exit_code is not None else "")
+    return ("ok" if value == "started" else "bad") if event == "call_ended" else "", said, None
+
+
 def audit_block(result):
-    """`rows`, newest first, from an `audit.list` answer: `time`, `session`, `event`, `verb`, `outcome` (a call's outcome, a refusal's code, the reason a session ended), every value text; a line the log could not read and the mark of older lines left out are rows of their own. Raises ShapeError."""
-    lines = _list(_data(result))
+    """`rows`, newest first, from an `audit.list` answer, every value text: `time`, `what` (the title of the action a call was for, else the event in words), `subject` (what the call was about: its source, service, file..., or None), `session` (or None), `action` (the call's verb, else the event's name) and `cls`, `outcome` and `hint` (`_audit_outcome`). A line the log could not read and the mark of older lines left out are rows of their own. Raises ShapeError."""
     rows = []
-    for line in reversed(lines):
+    for line in reversed(_list(_data(result))):
         _dict(line)
-        if line.get("unreadable") is True:
-            rows.append({"time": "-", "session": "-", "event": "(a line the log could not read)", "verb": "-", "outcome": "-"})
+        aside = "A line the log could not read" if line.get("unreadable") is True else "Older lines left out: too large to send" if line.get("truncated") is True else None
+        if aside:
+            rows.append({"time": "-", "what": aside, "subject": None, "session": None, "action": "-", "cls": "", "outcome": "-", "hint": None})
             continue
-        if line.get("truncated") is True:
-            rows.append({"time": "-", "session": "-", "event": "(older lines left out: too large to send)", "verb": "-", "outcome": "-"})
-            continue
-        outcome = value_text(next((line[key] for key in ("outcome", "code", "reason") if key in line), None))
-        if line.get("exit_code") is not None:
-            outcome += ", exit code " + value_text(line["exit_code"])
-        rows.append({"time": value_text(line.get("t")), "session": value_text(line.get("session")), "event": value_text(line.get("event")), "verb": value_text(line.get("verb")), "outcome": outcome})
+        event, verb, fields = line.get("event"), line.get("verb"), line.get("fields")
+        if event in ("call_accepted", "call_ended", "call_refused"):
+            what = actions.TABLE[verb].title if isinstance(verb, str) and verb in actions.TABLE else value_text(verb)
+        else:
+            what = AUDIT_EVENTS.get(event, value_text(event)) if isinstance(event, str) else value_text(event)
+        subject = ", ".join(value_text(fields[key]) for key in AUDIT_SUBJECT if isinstance(fields.get(key), str)) if isinstance(fields, dict) else ""
+        cls, outcome, hint = _audit_outcome(line)
+        rows.append({
+            "time": value_text(line.get("t")), "what": what, "subject": subject or None, "session": None if line.get("session") is None else value_text(line["session"]),
+            "action": value_text(event if verb is None else verb), "cls": cls, "outcome": outcome, "hint": hint,
+        })
     return {"rows": rows}
 
 

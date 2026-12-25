@@ -4,8 +4,8 @@ Pages, each read in one worker of the pages' bound, each block failing on its ow
 
 - `GET /sources` and `GET /sources/<name>` (a plain name, else not found): one source (of `source.list`), the one named or the first with a plain name: its ingestion state (`source.status`), the finished files per stage (`source.progress`), the runs (`run.list`, for the stages that run now), the error logs (`source.error_logs`, once per profile of the source among `postgres_ingest`, `postgres_ml`, `mongo_ingest`; one too large to send is answered with the terminal command to use instead), its settings (`source.settings`, from which `graph` builds its execution graph) and the files of its folders (`source.size`, with the Overview's short time limit: its size and its dumps folder's file count), shown as a head row (its figures and states, `source_stats`, and a menu: Reconfigure…, Edit the graph…, Add classifiers…, Create indexes…, Remove the source…) and four tabs (`?tab=`: Pipeline, Files & loads, Errors, Configuration; `pipeline`, the old name of the first, is the graph; every tab is rendered, the others hidden, so each read still fails in one place only). Pipeline: the graph's steps with their states drawn from those reads (`graph_model`), and beside it the panel of one step (`chosen_step`: the one of `?step=`, else one of the profile `?run=` names, else the first that needs attention): its details, and its one button, Run with the profile's inputs folded (`run_form`), Follow the run while it runs, or Download for the files of a Hugging Face source not downloaded. Files & loads: `files_matrix` and `loads_rows`. `GET /sources/_rail`: the sizes and dots of the sources in the window's left column (`column`, drawn with every page of the window from what the login keeps) and the number of runs alive, read after the page has loaded (`read_rail`).
 - `GET /services`: the databases, set up or not, with their state (`db.status`) and the setup check's result (`db.verify`), the MCP servers and the query scheduler, and the GPU workers (`worker.list` without a ping, so nothing waits), one row each (`service_rows`) with the actions that apply to it; the inputs of an action (a start's admin password, a worker's fields, the session's database admin password) in side panels. A worker's row says "checking…" until `GET /workers/state` (a part asked once the page has loaded, on a bound of its own) pings the workers and answers each one's state: responding, with its SDP version, GPU image and the run in hand (a link when `run.list` lists it as a recorded run), or not responding and why. The outcome of `worker.add` shows the one line to run on the GPU machine with Copy, and Done back to this page. `GET /databases`, `GET /databases/<database>` (one of the three, else not found) and `GET /workers`, the pages it replaced, lead to it. The `ml` form of a source's page offers "Run on" its workers (`run.start`'s `worker`), and while a recorded run of `ml` on a worker is alive the source's classifier steps carry the worker's name.
-- `GET /runs`: `run.list`. `GET /runs/<run id>` (either form of a run id, else not found; `?offset=` where a view starts): the run's facts, a cancel form while it is alive, and the output view.
-- `GET /system`: the broker's `hello`, the newest 200 lines of the audit log, the table of actions (`?tab=`: Broker and verbs, Audit log).
+- `GET /runs`: `run.list` (`runs_rows`). `GET /runs/<run id>` (either form of a run id, else not found; `?offset=` where a view starts): the run's facts, a cancel form while it is alive, and the output view.
+- `GET /system`: four tabs (`?tab=`, only the open one read and drawn): Health (whether each part of the deployment runs, `health_rows`, and in the head one sentence of it and the figures' age), Activity (the newest 200 lines of the audit log), Config files (`config_editor`) and Permissions (the table of actions by class).
 
 An action, the same for every state-changing one (the Queue's actions too when posted here, a change of auto-accept always: a job's buttons in the Queue window act at once instead, through `queue`'s `POST /queue/act` and the same thread; with what `queue` adds through its `Hooks`: how their pending action is made and shown, and the thread that runs them, which asks the broker whether the session lives before it asks the scheduler): `POST /pending` with the form (`action` names the table's entry) is checked against the table without asking the broker and kept as a pending action of the session (`work.SessionWork`), answered with a redirect to `GET /pending/<id>`, which shows the `sdp` command, every input (a secret as dots), what a destructive verb destroys, and for a step-up entry a field for the management password. `POST /pending/<id>/confirm` carries that password or nothing; the pending action is taken out of the session before anything is awaited, so two confirms at once start one call. The call runs in a thread of its own, not tied to the request, under a bound of its own (`Limits.action_workers`; a cancel under `Limits.cancel_workers`, so that it gets through while long actions run; "busy" when full), through a client WITHOUT a time limit, and writes its outcome; the confirm waits for it up to `Limits.action_wait_seconds`: a refusal that came at once is shown on the pending page (`step_up_failed` and `step_up_required` put the action back, `unauthorized` and `session_ended` end the session), anything else is a redirect to `GET /actions/<id>`, which shows "under way" (an htmx poll every 2 seconds) and then the outcome. A broker that cannot be reached is an outcome there, not a logout.
 
@@ -23,7 +23,7 @@ import anyio
 from fastapi import Request
 from fastapi.responses import PlainTextResponse, RedirectResponse, Response
 
-from social_data_pipeline.webui import actions, graph, kept, output, overview, pages, queue, words
+from social_data_pipeline.webui import actions, config_editor, graph, kept, output, overview, pages, queue, status, words
 from social_data_pipeline.webui.setup_source_change import NotUsable, checked_settings
 from social_data_pipeline.webui.calls import BUSY_GATE, SESSION_ENDING_CODES, Gate, call_broker, session_ends, why
 from social_data_pipeline.webui.work import ID_PATTERN, VIEW_ID_PATTERN, Outcome, View, new_id
@@ -55,7 +55,17 @@ AUDIT_LINES = 200
 SOURCE_TABS = ("graph", "files", "errors", "configuration")
 # The old name of the source page's first tab, still taken.
 SOURCE_TAB_ALIASES = {"pipeline": "graph"}
-SYSTEM_TABS = ("broker", "audit")
+SYSTEM_TABS = (("health", "Health"), ("activity", "Activity"), ("config", "Config files"), ("permissions", "Permissions"))
+# The classes of the table of actions on the Permissions tab: what one means.
+PERMISSIONS = (("read", "Read", "any logged-in session"), ("write", "Write", "asks to confirm, or saves with one click"), ("step_up", "Step-up", "asks for the management password again"))
+# The states of a run on the Runs page: the kit's `.st` class, the words, and what they mean where the words alone do not say it; a finished run's depend on its exit code (`runs_rows`).
+RUN_STATES = {
+    "starting": ("run", "starting", None), "running": ("run", "running", None), "cancelled": ("", "cancelled", None),
+    "detached": ("wait", "detached", "It still runs, but what started it is gone: its end will not be recorded."),
+    "lost": ("wait", "lost", "It does not run any more, and its end was not recorded."),
+    "unknown": ("wait", "unknown", "Docker cannot be asked whether it still runs."),
+    "unreadable": ("wait", "unreadable", "Its record cannot be read."),
+}
 # A graph step's state: its icon and word (`graph_model`).
 STEP_STATES = {"done": ("✓", "done"), "run": ("▶", "running"), "fail": ("✕", "failed"), "queued": ("…", "waiting"), "idle": ("○", "not run")}
 # The Management page each action belongs to.
@@ -449,7 +459,8 @@ def install(api, ctx, queue_hooks):
     @api.get("/runs")
     async def runs_page(request: Request):
         def build(session, answers):
-            return {"block": pages.build(answers, {"runs": pages.runs_block})["runs"]}
+            block = pages.build(answers, {"runs": pages.runs_block})["runs"]
+            return {"block": block, "rows": runs_rows(block["rows"], time.time()) if block["ok"] else []}
 
         return await page(request, "runs", "Runs", "runs.html", plan_of(("runs", "run.list", {})), build)
 
@@ -518,13 +529,38 @@ def install(api, ctx, queue_hooks):
 
     @api.get("/system")
     async def system_page(request: Request):
-        def build(session, answers):
-            blocks = pages.build(answers, {"hello": pages.hello_block, "audit": pages.audit_block})
-            table = [{"name": action.name, "cls": action.cls, "title": action.title, "form": action.form} for action in actions.TABLE.values()]
-            tab = request.query_params.get("tab")
-            return {"hello": blocks["hello"], "audit": blocks["audit"], "table": table, "tab": tab if tab in SYSTEM_TABS else SYSTEM_TABS[0]}
+        """The open tab, which alone is read, so that no other tab waits for the reads of Health. On Health the workers are pinged only on Refresh; otherwise their state is the last one the login keeps. The scheduler and the chat's sandbox are asked as the top bar asks them (`status.read`), once the broker has confirmed the session."""
+        tab = request.query_params.get("tab")
+        tab = tab if tab in dict(SYSTEM_TABS) else SYSTEM_TABS[0][0]
+        chosen = request.query_params.get("file")
+        _, session = ctx.current(request)
 
-        return await page(request, "system", "System", "system.html", plan_of(("hello", "hello", {}), ("audit", "audit.list", {"limit": AUDIT_LINES})), build)
+        def health_plan(ask):
+            ping = kept.wants_fresh(request) or session.kept.find(("worker.list", ("ping", True)))[0] is not None
+            answers = plan_of(("hello", "hello", {}), ("runs", "run.list", {}), ("databases", "db.status", {}), ("verify", "db.verify", {}), ("workers", "worker.list", {"ping": ping}))(ask)
+            if _first_ending(answers) is not None:
+                return answers
+            services = status.read(lambda: queue.broker_session_error(ctx, session, timeout=status.STATUS_SECONDS), ctx.scheduler, ctx.assistant)
+            if isinstance(services, status.SessionEnded):
+                return {"services": ("error", services.error)}
+            answers["services"] = ("ok", services)
+            if services["sandbox"]["dot"] == "ok":
+                answers["chat"] = ask("chat.settings")
+            return answers
+
+        def health(answers):
+            blocks = pages.build(answers, {"hello": pages.hello_block, "runs": pages.runs_block, "databases": pages.databases_status_block, "verify": pages.databases_verify_block, "workers": pages.workers_block})
+            rows = health_rows(blocks, answers["services"][1], pages.claude_code_model(*answers["chat"]) if "chat" in answers else None)
+            return {"rows": rows, "attention": sum(row["cls"] in ("wait", "bad") for row in rows)}
+
+        # Per tab: its reads, and what it shows of their answers.
+        plan, shown = {
+            "health": (health_plan, health),
+            "activity": (plan_of(("audit", "audit.list", {"limit": AUDIT_LINES})), lambda answers: {"audit": pages.build(answers, {"audit": pages.audit_block})["audit"], "audit_lines": AUDIT_LINES}),
+            "config": (lambda ask: config_editor.read(ask, chosen), lambda answers: config_editor.page_model(answers, chosen)),
+            "permissions": (plan_of(), lambda answers: {"classes": [{"label": label, "says": says, "actions": [action for action in actions.TABLE.values() if action.cls == cls]} for cls, label, says in PERMISSIONS]}),
+        }[tab]
+        return await page(request, "system", "System", "system.html", plan, lambda session, answers: {"tab": tab, "tabs": SYSTEM_TABS, **shown(answers)}, keeps="all" if tab == "health" else None)
 
     # ── actions ──
 
@@ -912,6 +948,142 @@ def read_rail(session_error, ask, rows_only=False, clock=time.monotonic):
                     return overview.LiveSessionEnded(read[verb][1])
             add_figures(row, read.get("source.status"), read.get("source.size"))
     return {"rows": rows, "running": None if alive is None else len(alive)}
+
+
+def lasted(seconds):
+    """How long a run lasted, in words: "45 s", "38 min", "2 h 04 min", "1 d 3 h"."""
+    seconds = max(0, int(seconds))
+    if seconds < 60:
+        return f"{seconds} s"
+    minutes, hours, days = seconds // 60, seconds // 3600, seconds // 86400
+    return f"{days} d {hours % 24} h" if days else f"{hours} h {minutes % 60:02d} min" if hours else f"{minutes} min"
+
+
+def runs_rows(rows, now):
+    """The rows of the Runs page from those of `pages.runs_block`, each with `cls`, `word` and `hint` (its state: RUN_STATES, or a finished run's by its exit code), `lasted` (from its start to its end, or to `now` while it runs; None when that is not known), `what` (the profile, or a task's label without the source it ends with) and `joint` (what stands between that and the source)."""
+    made = []
+    for row in rows:
+        code = None if row["exit_code"] == "-" else row["exit_code"]
+        if row["state"] == "finished":
+            cls, word, hint = ("ok", "finished", None) if code == "0" else ("", "finished", "Its exit code was not recorded.") if code is None else ("bad", f"failed \u00b7 exit {code}", None)
+        else:
+            cls, word, hint = RUN_STATES.get(row["state"], ("", row["state"], None))
+            if code is not None:
+                word += f" \u00b7 exit {code}"
+        start, end = kept._seconds(row["started"]), kept._seconds(row["ended"])
+        if end is None and row["alive"] and row["state"] != "unknown":
+            end = now
+        what, joint = row["profile"] if row["label"] is None else row["label"], " on "
+        if row["label"] is not None and row["source"] != "-" and what.endswith(row["source"]):
+            what, joint = what[:-len(row["source"])], ""
+        made.append(dict(row, cls=cls, word=word, hint=hint, lasted=None if start is None or end is None else lasted(end - start), what=what, joint=joint))
+    return made
+
+
+def _part(cls, state, name, details, link=None, errors=None):
+    """A row of the Health tab: the state (a class of the kit's `.st` and its words), the part, the details (joined to one line), the page where it is managed ((address, its name) or None) and the end of a failed command's error output."""
+    return {"cls": cls, "state": state, "name": name, "details": " \u00b7 ".join(detail for detail in details if detail), "link": link, "errors": errors}
+
+
+def _not_read(name, block, link=None):
+    return _part("bad", "not read", name, [block["sentence"]], link, block["errors"])
+
+
+def health_rows(blocks, services, claude):
+    """The rows of the System page's Health tab, one per part of the deployment (`_part`), from the blocks `hello`, `runs`, `databases` (`db.status`), `verify` and `workers`, the indicators of `status.read` and Claude Code's model (`pages.claude_code_model`, None when it was not asked). A failed read is a row of its own and leaves the others. A part that is not set up, or that nobody asked, is neutral; one that is stopped, has findings, runs another version, does not answer or could not be read needs attention (`wait` or `bad`)."""
+    hello, runs, databases, verify, workers = (blocks[key] for key in ("hello", "runs", "databases", "verify", "workers"))
+    results = verify["results"] if verify["ok"] else {}
+    rows = []
+
+    def found(key):
+        count = len(results[key]["findings"]) if key in results else 0
+        return _plural(count, "finding") if count else None
+
+    def service(running, key):
+        """The state of a service that `db.status` and `db.verify` tell of: stopped first, then its findings."""
+        return ("wait", "stopped") if not running else ("wait", found(key)) if found(key) else ("ok", "running")
+
+    if hello["ok"]:
+        password = {"yes": "management password set", "no": "no management password set"}.get(hello["password_set"], "management password: " + hello["password_set"])
+        rows.append(_part("ok" if hello["password_set"] == "yes" else "wait", "answering", "Broker", ["on this host", "private socket, no network port", "protocol " + hello["protocol"], password]))
+    else:
+        rows.append(_not_read("Broker", hello))
+
+    if not runs["ok"]:
+        rows.append(_not_read("Docker", runs))
+    elif runs["docker_available"]:
+        rows.append(_part("ok", "can be asked", "Docker", ["runs started in a terminal are listed"]))
+    else:
+        rows.append(_part("bad", "cannot be asked", "Docker", ["runs started in a terminal are not listed, and what still runs may not be known"]))
+
+    queue_link = ("/queue", "Queue")
+    pill, jobs, pending = services["scheduler"], databases["jobs"] if databases["ok"] else None, services["pending"]
+    port = f"port {jobs['port']}" if jobs else None
+    if pill["dot"] == "ok":
+        waits = "no query waits for approval" if not pending else "1 query waits for approval" if pending == 1 else f"{pending} queries wait for approval"
+        rows.append(_part("wait" if found("jobs") else "ok", found("jobs") or "running", "Query scheduler", [port, waits], queue_link))
+    elif jobs and not jobs["running"]:
+        rows.append(_part("wait", "stopped", "Query scheduler", [port, found("jobs")], queue_link))
+    elif pill["dot"]:
+        rows.append(_part("bad", "not answering", "Query scheduler", [port, pill["title"].removeprefix("The scheduler did not answer: ")], queue_link))
+    elif pill["title"] == status.NOT_ASKED:
+        rows.append(_part("", "not asked", "Query scheduler", [port, "the broker did not confirm the session"], queue_link))
+    elif jobs:
+        rows.append(_part(*service(True, "jobs"), "Query scheduler", [port, "the Queue window has no way to it: restart the web UI"], queue_link))
+    else:
+        rows.append(_part("", "not set up", "Query scheduler", ["no queue for queries"], queue_link))
+
+    pill = services["sandbox"]
+    if pill["dot"] == "ok":
+        if claude is None or claude["failure"] or claude["problem"]:
+            version = ["the installed Claude Code version could not be read"] if claude else []
+        else:
+            version = [f"Claude Code {claude['installed']} installed", f"tested with {claude['tested']}"] if claude["installed"] else ["no Claude Code version installed"]
+        rows.append(_part("ok", "answering", "Chat sandbox", version))
+    elif pill["dot"]:
+        rows.append(_part("bad", "not answering", "Chat sandbox", [pill["title"].removeprefix("The sandbox did not answer: ")]))
+    elif pill["title"] == status.NOT_ASKED:
+        rows.append(_part("", "not asked", "Chat sandbox", ["the broker did not confirm the session"]))
+    else:
+        rows.append(_part("", "not set up", "Chat sandbox", ["no chat for the web UI"]))
+
+    if not databases["ok"]:
+        rows.append(_not_read("Databases and MCP servers", databases, ("/databases", "Databases")))
+    else:
+        for row in databases["rows"]:
+            cls, state = service(row["running"], row["name"])
+            ports = ("ports " if len(row["ports"]) > 1 else "port ") + ", ".join(row["ports"])
+            details = [None if state in ("running", "stopped") else "running", ports, "authentication " + ("on" if row["admin_user"] is not None else "off")]
+            details.append(found(row["name"]) if state == "stopped" else "no findings" if row["name"] in results and state == "running" else None)
+            rows.append(_part(cls, state, row["title"], details, ("/databases/" + row["db"] if row["db"] else "/databases", "Databases")))
+    if not verify["ok"]:
+        rows.append(_not_read("Setup check", verify, ("/databases?tab=verify", "Databases")))
+    if databases["ok"]:
+        servers, link = databases["mcp"], ("/databases?tab=mcp", "Databases")
+        up = sum(server["running"] for server in servers)
+        listed = [f"{server['name']} {server['port']}" + ("" if server["running"] else " (stopped)") for server in servers] + (["read-only"] if all(server["read_only"] for server in servers) else [])
+        if not servers:
+            rows.append(_part(*(("wait", found("mcp")) if found("mcp") else ("", "not set up")), "MCP servers", ["no assistant reads the databases through one"], link))
+        elif up == len(servers):
+            rows.append(_part("wait" if found("mcp") else "ok", found("mcp") or f"{up} running", "MCP servers", listed, link))
+        else:
+            rows.append(_part("wait", f"{up} of {len(servers)} running" if up else "stopped", "MCP servers", [*listed, found("mcp")], link))
+
+    link = ("/workers", "Workers")
+    if not workers["ok"]:
+        rows.append(_not_read("GPU workers", workers, link))
+        return rows
+    on = {row["raw_id"]: f"runs {row['profile']} on {row['source']}" for row in runs["rows"] if row["raw_id"] and row["label"] is None} if runs["ok"] else {}
+    for worker in workers["rows"]:
+        name, gpus = "GPU worker " + worker["name"], f"GPUs {worker['gpus']}" if worker["gpus"] else None
+        if worker["state"] == "unasked":
+            rows.append(_part("", "not checked", name, [gpus], link))
+        elif worker["state"] == "silent":
+            rows.append(_part("bad", "not responding", name, [worker["problem"], gpus], link))
+        else:
+            version = f"SDP {worker['version']}, this deployment {workers['sdp_version']}: run the same on both" if worker["version_differs"] else f"SDP {worker['version']}, the same as here"
+            rows.append(_part("wait" if worker["version_differs"] else "ok", "other version" if worker["version_differs"] else "responding", name, [version, gpus, on.get(worker["run_id"], "has a run in hand") if worker["run"] else None], link))
+    return rows
 
 
 def _graph_block(result, name):

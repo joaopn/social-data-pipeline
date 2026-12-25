@@ -1,66 +1,80 @@
-{#- The System tab, as the mock-up draws it: the chip tabs "Broker and verbs" and "Audit log" as links `?tab=` (both rendered, the other hidden). The first: what the web UI may ask the broker, by class, the table of every entry, and the broker's greeting; the second: the newest lines of the audit log. -#}
+{#- The System page: four tabs as page loads (`?tab=`), of which only the open one (`tab`) is read and drawn: Health, a row per part of the deployment (`rows`, `management.health_rows`), and in the head whether everything runs (`attention`, how many rows need attention) and the figures' age; Activity, the newest lines of the audit log (`audit`, `pages.audit_block`); Config files, the files under config/ by group (`files`, the open one `chosen`) and the editor of the open one (`_config_editor.html`); Permissions, what the web UI may ask, by class (`classes`). -#}
 {% extends "frame.html" %}
 {% block shell %}
-<main class="main">
-<div class="row wrap">
-  <h1>System</h1>
-  <nav class="subtabs tabs-h" aria-label="System">
-    {%- for key, label in (("broker", "Broker and verbs"), ("audit", "Audit log")) %}
-    <a class="chipbtn{{ ' on' if key == tab else '' }}" href="/system?tab={{ key }}"{% if key == tab %} aria-current="page"{% endif %}>{{ label }}</a>
+<main class="main sys">
+<div class="head"><h1>System</h1>
+  {%- if tab == "health" %}
+  {%- if attention %}<span class="st wait"><i></i>{{ attention }} thing{{ " needs" if attention == 1 else "s need" }} attention.</span>{% else %}<span class="st ok"><i></i>Everything runs.</span>{% endif %}
+  {%- include "_stamp.html" %}
+  {%- endif %}</div>
+<nav class="tabs" aria-label="System">
+  {%- for key, label in tabs %}
+  <a class="tab{{ ' on' if key == tab }}" href="/system?tab={{ key }}"{% if key == tab %} aria-current="page"{% endif %}>{{ label }}</a>
+  {%- endfor %}
+</nav>
+
+{%- if tab == "health" %}
+<table class="tbl health">
+  <thead><tr><th scope="col">State</th><th scope="col">Part</th><th scope="col">Details</th><th scope="col"></th></tr></thead>
+  <tbody>
+    {%- for row in rows %}
+    <tr><td><span class="st{{ ' ' ~ row.cls if row.cls }}"><i></i>{{ row.state }}</span></td><td><b>{{ row.name }}</b></td><td class="ink2">{{ row.details }}{% if row.errors %}<pre class="output">{{ row.errors }}</pre>{% endif %}</td><td class="act">{% if row.link %}<a class="btn ghost sm" href="{{ row.link[0] }}">{{ row.link[1] }}</a>{% endif %}</td></tr>
     {%- endfor %}
-  </nav>
+  </tbody>
+</table>
+
+{%- elif tab == "activity" %}
+<p class="muted">What was done through the web UI and the broker, newest first, at most {{ audit_lines }} lines. In a terminal: <code>python sdp.py broker audit</code></p>
+{%- with block = audit %}
+{%- if not block.ok %}
+{%- include "_failure.html" %}
+{%- elif not block.rows %}
+<p class="muted">Nothing was done yet.</p>
+{%- else %}
+<table class="tbl dense activity">
+  <thead><tr><th scope="col">When</th><th scope="col">What</th><th scope="col">Action</th><th scope="col">Outcome</th></tr></thead>
+  <tbody>
+    {%- for row in block.rows %}
+    {%- set when = row.time | ago %}
+    <tr><td class="muted"{% if when.title %} title="{{ when.title }}"{% endif %}>{{ "–" if when.text == "-" else when.text }}</td><td>{{ row.what }}{% if row.subject %} · <b>{{ row.subject }}</b>{% endif %}{% if row.session %} <span class="muted small">· session {{ row.session }}</span>{% endif %}</td><td class="mono muted">{{ "–" if row.action == "-" else row.action }}</td><td>{% if row.outcome == "-" %}<span class="muted">–</span>{% else %}<span class="st{{ ' ' ~ row.cls if row.cls }}"{% if row.hint %} title="{{ row.hint }}"{% endif %}><i></i>{{ row.outcome }}</span>{% endif %}</td></tr>
+    {%- endfor %}
+  </tbody>
+</table>
+{%- endif %}
+{%- endwith %}
+
+{%- elif tab == "config" %}
+<div class="cfgwin">
+<nav class="cfg-files" aria-label="Configuration files">
+  {%- if files.failure %}
+  <p class="notice notice-bad">{{ files.failure }}</p>
+  {%- elif not files.groups %}
+  <p class="muted small">There is no configuration file.</p>
+  {%- endif %}
+  {%- for group in files.groups %}
+  <h5 class="cfg-group">{{ group.title }}</h5>
+  {%- for row in group.files %}
+  <a class="cfg-row{{ ' on' if row.name == chosen else '' }}" href="{{ row.href }}" title="{{ row.name }}"{% if row.name == chosen %} aria-current="page"{% endif %}>{{ row.label }}</a>
+  {%- endfor %}
+  {%- endfor %}
+</nav>
+{% include "_config_editor.html" %}
 </div>
 
-<div class="mt-l"{% if tab != "broker" %} hidden{% endif %}>
-  <p class="muted small">This window cannot touch Docker. Each action is one named entry sent to the broker, which is the only part that can, and each verb is one <code>sdp</code> command. A read changes nothing; a write needs a confirmation; a step-up needs the confirmation and the management password again.</p>
-  <div class="cards syscards mt">
-    {%- for cls, label, tag, says in (("read", "Read", "read", "any logged-in session"), ("write", "Write", "write", "confirm page"), ("step_up", "Step-up", "step", "password again, every time")) %}
-    <div class="card"><div class="row"><h3>{{ label }}</h3><span class="tag {{ tag }}">{{ says }}</span></div><p class="mono small ink2 mt">{{ table | selectattr("cls", "equalto", cls) | map(attribute="name") | join(" · ") }}</p></div>
-    {%- endfor %}
-  </div>
-  <dl class="kv mt-l">
-    {%- with block = hello %}
-    {%- if not block.ok %}
-    <dt>Broker</dt><dd>{% include "_failure.html" %}</dd>
-    {%- else %}
-    <dt>Broker</dt><dd class="row"><span class="dot ok"></span>answered · on the host · private socket · no network port</dd>
-    <dt>Protocol</dt><dd>{{ block.protocol }}</dd>
-    <dt>Management password set</dt><dd>{{ block.password_set }}</dd>
-    {%- endif %}
-    {%- endwith %}
-  </dl>
-
-  <section class="mt-l" aria-labelledby="table-title">
-    <h2 id="table-title">What the web UI may ask the broker</h2>
-    <table class="t mt">
-      <thead><tr><th scope="col">Name</th><th scope="col">Class</th><th scope="col">What it does</th><th scope="col">Terminal command</th></tr></thead>
-      <tbody>
-        {%- for entry in table %}
-        <tr><td><code>{{ entry.name }}</code></td><td>{{ entry.cls }}</td><td>{{ entry.title }}</td><td><code>{{ entry.form }}</code></td></tr>
-        {%- endfor %}
-      </tbody>
-    </table>
-  </section>
-</div>
-
-<div class="mt-l"{% if tab != "audit" %} hidden{% endif %}>
-  <p class="muted small">Newest first, at most 200 lines. <code>python sdp.py broker audit</code></p>
-  {%- with block = audit %}
-  {%- if not block.ok %}
-  {%- include "_failure.html" %}
-  {%- elif not block.rows %}
-  <p class="muted mt">The audit log has no lines.</p>
-  {%- else %}
-  <table class="t mt">
-    <thead><tr><th scope="col">When</th><th scope="col">Session</th><th scope="col">Event</th><th scope="col">Verb</th><th scope="col">Outcome</th></tr></thead>
+{%- else %}
+<p class="ink2 narrow">The web UI cannot touch Docker. Each action is one named request to the broker on this host, the only part that can, and each is one <code>sdp</code> command. The broker listens on a private socket and on no network port.</p>
+{%- for class in classes %}
+<details class="more"><summary>{{ class.label }} <span class="muted">· {{ class.actions | length }} actions · {{ class.says }}</span></summary>
+  <table class="tbl dense mt">
+    <thead><tr><th scope="col">Action</th><th scope="col">What it does</th><th scope="col">Terminal command</th></tr></thead>
     <tbody>
-      {%- for row in block.rows %}
-      <tr><td>{{ row.time }}</td><td>{{ row.session }}</td><td>{{ row.event }}</td><td>{{ row.verb }}</td><td>{{ row.outcome }}</td></tr>
+      {%- for action in class.actions %}
+      <tr><td class="mono">{{ action.name }}</td><td>{{ action.title }}</td><td class="mono muted">{{ action.form }}</td></tr>
       {%- endfor %}
     </tbody>
   </table>
-  {%- endif %}
-  {%- endwith %}
-</div>
+</details>
+{%- endfor %}
+{%- endif %}
 </main>
 {% endblock %}

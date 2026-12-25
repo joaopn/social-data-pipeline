@@ -108,7 +108,7 @@ def test_hostile_text_is_escaped_everywhere_and_never_an_attribute(client, broke
     outcome_page = client.get(confirm(client, pending_path(choose(client, "db.stop", token)), token).headers["location"]).text
     page_of_run = client.get(f"/runs/{RUN_ID}").text
     view = re.search(r'hx-get="([^"]+)" hx-trigger="load"', page_of_run).group(1)
-    pages = {route: client.get(route).text for route in ("/sources", "/sources/demo", "/services", "/runs", "/system")}
+    pages = {route: client.get(route).text for route in ("/sources", "/sources/demo", "/services", "/runs", "/system", "/system?tab=activity")}
     pages[f"/runs/{RUN_ID}"] = page_of_run
     pages["output"] = client.get(html.unescape(view), headers=HX).text
     pages["outcome"] = outcome_page
@@ -125,9 +125,9 @@ def test_hostile_text_is_escaped_everywhere_and_never_an_attribute(client, broke
         assert [value for name, value in attributes(page) if name == "href" and value.startswith(("/sources/", "/runs/r", "/runs/l"))] == [value for name, value in attributes(page) if name == "href" and re.fullmatch(r"/sources/demo(\?fresh=1|\?tab=[a-z]+(&step=[a-z_]+)?(&run=[a-z_]+#run)?)?|/runs/(r[0-9]{8}T[0-9]{6}-[0-9a-f]{6}|live-[0-9a-f]{12})", value)], route
     assert pages["/sources"].count(ESCAPED_MARK) >= 2
     assert pages["/sources/demo"].count("&lt;script&gt;") >= 15
-    assert pages["/system"].count(ESCAPED_MARK) >= 5
+    assert pages["/system"].count(ESCAPED_MARK) >= 4 and pages["/system?tab=activity"].count(ESCAPED_MARK) >= 5
     assert pages["output"].count(ESCAPED_MARK) == 1 and pages["outcome"].count(ESCAPED_MARK) == 2
-    assert 'href="/sources/demo"' in pages["/sources"] and '<a href="/runs/live-0123456789ab">' in pages["/runs"]
+    assert 'href="/sources/demo"' in pages["/sources"] and 'href="/runs/live-0123456789ab"' in pages["/runs"]
     forms = re.findall(r'<input type="hidden" name="db" value="([^"]*)">', pages["/services"])
     assert forms == ["postgres", "postgres"]
 
@@ -163,7 +163,7 @@ def test_no_get_or_head_asks_the_broker_for_anything_but_reads_and_no_head_chang
     live_view = html.unescape(re.search(r'hx-get="([^"]+)" hx-trigger="load"', main_html(client.get("/runs/live-0123456789ab").text)).group(1))
     broker.calls.clear()
     broker.requests.clear()
-    routes = [view, live_view, "/", "/overview", "/sources", "/sources/demo", "/services", "/databases", "/databases/postgres", "/workers", "/runs", f"/runs/{RUN_ID}", f"/runs/{RUN_ID}?offset=5", "/runs/live-0123456789ab", "/system", pending, outcome, "/login", "/healthz", "/static/app.css"]
+    routes = [view, live_view, "/", "/overview", "/sources", "/sources/demo", "/services", "/databases", "/databases/postgres", "/workers", "/runs", f"/runs/{RUN_ID}", f"/runs/{RUN_ID}?offset=5", "/runs/live-0123456789ab", "/system", "/system?tab=activity", "/system?tab=permissions", pending, outcome, "/login", "/healthz", "/static/app.css"]
     before = state_of(app, client)
     for route in routes:
         for headers in ({}, HX):
@@ -226,18 +226,6 @@ def test_each_read_of_the_services_page_fails_on_its_own(client, broker, verb, k
     failing(verb, broker)
     response = client.get("/services")
     assert response.status_code == 200 and response.text.count(TIMEOUT) == 1
-    for text in kept:
-        assert text in response.text, text
-
-
-@pytest.mark.parametrize("verb, kept", [("hello", ["made-up-audit-verb"]), ("audit.list", ["Protocol"])])
-def test_each_read_of_the_system_page_fails_on_its_own(client, broker, verb, kept):
-    """Bug class: an audit log that cannot be read hiding the broker's greeting, or the reverse; the table of actions lost with either."""
-    broker.answers["audit.list"] = {"data": [{"n": 1, "t": "2026-11-21T10:00:00Z", "session": 1, "event": "call_accepted", "verb": "made-up-audit-verb", "fields": {}, "db_password_from": "none"}]}
-    failing(verb, broker)
-    response = client.get("/system")
-    assert response.status_code == 200 and response.text.count(TIMEOUT) == 1
-    assert "<code>db.reset</code></td><td>step_up</td>" in response.text
     for text in kept:
         assert text in response.text, text
 
@@ -341,8 +329,8 @@ def test_every_management_page_has_the_left_column_with_its_row_marked(client):
     """Bug class: a page of the Management window without the column (no way out of it), with the old tab bar still above it, or with another page's row marked; the Queue window losing its tab bar with it."""
     token = form_token(client)
     pages = {"/overview": "/overview", "/sources": "/sources/demo", "/sources/demo": "/sources/demo", "/add-source": "/add-source"}
-    pages.update({path: path for path in ("/services", "/runs", "/system", "/config")})
-    pages.update({"/databases/postgres": "/services", "/workers": "/services", f"/runs/{RUN_ID}": "/runs", "/databases/setup?new=1": "/services", "/setup/mcp": "/services", "/indexes": "/services"})
+    pages.update({path: path for path in ("/services", "/runs", "/system")})
+    pages.update({"/config": "/system", "/databases/postgres": "/services", "/workers": "/services", f"/runs/{RUN_ID}": "/runs", "/databases/setup?new=1": "/services", "/setup/mcp": "/services", "/indexes": "/services"})
     pages[pending_path(choose(client, "db.stop", token))] = "/services"
     pages[pending_path(choose(client, "worker.remove", token, name="gpu-01"))] = "/services"
     run = pending_path(choose(client, "run.start", token, profile="parse", source="demo"))
@@ -364,8 +352,8 @@ def test_the_left_column_is_drawn_from_what_the_login_keeps(client, broker):
     client.get("/overview")
     client.get("/sources/_rail", headers=HX)
     broker.calls.clear()
-    column, _ = marked(client.get("/system").text)
-    assert broker.verbs_called() == ["audit.list"]
+    column, _ = marked(client.get("/add-source").text)
+    assert not {"source.list", "source.status", "source.size", "run.list"} & set(broker.verbs_called())
     for name, dot in (("demo", '<span class="dot bad" id="rd-{}" title="failed loads">'), ("live", '<span class="dot run" id="rd-{}" title="running">')):
         key = overview.cell_key(name)
         assert dot.format(key) in column and re.search(f'id="rs-{key}" title="[^"]*">1.4 GB</span>', column), name
@@ -375,7 +363,7 @@ def test_the_left_column_is_drawn_from_what_the_login_keeps(client, broker):
 def test_the_column_part_brings_the_rows_and_the_runs_when_the_page_had_none(client, broker):
     """Bug class: a column that stays without its sources on the first page of a login (and after every action, which empties what is kept), the open source's row not marked in it, or the number of runs missing."""
     broker.answers["run.list"] = run_list(a_run())
-    column, _ = marked(client.get("/system").text)
+    column, _ = marked(client.get("/add-source").text)
     assert "/sources/demo" not in column and 'hx-get="/sources/_rail?rows=1"' in column and '<span id="side-runs"></span>' in column
     part = client.get("/sources/_rail?rows=1&open=demo", headers=HX).text
     assert '<a class="srow on" href="/sources/demo" aria-current="page"><span class="dot run"' in part and 'hx-get="/sources/_rail" hx-trigger="load"' in part
@@ -461,20 +449,21 @@ def test_the_run_page_shows_the_facts_and_a_cancel_form_only_while_alive(client,
 
 def test_the_runs_and_system_pages_list_what_the_broker_says(client, broker):
     """Bug class: runs of one kind left out (terminal runs, ended ones), the audit view in the wrong order, a refused call's verb or outcome left out, or the table of actions not the one the pages use."""
-    broker.answers["run.list"] = run_list(a_run(), a_run(id="live-0123456789ab", kind="terminal", started_by=None), a_run(id="r20261121T091500-aaaaaa", state="cancelled", ended="2026-11-21T09:20:00Z", exit_code=130))
+    broker.answers["run.list"] = run_list(a_run(), a_run(id="live-0123456789ab", kind="terminal", started_by=None), a_run(id="r20261121T091500-aaaaaa", state="cancelled", started="2026-11-21T09:15:00Z", ended="2026-11-21T09:20:00Z", exit_code=130))
     page = client.get("/runs").text
-    assert page.index(RUN_ID) < page.index("live-0123456789ab") < page.index("r20261121T091500-aaaaaa") and "130" in page and "2026-11-21T09:20:00Z" in page
+    assert page.index(RUN_ID) < page.index("live-0123456789ab") < page.index("r20261121T091500-aaaaaa") and "cancelled \u00b7 exit 130" in page and 'title="Ended 2026-11-21 09:20:00 UTC">5 min</td>' in page
     broker.answers["audit.list"] = {"data": [
         {"n": 1, "t": "2026-11-21T10:00:00Z", "session": 1, "event": "login"},
         {"n": 2, "t": "2026-11-21T10:01:00Z", "session": 1, "event": "call_refused", "verb": "db.reset", "code": "run_active", "field": None},
         {"n": 3, "t": "2026-11-21T10:02:00Z", "session": 1, "event": "call_ended", "verb": "db.stop", "fields": {}, "db_password_from": "none", "outcome": "exited", "exit_code": 0},
     ]}
-    page = client.get("/system").text
-    assert page.index("call_ended") < page.index("call_refused") < page.index("<td>login</td>")
-    assert "<td>db.reset</td><td>run_active</td>" in page and "exited, exit code 0" in page
-    assert [request["fields"] for request in broker.requests if request["verb"] == "audit.list"] == [{"limit": 200}]
-    for action in actions.TABLE.values():
-        assert f"<td><code>{action.name}</code></td><td>{action.cls}</td>" in page
+    page = main_html(client.get("/system?tab=activity").text)
+    assert page.index("Stop database services") < page.index("Reset a database") < page.index("Logged in")
+    assert all(text in page for text in (">db.reset</td>", "refused \u00b7 run_active", ">db.stop</td>", "</i>done</span>", "session 1", 'title="2026-11-21 10:02:00 UTC"'))
+    assert [request["fields"] for request in broker.requests if request["verb"] == "audit.list"][-1] == {"limit": 200}
+    groups = main_html(client.get("/system?tab=permissions").text).split('<details class="more">')[1:]
+    for cls, group in zip(("read", "write", "step_up"), groups, strict=True):
+        assert re.findall(r'<tr><td class="mono">([^<]+)</td>', group) == [action.name for action in actions.TABLE.values() if action.cls == cls]
 
 
 def test_a_task_shows_its_label_on_the_runs_page_its_page_and_the_overview(client, broker):
@@ -486,7 +475,7 @@ def test_a_task_shows_its_label_on_the_runs_page_its_page_and_the_overview(clien
     run_page = client.get(f"/runs/{RUN_ID}").text
     overview = client.get("/overview").text
 
-    assert "<td>download \u00b7 demo</td>" in runs_page and '<td class="mono">lingua</td>' in runs_page
+    assert '<b class="mono">download \u00b7 </b><a href="/sources/demo">demo</a>' in runs_page and '<b class="mono">lingua</b> on <a href="/sources/demo">demo</a>' in runs_page
     assert '<h1 id="facts-title">download \u00b7 demo</h1>' in run_page and "python sdp.py run" not in run_page
     assert '<dd class="mono">source.download</dd>' in run_page and 'name="action" value="run.cancel"' in run_page and "data_type=posts" in run_page
     assert "<b>download \u00b7 demo</b>" in overview and '<b class="mono">lingua</b> on <a href="/sources/demo">demo</a>' in overview
@@ -496,7 +485,7 @@ def test_a_task_shows_its_label_on_the_runs_page_its_page_and_the_overview(clien
 def test_the_navigation_links_every_management_page(client):
     """Bug class: a Management page that cannot be reached from the frame, or one still marked as coming later."""
     page = client.get("/overview").text
-    for address in ("/overview", "/sources/demo", "/services", "/runs", "/system", "/config"):
+    for address in ("/overview", "/sources/demo", "/services", "/runs", "/system"):
         assert f'href="{address}"' in page
     assert "next update" not in page and "next update" not in client.get("/runs").text
 

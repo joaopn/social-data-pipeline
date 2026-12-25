@@ -1,4 +1,4 @@
-"""Tests for the Management window's Config tab (`webui/config_editor.py`: `GET /config`, `POST /config/save`, the table entries `config.list`, `config.show` and `config.set`).
+"""Tests for the System page's tab Config files (`webui/config_editor.py`: `GET /system?tab=config`, `POST /config/save`, the table entries `config.list`, `config.show` and `config.set`).
 
 The contracts pinned here, each test naming the bug class it catches:
 
@@ -32,8 +32,8 @@ def client(make_app, make_client):
 
 
 def rail(page):
-    found = re.search(r'<aside class="rail" aria-label="Configuration files">(.*?)</aside>', page, re.DOTALL)
-    assert found, "no rail of configuration files"
+    found = re.search(r'<nav class="cfg-files" aria-label="Configuration files">(.*?)</nav>', page, re.DOTALL)
+    assert found, "no list of configuration files"
     return found.group(1)
 
 
@@ -52,10 +52,10 @@ def test_the_list_is_the_real_getters_answer_grouped(client, broker, tmp_path, m
     assert reply["ok"] is True
     broker.answers["config.list"] = reply["result"]
 
-    page = client.get("/config")
+    page = client.get("/system?tab=config")
 
     assert page.status_code == 200
-    shown = re.findall(r'<h5 class="cfg-group">([^<]*)</h5>|href="/config\?file=([^"]*)"', rail(page.text))
+    shown = re.findall(r'<h5 class="cfg-group">([^<]*)</h5>|href="/system\?tab=config&amp;file=([^"]*)"', rail(page.text))
     assert shown == [
         ("hf", ""), ("", "sources/hf/parse.yaml"),
         ("reddit", ""), ("", "sources/reddit/lingua.yaml"), ("", "sources/reddit/ml.yaml"),
@@ -64,7 +64,7 @@ def test_the_list_is_the_real_getters_answer_grouped(client, broker, tmp_path, m
         ("Shipped defaults", ""), ("", "ml/gpu_classifiers.yaml"), ("", "postgres/postgresql.conf"),
     ]
     assert "Choose a file to see it." in main_html(page.text)
-    assert [request["verb"] for request in broker.requests] == ["config.list"]
+    assert [request["verb"] for request in broker.requests if request["verb"].startswith("config.")] == ["config.list"]
 
 
 def test_an_editable_file_opens_with_save_and_a_default_read_only(client, broker):
@@ -73,8 +73,8 @@ def test_an_editable_file_opens_with_save_and_a_default_read_only(client, broker
     texts = {"sources/reddit/ml.yaml": "gpu_classifiers:\n  toxic: <b>on</b>\n", "ml/gpu_classifiers.yaml": "toxic: {}\n"}
     broker.answers["config.show"] = lambda fields: {"data": {"name": fields["file"], "editable": fields["file"].startswith("sources/"), "text": texts[fields["file"]]}}
 
-    editable = main_html(client.get("/config?file=sources/reddit/ml.yaml").text)
-    shipped = main_html(client.get("/config?file=ml%2Fgpu_classifiers.yaml").text)
+    editable = main_html(client.get("/system?tab=config&file=sources/reddit/ml.yaml").text)
+    shipped = main_html(client.get("/system?tab=config&file=ml%2Fgpu_classifiers.yaml").text)
 
     assert 'hx-post="/config/save"' in editable and 'name="file" value="sources/reddit/ml.yaml"' in editable and ">Save</button>" in editable
     assert "toxic: &lt;b&gt;on&lt;/b&gt;" in editable and "<b>on</b>" not in editable and "readonly" not in editable

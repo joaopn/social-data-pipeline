@@ -1,8 +1,8 @@
-"""The Management window's Config tab: the deployment's configuration files under config/, one opened in a text box, an editable one saved with one click.
+"""The tab Config files of the Management window's System page: the deployment's configuration files under config/, one opened in a text box, an editable one saved with one click.
 
 Routes, each behind the checks of `guard` (host, origin, body, form token):
 
-- `GET /config`: the list of `config.list` on the left, grouped (one group per source, the databases' files, the scheduler's file, the shipped defaults), each a link to `/config?file=<name>`; with `file`, the text of `config.show` on the right, in a form that posts to `POST /config/save` for an editable file, in a read-only box for a shipped default. A name the table or the broker refuses is one line, never an error page.
+- `GET /config`: a redirect to the tab (`/system?tab=config`), whose reads are `read` and whose model is `page_model`, asked and drawn by `management`: the list of `config.list` on the left, grouped (one group per source, the databases' files, the scheduler's file, the shipped defaults), each a link to `/system?tab=config&file=<name>`; with `file`, the text of `config.show` on the right, in a form that posts to `POST /config/save` for an editable file, in a read-only box for a shipped default. A name the table or the broker refuses is one line, never an error page.
 - `POST /config/save`: `config.set` (a write action, no pending page: the maintainer's decision of 2026-12-14) with the posted `file` and `text` (`\\r\\n` made `\\n`); a text over `actions.CONFIG_TEXT_MAX_BYTES` is refused before anything is sent. Answers the editor part again (an htmx swap of `#config-editor`), with a line saying when the change takes effect, or the broker's reason and "Nothing was saved." with the text as posted.
 
 Every broker call runs in a worker of the pages' bound; a full bound answers with the busy line, a session the broker ended (or a broker that cannot be reached) the usual way to the login page.
@@ -11,13 +11,13 @@ Every broker call runs in a worker of the pages' bound; a full bound answers wit
 import urllib.parse
 
 from fastapi import Request
+from fastapi.responses import RedirectResponse
 
 from social_data_pipeline.webui import actions, words
 from social_data_pipeline.webui.calls import BUSY_GATE, call_broker, session_ends, why
 from social_data_pipeline.webui.overview import SHAPE_SENTENCE, ShapeError, text
 from social_data_pipeline.webui.pages import _data
 
-BUSY = "The web UI is busy with other requests: try again in a moment."
 BUSY_SAVE = "The server is busy: nothing was saved. Save again in a moment."
 NOT_LISTED = "This file is not in the list."
 NOTHING_SAVED = "Nothing was saved."
@@ -80,7 +80,7 @@ def list_model(kind, value):
         name = entry["name"]
         if not actions.is_config_file(name):
             continue
-        row = {"name": name, "label": name, "href": "/config?file=" + urllib.parse.quote(name, safe="/")}
+        row = {"name": name, "label": name, "href": "/system?tab=config&file=" + urllib.parse.quote(name, safe="/")}
         parts = name.split("/")
         if not entry["editable"]:
             shipped.append(row)
@@ -98,10 +98,10 @@ def list_model(kind, value):
 
 
 def editor(name=None, editable=False, content="", line=None, message=None, refused=False):
-    """The editor part's model: the file's `name` (None: none chosen), whether it is `editable`, its `content`, `line` (drawn instead of the file: a name refused, a failed read), `message` (the line above the box after a save) and whether it was a refusal; `note` is a shipped default's line."""
+    """The editor part's model: the file's `name` (None: none chosen), whether it is `editable`, its `content`, `line` (drawn instead of the file: a name refused, a failed read), `message` (the line above the box after a save) and whether it was a refusal; `note` is a shipped default's line, or when a save of the file takes effect."""
     note = None
-    if name is not None and not editable:
-        note = SHIPPED_YAML if name.endswith(".yaml") else SHIPPED
+    if name is not None:
+        note = saved_line(name).removeprefix("Saved.").strip() if editable else SHIPPED_YAML if name.endswith(".yaml") else SHIPPED
     return {"name": name, "editable": editable, "content": content, "line": line, "message": message, "refused": refused, "note": note}
 
 
@@ -123,40 +123,31 @@ def show_model(name, kind, value):
     return editor(name, shown["editable"], shown["text"])
 
 
+def read(ask, chosen):
+    """The answers the tab is drawn from: `list` (`config.list`) and, for a `chosen` file the table takes, `show` (`config.show`)."""
+    answers = {"list": ask("config.list")}
+    if chosen is not None and actions.is_config_file(chosen) and not (answers["list"][0] == "error" and session_ends(answers["list"][1])):
+        answers["show"] = ask("config.show", {"file": chosen})
+    return answers
+
+
+def page_model(answers, chosen):
+    """What the tab shows of the answers of `read`: `files` (`list_model`), `editor` and the `chosen` file, None when it cannot be shown."""
+    model = editor() if chosen is None else show_model(chosen, *answers["show"]) if "show" in answers else editor(line=NOT_LISTED)
+    return {"files": list_model(*answers["list"]), "chosen": model["name"], "editor": model}
+
+
 def install(api, ctx):
-    """Add the routes of the Config tab to `api`."""
+    """Add the routes of the tab to `api`."""
 
     def ask(session, verb, fields):
         return call_broker(lambda: ctx.broker(token=session.token, timeout=ctx.limits.read_seconds), lambda made: actions.call(made, verb, fields))
 
     @api.get("/config")
     async def config_page(request: Request):
-        """The Config tab: the list, and the file `?file=` names opened."""
-        session_id, session = ctx.current(request)
-        if session is None:
-            return ctx.to_login(request, clear_cookie=bool(session_id))
-        chosen = request.query_params.get("file")
-
-        def read():
-            answers = {"list": ask(session, "config.list", {})}
-            if chosen is not None and actions.is_config_file(chosen) and not (answers["list"][0] == "error" and session_ends(answers["list"][1])):
-                answers["show"] = ask(session, "config.show", {"file": chosen})
-            return answers
-
-        answers = await ctx.pages.run(read)
-        if answers is BUSY_GATE:
-            return ctx.frame("busy.html", "config", session, 503, title="Config", line=BUSY)
-        for kind, value in answers.values():
-            if kind == "error" and session_ends(value):
-                ctx.sessions.forget(session_id)
-                return ctx.to_login(request, why(value), clear_cookie=True)
-        if chosen is None:
-            model = editor()
-        elif "show" not in answers:
-            model = editor(line=NOT_LISTED)
-        else:
-            model = show_model(chosen, *answers["show"])
-        return ctx.frame("config.html", "config", session, title="Config", files=list_model(*answers["list"]), chosen=model["name"], editor=model)
+        """The way of old links to the System page's tab, with the query (the file) kept."""
+        query = [("tab", "config"), *((key, value) for key, value in request.query_params.multi_items() if key != "tab")]
+        return RedirectResponse("/system?" + urllib.parse.urlencode(query), status_code=303)
 
     @api.post("/config/save")
     async def config_save(request: Request):

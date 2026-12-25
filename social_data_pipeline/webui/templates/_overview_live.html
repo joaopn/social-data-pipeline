@@ -1,36 +1,43 @@
-{#- The Overview's live figures (`GET /overview/live`, `overview.read_live`): the alert lines (the queue, the GPU workers in trouble, the failed reads) in the place of their placeholder among the alerts, then out of band the GPU workers' lines, the sources' total size on disk and each source's badge (its figures, its graph, or why none is drawn), in place of what the page drew. Every text is escaped. No element here asks again. -#}
-{% from "_overview_row.html" import row with context %}
-{%- import "_worker_macros.html" as wm %}
-{%- if live.broker %}
-<div class="ov-alert bad"><span class="dot bad"></span><p class="grow"><b>Live figures:</b> {{ live.broker }}</p></div>
-{%- elif live.queue and live.queue.get("failed") %}
-<div class="ov-alert bad"><span class="dot bad"></span><p class="grow"><b>Queue:</b> {{ live.queue.failed }}</p><a class="btn sm" href="/queue">Open Queue →</a></div>
-{%- elif live.queue and live.queue.get("pending") %}
-<div class="ov-alert"><span class="dot warn"></span><p class="grow"><b>Queue:</b> {{ live.queue.pending }} quer{{ "y waits" if live.queue.pending == 1 else "ies wait" }} for approval.</p><a class="btn sm" href="/queue">Open Queue →</a></div>
-{%- endif %}
+{#- The Overview's live figures (`GET /overview/live`, `overview.read_live`): the notices of the queue, the GPU workers in trouble and the failed reads in the place of their placeholder, then out of band the GPU workers of the services line, the sources' total size on disk and the cells of each source's row, in place of what the page drew. Every text is escaped. No element here asks again. -#}
+{% import "_overview_row.html" as ov %}
 {%- set troubled = live.workers.rows | selectattr("attention") | list if live.workers and live.workers.ok else [] %}
+{%- set queue = live.queue or {} %}
+{%- if live.broker %}
+{{ ov.notice("Live figures", "the broker did not answer.", more=live.broker, bad=true) }}
+{%- elif queue.get("failed") %}
+{{ ov.notice("Queue", queue.failed, more=queue.why, bad=true, href="/queue", button="Open Queue →") }}
+{%- elif queue.get("pending") %}
+{{ ov.notice("Queue", queue.pending ~ (" query waits" if queue.pending == 1 else " queries wait") ~ " for approval.", href="/queue", button="Open Queue →") }}
+{%- endif %}
 {%- for worker in troubled %}
-<div class="ov-alert{{ '' if worker.state == 'responding' else ' bad' }}"><span class="dot {{ 'warn' if worker.state == 'responding' else 'bad' }}"></span><p class="grow"><b>GPU worker {{ worker.name }}:</b> {% if worker.state == "silent" %}not responding: {{ worker.problem }}{% else %}it runs SDP {{ worker.version }} and this deployment SDP {{ live.workers.sdp_version }}: run the same version on both machines.{% endif %}</p><a class="btn sm" href="/workers">Open workers</a></div>
+{%- if worker.state == "silent" %}
+{{ ov.notice("GPU worker " ~ worker.name, "not responding.", more=worker.problem, bad=true, href="/workers", button="Open workers") }}
+{%- else %}
+{{ ov.notice("GPU worker " ~ worker.name, "it runs SDP " ~ worker.version ~ ", this deployment SDP " ~ live.workers.sdp_version ~ ": run the same version on both.", href="/workers", button="Open workers") }}
+{%- endif %}
 {%- endfor %}
 {%- if live.workers and not live.workers.ok %}
-<div class="ov-alert bad"><span class="dot bad"></span><p class="grow"><b>Workers:</b> whether they answer could not be read: {{ live.workers.sentence }}</p></div>
-{%- endif %}
-{%- if live.broker or (live.queue and (live.queue.get("failed") or live.queue.get("pending"))) %}
-{%- elif quiet and not live.sources and not troubled and not (live.workers and not live.workers.ok) %}
-<div class="ov-alert quiet"><span class="dot ok"></span><p class="muted">Nothing needs attention.</p></div>
+{{ ov.notice("Workers", "whether they answer could not be read.", more=live.workers.sentence, bad=true) }}
 {%- endif %}
 {%- if live.sources %}
-<div class="ov-alert bad"><span class="dot bad"></span><p class="grow"><b>Sources:</b> they could not be read: {{ live.sources }}</p></div>
+{{ ov.notice("Sources", "they could not be read.", more=live.sources, bad=true) }}
 {%- endif %}
 {%- if live.runs %}
-<div class="ov-alert bad"><span class="dot bad"></span><p class="grow"><b>Runs:</b> they could not be read, so no step says running and no unfinished file is called being written: {{ live.runs }}</p></div>
+{{ ov.notice("Runs", "they could not be read, so no stage says running.", more=live.runs, bad=true) }}
 {%- endif %}
-{%- if live.workers %}
-{{ wm.workers_line(live.workers, oob=True) }}
+{%- if quiet and not live.broker and not queue.get("failed") and not queue.get("pending") and not live.sources and not live.runs and not troubled and not (live.workers and not live.workers.ok) %}
+<p class="ov-quiet">Nothing needs attention.</p>
 {%- endif %}
-{%- if live.get("total") %}
+{%- if live.workers and live.workers.ok %}
+{{ ov.workers(live.workers.rows, oob=true) }}
+{%- endif %}
+{%- if live.total %}
 <span id="ov-total" hx-swap-oob="true"> · <span title="{{ live.total.title }}">{{ live.total.text }}</span> on disk</span>
 {%- endif %}
 {%- for r in live.rows %}
-{{ row(r, oob=True) }}
+{{ ov.origin(r, oob=true) }}
+{{ ov.disk(r, oob=true) }}
+{{ ov.stages(r, oob=true) }}
+{{ ov.now(r, oob=true) }}
+{{ ov.problems(r, oob=true) }}
 {%- endfor %}

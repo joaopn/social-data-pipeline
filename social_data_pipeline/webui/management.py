@@ -948,7 +948,7 @@ def _dumps_files(size_answer):
 
 
 def graph_model(name, block, status, progress_answer, size_answer, alive, writing, error_profiles, step, compact=False):
-    """The Graph tab of a source, or with `compact` the Overview's smaller graph of it (`graph.COMPACT`): `block` (its settings' block: drawn only when it is ok and usable), `layout` (`graph.layout`, None when not drawn), `states` (per node id: `state`, a key of STEP_STATES; `icon`, `word`, `figure` (the short figure drawn at the node's right), `fraction` (of the bar, None for none), `line` (the figures as a sentence), `note` (None or {"text", "warn"}: the stage's unfinished files), `title`, `href` (the page with the node selected), `worker` (the GPU worker a running classifier step is on, else None)), `workers` (the names of those workers) and `selected` (the details of the node `step` names, or None) and `feeds` (per node id, the ids of the steps whose files it reads: its solid edges). The states come from the page's reads (the Overview's from its live figures, `overview.read_live`): a run of the profile on this source alive is `run`; failed files, a folder that could not be read or state files of another shape are `fail`; fewer files than the steps feeding it hold is `queued`; some files is `done`; none is `idle`. A step's files are the finished files of `source.progress` (one figure per classifier), a load's the files its state files say were loaded (`pages.load_figure`), the source's files the files in its dumps folder (`source.size`); the steps feeding a node are its solid edges, and their files summed are its total. A run of `ml` marks the step of the classifier it was started for (its `classifier` flag), or every classifier's step when it names none; a run sent to a GPU worker (its `worker` flag) names that worker on those steps."""
+    """The Graph tab of a source, or with `compact` the Overview's smaller graph of it (`graph.COMPACT`): `block` (its settings' block: drawn only when it is ok and usable), `layout` (`graph.layout`, None when not drawn), `states` (per node id: `state`, a key of STEP_STATES; `icon`, `word`, `count` and `total` (its files, and those of the steps feeding it; None: not known), `figure` (the short figure drawn at the node's right), `fraction` (of the bar, None for none), `line` (the figures as a sentence), `note` (None or {"text", "warn", "count"}: the stage's unfinished files), `title`, `href` (the page with the node selected), `worker` (the GPU worker a running classifier step is on, else None)), `workers` (the names of those workers) and `selected` (the details of the node `step` names, or None) and `feeds` (per node id, the ids of the steps whose files it reads: its solid edges). The states come from the page's reads (the Overview's from its live figures, `overview.read_live`): a run of the profile on this source alive is `run`; failed files, a folder that could not be read or state files of another shape are `fail`; fewer files than the steps feeding it hold is `queued`; some files is `done`; none is `idle`. A step's files are the finished files of `source.progress` (one figure per classifier), a load's the files its state files say were loaded (`pages.load_figure`), the source's files the files in its dumps folder (`source.size`); the steps feeding a node are its solid edges, and their files summed are its total. A run of `ml` marks the step of the classifier it was started for (its `classifier` flag), or every classifier's step when it names none; a run sent to a GPU worker (its `worker` flag) names that worker on those steps."""
     model = {"block": block, "layout": None, "states": {}, "selected": None, "workers": [], "feeds": {}}
     if not block["ok"] or "unusable" in block:
         return model
@@ -978,7 +978,7 @@ def graph_model(name, block, status, progress_answer, size_answer, alive, writin
             if cell:
                 count, title = cell["finished"], cell["title"]
                 broken = None if cell["readable"] else "a folder could not be read"
-                note = {"text": cell["unfinished"]["text"], "warn": cell["unfinished"]["writing"] is not True} if cell["unfinished"] else None
+                note = {"text": cell["unfinished"]["text"], "warn": cell["unfinished"]["writing"] is not True, "count": cell["unfinished"]["count"]} if cell["unfinished"] else None
         else:
             load = pages.load_figure(status, profile) if found else None
             if load and load["loaded"] is None:
@@ -1017,7 +1017,7 @@ def graph_model(name, block, status, progress_answer, size_answer, alive, writin
         if node["id"] == "dumps":
             word = "not counted" if count is None else "files here" if count else "no files yet"
         states[node["id"]] = {
-            "state": state, "icon": icon, "word": word, "count": count, "figure": figure, "line": line, "note": note, "title": title,
+            "state": state, "icon": icon, "word": word, "count": count, "total": total, "figure": figure, "line": line, "note": note, "title": title,
             "fraction": min(count / total, 1) if count is not None and total else None, "run_href": run["href"] if run else None,
             # The GPU worker a running classifier step is on (its run's `worker` flag), else None.
             "worker": worker,

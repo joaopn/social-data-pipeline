@@ -220,7 +220,8 @@ def test_needs_attention_names_the_services_and_restarts_each_database_once(clie
         {"service": "jobs", "started": "x", "files": [{"file": "config/jobs/config.local.yaml", "modified": "y"}]},
     )
     page = " ".join(client.get("/overview").text.split())
-    assert "<b>Restart to apply:</b> the settings of postgres (docker-compose.override.yml), postgres-mcp (.env), jobs (config/jobs/config.local.yaml) changed after it started. Nothing restarts by itself." in page
+    assert "<b>Restart to apply:</b> the settings of postgres, postgres-mcp, jobs changed after they started." in page
+    assert "Changed: postgres (docker-compose.override.yml), postgres-mcp (.env), jobs (config/jobs/config.local.yaml). Nothing restarts by itself." in page
     assert 'href="/restart?services=postgres,jobs"' in page
     broker.answers["db.restart_needed"] = restart_needed()
     assert "Restart to apply" not in client.get("/overview?fresh=1").text

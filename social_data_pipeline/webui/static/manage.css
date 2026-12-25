@@ -1,4 +1,4 @@
-/* The Management window's own rules, on the kit's tokens of app.css: the Overview (alerts, source badges, right column), the left column, the Sources tab (the execution graph), the Databases and System tabs, the Runs, and the confirm, outcome and refusal pages drawn as the mock-up's dialog (a card in the page: no height and no scroll box of its own, so an approval's whole statement stays on the page). The mock-up's inline styles are classes here. */
+/* The Management window's own rules, on the kit's tokens of app.css: the Overview (services, notices, the table of sources, recent runs), the left column, the Sources tab (the execution graph), the Databases and System tabs, the Runs, and the confirm, outcome and refusal pages drawn as the mock-up's dialog (a card in the page: no height and no scroll box of its own, so an approval's whole statement stays on the page). The mock-up's inline styles are classes here. */
 
 [hidden] { display: none !important; }
 
@@ -190,71 +190,32 @@ ul.notice.bullets { padding-left: 28px; display: flex; flex-direction: column; g
 details.startline > summary { font-size: 13px; color: var(--ink-2); }
 
 /* ---------- Overview (`overview.html`, `_overview_row.html`, `_overview_live.html`) ----------
-   The alerts on top, one thin line each; the sources as badges at the left (a `<details>` each: folded a card, open the whole row with its execution graph); the runs, services and GPU workers in a column at the right. */
+   The services on one line, the notices, the sources as a table with rows of one height, the newest runs. */
 .vh { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
-.ov-alerts { display: flex; flex-direction: column; gap: 6px; margin-bottom: 18px; }
-.ov-alerts > * + * { margin-top: 0; }
-.ov-alert { display: flex; align-items: center; gap: 10px; padding: 5px 12px; min-height: 36px; box-sizing: border-box; border-radius: 6px; background: var(--warn-soft); border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); font-size: 13px; }
-.ov-alert.bad { background: var(--crit-soft); border-color: color-mix(in srgb, var(--crit) 45%, transparent); }
-.ov-alert.quiet { background: none; border-color: transparent; padding-top: 0; padding-bottom: 0; min-height: 0; }
-.ov-alert p { margin: 0; color: var(--ink-2); overflow-wrap: anywhere; }
-.ov-alert b { color: var(--ink); }
-.ov-alert .grow pre { margin-top: 6px; }
-.ov-alert > .btn { flex: none; }
-.ov-grid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 20px; align-items: start; }
-.main > .ov-grid { margin-top: 0; }
-@media (max-width: 900px) { .ov-grid { grid-template-columns: minmax(0, 1fr); } }
-.ov-sec-h { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; }
-.ov-sec-h h2 { font-size: 16px; margin: 0; }
-.ov-badges { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 12px; align-items: start; }
-section > .ov-badges { margin-top: 0; }
-.ov-badge { background: var(--surface); border: 1px solid var(--line-2); border-radius: 10px; transition: border-color .15s; min-width: 0; }
-.ov-badge:hover { border-color: var(--muted); }
-.ov-badge[open] { grid-column: 1 / -1; border-color: var(--accent); }
-.ov-badge > summary { list-style: none; cursor: pointer; padding: 14px 16px 12px; display: flex; flex-direction: column; gap: 10px; }
-.ov-badge > summary::-webkit-details-marker { display: none; }
-.ov-badge > summary p { margin: 0; overflow-wrap: anywhere; }
-.ov-badge[open] > summary { flex-direction: row; align-items: center; gap: 20px; border-bottom: 1px solid var(--line); }
-.ov-badge[open] > summary .ov-steps { display: none; }
-.ov-b-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.ov-b-name { font-size: 17px; font-weight: 700; overflow-wrap: anywhere; }
-.ov-b-top .tag { margin-left: auto; }
-.ov-badge[open] .ov-b-top .tag { margin-left: 6px; }
-.ov-b-size { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
-.ov-b-size big { font-size: 24px; font-weight: 700; letter-spacing: -.5px; white-space: nowrap; }
-.ov-b-size span { color: var(--muted); font-size: 12px; }
-.ov-badge[open] .ov-b-size { flex-wrap: nowrap; }
-.ov-badge[open] .ov-b-size span { max-width: 170px; }
-.ov-steps { display: flex; flex-wrap: wrap; gap: 4px; }
-.ov-step { font: 11px var(--mono); padding: 2px 7px; border-radius: 10px; border: 1px solid var(--line-2); color: var(--ink-2); white-space: nowrap; }
-.ov-step.done { border-color: color-mix(in srgb, var(--good) 50%, transparent); color: color-mix(in srgb, var(--good) 55%, var(--ink)); background: var(--good-soft); }
-.ov-step.run { border-color: var(--accent); color: color-mix(in srgb, var(--accent) 55%, var(--ink)); background: var(--accent-soft); }
-.ov-step.fail { border-color: color-mix(in srgb, var(--crit) 60%, transparent); color: color-mix(in srgb, var(--crit) 50%, var(--ink)); background: var(--crit-soft); }
-.ov-step.wait { border-color: color-mix(in srgb, var(--warn) 50%, transparent); color: color-mix(in srgb, var(--warn) 60%, var(--ink)); }
-.ov-b-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 12px; color: var(--muted); white-space: nowrap; }
-.ov-b-foot .bad { color: color-mix(in srgb, var(--crit) 50%, var(--ink)); }
-.ov-b-foot .toggle { margin-left: auto; color: var(--accent); }
-.ov-badge .toggle::after { content: "Show graph ▾"; }
-.ov-badge[open] .toggle::after { content: "Hide graph ▴"; }
-.ov-badge[open] .ov-b-foot { margin-left: auto; flex-shrink: 0; }
-.ov-b-body { padding: 12px 16px 14px; }
-.ov-b-body .graph { overflow-x: auto; padding: 0; }
-.ov-b-actions { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
-.ov-b-body > .ov-b-actions:first-child { margin-top: 0; }
-.ov-b-actions .legend2 { margin: 0; }
-.ov-side { display: flex; flex-direction: column; gap: 12px; }
-.ov-side > .card { padding: 12px 14px; margin-top: 0; }
-.ov-card-h { display: flex; align-items: center; margin-bottom: 8px; }
-.ov-card-h h3 { font-size: 13px; margin: 0; }
-.ov-card-h a { margin-left: auto; font-size: 12px; }
-.ov-side .card > * + * { margin-top: 0; }
+.ov-h { font-size: 11px; font-weight: 650; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); }
+.ov-services { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin-top: 14px; padding: 14px 16px; font-size: 13px; }
+.ov-services > * + * { margin-top: 0; }
+.ov-notices { font-size: 13px; }
 .ov-workers { display: contents; }
-.ov-line { display: flex; align-items: center; gap: 8px; font-size: 13px; padding: 7px 0; border-top: 1px solid var(--line); }
-.ov-card-h + .ov-line, .ov-card-h + .ov-workers > .ov-line:first-child { border-top: 0; }
-.ov-line .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.ov-line .sub { display: block; color: var(--muted); font-size: 11.5px; }
-.ov-line .right { margin-left: auto; color: var(--muted); font-size: 12px; }
-.ov-line > .btn { flex: none; }
+.ov-services > .right { white-space: nowrap; }
+.ov-quiet { margin-top: 10px; color: var(--muted); font-size: 13px; }
+/* A notice with folded details: the kit's .att around a <details>, its line the summary. */
+details.att { display: block; }
+.att > summary { display: flex; align-items: center; gap: 10px; cursor: pointer; list-style: none; } .att > summary::-webkit-details-marker { display: none; }
+.att .fold { color: var(--muted); font-size: 12px; white-space: nowrap; } .att .fold::after { content: " ▾"; } .att[open] .fold::after { content: " ▴"; }
+.att > p, .att > pre { margin: 8px 0 2px 18px; color: var(--ink-2); font-size: 12px; overflow-wrap: anywhere; }
+.ov-sec { display: flex; align-items: baseline; gap: 10px; margin: 26px 0 8px; }
+/* The sources: fixed columns and lines that never wrap, so that no text changes a row's height or a column's width. */
+.ovt { table-layout: fixed; min-width: 780px; }
+.tbl.ovt td { height: 58px; }
+.ovt .src { width: 20%; } .ovt .disk { width: 114px; } .ovt .pipe { width: 274px; } .ovt .prob { width: 140px; } .ovt th.act { width: 114px; }
+.ovt .tracklbl { letter-spacing: 0; }
+.ovt .l1, .ovt .l2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ovt .l2 { min-height: 17.4px; color: var(--muted); font-size: 12px; } .ovt .l2.in { padding-left: 15px; }
+.ovt .src .l1 { font-size: 13.5px; font-weight: 650; } .ovt .src .l1 a { color: var(--ink); }
+.ovt .l1.st { display: flex; padding-left: 3px; margin-left: -3px; } .ovt .l1.st > :not(i) { min-width: 0; overflow: hidden; text-overflow: ellipsis; } .ovt .l1.st > a { color: inherit; }
+.ovr .what { width: 32%; } .ovr td:first-child { width: 150px; } .ovr .what a { color: inherit; }
+@media (max-width: 1330px) { .tbl.ovt th, .tbl.ovt td { padding-left: 8px; padding-right: 8px; } .ovt .src { width: 18%; } .ovt .disk { width: 108px; } .ovt .pipe { width: 230px; } .ovt .prob { width: 134px; } .ovt th.act { width: 104px; } }
 
 /* ── The source page (source.html, the approved mock-up's variant A): the header with its buttons, the strip of five figures, the chip tabs; under the graph the Run card (a switch of profiles, one form per profile, the chosen one shown) beside the selected step's card; Files & loads as two cards of compact tables. ── */
 /* A row of the left column's sources, and of the Config tab's files. */

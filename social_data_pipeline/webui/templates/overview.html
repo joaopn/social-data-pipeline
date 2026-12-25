@@ -1,95 +1,123 @@
-{#- The Overview: the alerts on top, one thin line each (every notice, a failed read, the live figures' lines in the place of their placeholder); then the sources as badges at the left (`_overview_row.html`: folded, a badge shows its size and the state of each step; open, its compact execution graph) and a right column: the runs alive, the services, the GPU workers. The page shows what its five reads say at once; the queue's line, each source's badge with its graph and the sources' total size come from `/overview/live` once the page has loaded (`_overview_live.html`). -#}
+{#- The Overview: the head with the sources' size on disk, one line of the services, the notices of one line each, the sources as a table with rows of one height (the cells: `_overview_row.html`) and the newest runs. The page shows what its five reads say, and of each source what the login already keeps (`overview.source_rows`); the queue's notice, the GPU workers' states and every source's cells come from `/overview/live` once the page has loaded (`_overview_live.html`). -#}
 {% extends "frame.html" %}
-{% from "_overview_row.html" import row with context %}
-{% import "_worker_macros.html" as wm %}
+{% import "_forms.html" as forms with context %}
+{% import "_overview_row.html" as ov %}
 {% block shell %}
 {%- set databases = blocks["db.status"] %}
 {%- set sources = blocks["source.list"] %}
 {%- set runs = blocks["run.list"] %}
 {%- set restarts = blocks["db.restart_needed"] %}
-{%- set workers = blocks["worker.list"] %}
-<main class="main">
-<section class="ov-alerts" aria-labelledby="attention-title">
+<main class="main overview">
+<div class="head"><h1>Overview</h1>{% if sources.ok and rows %}<span class="muted">{{ rows | length }} source{{ "s" if rows | length != 1 }}<span id="ov-total">{% if total %} · <span title="{{ total.title }}">{{ total.text }}</span> on disk{% endif %}</span></span>{% endif %}{% include "_stamp.html" %}</div>
+
+<section class="card ov-services" aria-labelledby="services-title">
+  <h2 id="services-title" class="ov-h">Services</h2>
+  {%- if not databases.ok %}
+  <span class="st"><i></i>The databases could not be read.</span>
+  {%- elif not databases.configured %}
+  <span class="st"><i></i>No database is set up.</span>
+  {%- else %}
+  {%- for database in databases.rows %}
+  <span class="st{{ ' ok' if database.running }}" title="{{ "running" if database.running else "stopped" }}"><i></i>{{ database.title }}{% if not database.running %} <span class="muted">stopped</span>{% endif %}</span>
+  {%- endfor %}
+  {%- if databases.mcp %}
+  {%- set stopped = databases.mcp - databases.mcp_running %}
+  <span class="st{{ ' ok' if not stopped else ' wait' if databases.mcp_running }}" title="{{ databases.mcp_running }} running"><i></i>{{ databases.mcp }} MCP server{{ "s" if databases.mcp != 1 }}{% if stopped %} <span class="muted">{{ stopped ~ " " if databases.mcp_running }}stopped</span>{% endif %}</span>
+  {%- endif %}
+  {%- if databases.jobs_running is not none %}
+  <span class="st{{ ' ok' if databases.jobs_running }}" title="{{ "running" if databases.jobs_running else "stopped" }}"><i></i>Query scheduler{% if not databases.jobs_running %} <span class="muted">stopped</span>{% endif %}</span>
+  {%- endif %}
+  {%- endif %}
+  {{ ov.workers(workers.rows if workers.ok else []) }}
+  <a class="right small" href="/databases">Services →</a>
+</section>
+
+<section class="ov-notices" aria-labelledby="attention-title">
   <h2 id="attention-title" class="vh">Needs attention</h2>
-  {%- set quiet = databases.ok and sources.ok and runs.ok and not databases.unauthenticated and not databases.open_ports and runs.docker_available and restarts.ok and not restarts.services and workers.ok %}
-  {%- for label, block in (("Databases", databases), ("Sources", sources), ("Runs", runs), ("Restart check", restarts), ("Workers", workers)) %}
+  {%- set quiet = databases.ok and sources.ok and runs.ok and not databases.unauthenticated and not databases.open_ports and runs.docker_available and restarts.ok and not restarts.services and blocks["worker.list"].ok %}
+  {%- for label, block in (("Databases", databases), ("Sources", sources), ("Runs", runs), ("Restart check", restarts), ("Workers", blocks["worker.list"])) %}
   {%- if not block.ok %}
-  <div class="ov-alert bad"><span class="dot bad"></span><div class="grow"><p><b>{{ label }}:</b> {{ block.sentence }}</p>
-    {%- if block.errors %}<pre class="output mt">{{ block.errors }}</pre>{% endif %}</div></div>
+  {{ ov.notice(label, block.sentence, bad=true, errors=block.errors) }}
   {%- endif %}
   {%- endfor %}
+  {%- if restarts.ok and restarts.services %}
+  {%- set changed %}{% for row in restarts.services %}{{ row.service }} ({{ row.files | join(", ") }}){% if not loop.last %}, {% endif %}{% endfor %}{% endset %}
+  {{ ov.notice("Restart to apply", "the settings of " ~ restarts.services | map(attribute="service") | join(", ") ~ " changed after " ~ ("they" if restarts.services | length > 1 else "it") ~ " started.", more="Changed: " ~ changed ~ ". Nothing restarts by itself.", href="/restart?services=" ~ restarts.restart | join(","), button="Restart…") }}
+  {%- endif %}
   {%- if databases.ok %}
   {%- for name in databases.unauthenticated %}
-  <div class="ov-alert"><span class="dot warn"></span><p class="grow"><b>No authentication:</b> the database {{ name }} runs without it, so anyone who can reach its port can read and change its data.</p><a class="btn sm" href="/databases">Databases</a></div>
+  {{ ov.notice("No authentication", "the database " ~ name ~ " runs without it: its port lets anyone read and change its data.", href="/databases", button="Services") }}
   {%- endfor %}
   {%- if databases.open_ports %}
-  <div class="ov-alert"><span class="dot warn"></span><p class="grow"><b>Open ports:</b> these services publish their ports on every address of this machine, so other machines can reach them:
-    {%- for service in databases.open_ports %} {{ service.service }} ({{ service.ports | join(", ") }}){% if not loop.last %},{% endif %}{% endfor %}.</p><a class="btn sm ghost" href="/databases">Details</a></div>
+  {%- set count = databases.open_ports | map(attribute="ports") | map("length") | sum %}
+  {%- set listed %}{% for service in databases.open_ports %}{{ service.service }} ({{ service.ports | join(", ") }}){% if not loop.last %}, {% endif %}{% endfor %}{% endset %}
+  {{ ov.notice("Open ports", count ~ (" port is" if count == 1 else " ports are") ~ " published on every address of this machine.", more="Other machines can reach " ~ listed ~ ".") }}
   {%- endif %}
-  {%- endif %}
-  {%- if restarts.ok and restarts.services %}
-  <div class="ov-alert"><span class="dot warn"></span><p class="grow"><b>Restart to apply:</b> the settings of
-    {%- for row in restarts.services %} {{ row.service }} ({{ row.files | join(", ") }}){% if not loop.last %},{% endif %}{% endfor %} changed after it started. Nothing restarts by itself.</p><a class="btn sm" href="/restart?services={{ restarts.restart | join(',') }}">Restart…</a></div>
   {%- endif %}
   {%- if runs.ok and not runs.docker_available %}
-  <div class="ov-alert"><span class="dot warn"></span><p class="grow"><b>Docker:</b> it cannot be asked, so runs started in a terminal are not listed.</p></div>
+  {{ ov.notice("Docker", "it cannot be asked, so runs started in a terminal are not listed.") }}
   {%- endif %}
-  <div class="ov-alert quiet live" hx-get="/overview/live{{ '?quiet=1' if quiet }}" hx-trigger="load" hx-swap="outerHTML"><span class="dot"></span><p class="muted">Asking the scheduler and the sources' folders…</p></div>
+  <p class="ov-quiet"{% if not quiet %} hidden{% endif %} hx-get="/overview/live{{ '?quiet=1' if quiet }}" hx-trigger="load" hx-swap="outerHTML">Checking the queue and the workers…</p>
 </section>
 
-<div class="ov-grid">
 <section aria-labelledby="sources-title">
-  <div class="ov-sec-h"><h2 id="sources-title">Sources</h2>{% if sources.ok and sources.rows %}<span class="muted small">{{ sources.rows | length }} source{{ "s" if sources.rows | length != 1 }}<span id="ov-total"></span></span>{% endif %}{% include "_stamp.html" %}</div>
+  <div class="ov-sec"><h2 id="sources-title" class="ov-h">Sources</h2></div>
   {%- if not sources.ok %}
   <p class="muted">The sources could not be read.</p>
-  {%- elif not sources.rows %}
+  {%- elif not rows %}
   <p class="muted">No source is configured. Add one with <a href="/add-source">Add source</a>, or in a terminal with <code>python sdp.py source add &lt;name&gt;</code>.</p>
   {%- else %}
-  <div class="ov-badges">
-    {%- for r in grid %}
-    {{ row(r) }}
-    {%- endfor %}
-  </div>
+  <table class="tbl ovt">
+    <thead><tr><th scope="col" class="src">Source</th><th scope="col" class="disk">On disk</th><th scope="col" class="pipe">Pipeline</th><th scope="col">Now and last run</th><th scope="col" class="prob">Problems</th><th scope="col" class="act"></th></tr></thead>
+    <tbody>
+      {%- for r in rows %}
+      <tr>
+        <td class="src"><div class="l1" title="{{ r.name }}">{% if r.href %}<a href="{{ r.href }}">{{ r.name }}</a>{% else %}{{ r.name }}{% endif %}</div>{{ ov.origin(r) }}</td>
+        <td>{{ ov.disk(r) }}</td>
+        <td>{{ ov.stages(r) }}</td>
+        <td>{{ ov.now(r) }}</td>
+        <td>{{ ov.problems(r) }}</td>
+        <td class="act">
+          {%- if r.href %}<a class="btn sm" href="{{ r.href }}?tab=graph#run">Run…</a>
+          <details class="menu"><summary class="btn ghost sm icon" title="More for {{ r.name }}" aria-label="More for {{ r.name }}">⋯</summary><div class="pop">
+            <a href="{{ r.href }}">Open</a>
+            <form method="post" action="{{ r.href }}/reconfigure">{{ forms.token() }}<button type="submit">Reconfigure…</button></form>
+            <a href="/indexes?source={{ r.name | urlencode }}">Create indexes…</a>
+            <hr>
+            <form method="post" action="/pending">{{ forms.token() }}<input type="hidden" name="action" value="source.remove"><input type="hidden" name="name" value="{{ r.name }}"><button type="submit" class="danger">Remove the source…</button></form>
+          </div></details>
+          {%- endif %}
+        </td>
+      </tr>
+      {%- endfor %}
+    </tbody>
+  </table>
   {%- endif %}
 </section>
 
-<aside class="ov-side">
-  <section class="card" aria-labelledby="running-title">
-    <div class="ov-card-h"><h3 id="running-title">Running now</h3><a href="/runs">All runs →</a></div>
-    {%- if runs.ok %}
-    {%- for row in runs.rows %}
-    <div class="ov-line"><span class="dot run"></span><span class="grow">{% if row.label is not none %}<b>{{ row.label }}</b>{% else %}<b class="mono">{{ row.profile }}</b> on {% if row.source_href %}<a href="{{ row.source_href }}">{{ row.source }}</a>{% else %}{{ row.source }}{% endif %}{% endif %} · {{ row.state }}<span class="sub">since {{ row.started }} · <span class="mono">{{ row.id }}</span></span></span>{% if row.href %}<a class="btn sm" href="{{ row.href }}">Log</a>{% endif %}</div>
-    {%- else %}
-    <div class="ov-line"><span class="dot"></span><span class="grow muted">No run is alive.</span></div>
-    {%- endfor %}
-    {%- else %}
-    <div class="ov-line"><span class="dot bad"></span><span class="grow muted">The runs could not be read.</span></div>
-    {%- endif %}
-  </section>
-  <section class="card" aria-labelledby="services-title">
-    <div class="ov-card-h"><h3 id="services-title">Services</h3><a href="/databases">Databases →</a></div>
-    {%- if not databases.ok %}
-    <div class="ov-line"><span class="dot bad"></span><span class="grow muted">The databases could not be read.</span></div>
-    {%- elif not databases.configured %}
-    <div class="ov-line"><span class="dot"></span><span class="grow muted">No database is configured.</span></div>
-    {%- else %}
-    {%- for database in databases.rows %}
-    <div class="ov-line"><span class="dot{{ ' ok' if database.running }}"></span><span class="grow">{{ database.title }}</span><span class="right">{{ "running" if database.running else "stopped" }}</span></div>
-    {%- endfor %}
-    {%- if databases.mcp_running %}
-    <div class="ov-line"><span class="dot ok"></span><span class="grow">MCP servers</span><span class="right">{{ databases.mcp_running }} running</span></div>
-    {%- endif %}
-    {%- if databases.jobs_running is not none %}
-    <div class="ov-line"><span class="dot{{ ' ok' if databases.jobs_running }}"></span><span class="grow">Query scheduler</span><span class="right">{{ "running" if databases.jobs_running else "stopped" }}</span></div>
-    {%- endif %}
-    {%- endif %}
-  </section>
-  <section class="card" aria-labelledby="workers-title">
-    <div class="ov-card-h"><h3 id="workers-title">GPU workers</h3><a href="/workers">Workers →</a></div>
-    {#- "checking…" until the live figures send their state. #}
-    {{ wm.workers_line(workers) }}
-  </section>
-</aside>
-</div>
+<section aria-labelledby="runs-title">
+  {%- set running = runs.rows | selectattr("alive") | list | length if runs.ok else 0 %}
+  <div class="ov-sec"><h2 id="runs-title" class="ov-h">Recent runs</h2>{% if running %}<span class="muted small">{{ running }} running</span>{% endif %}<a class="right small" href="/runs">All runs →</a></div>
+  {%- if recent is none %}
+  <p class="muted">The runs could not be read.</p>
+  {%- elif not recent %}
+  <p class="muted">No run yet. Start one with Run… on a source.</p>
+  {%- else %}
+  <table class="tbl dense ovr">
+    <tbody>
+      {%- for run in recent %}
+      {%- set when = run.started | ago %}
+      <tr>
+        <td><span class="st {{ run.look }}"><i></i>{{ run.word }}</span></td>
+        <td class="what">{% if run.label is not none %}<b>{{ run.label }}</b>{% else %}<b class="mono">{{ run.profile }}</b> on {% if run.source_href %}<a href="{{ run.source_href }}">{{ run.source }}</a>{% else %}{{ run.source }}{% endif %}{% endif %}</td>
+        <td class="ink2"{% if when.title %} title="started {{ when.title }}"{% endif %}>{{ when.text }}</td>
+        <td class="ink2" title="how long it {{ 'has run' if run.alive else 'took' }}">{{ run.lasted }}</td>
+        <td class="act">{% if run.alive and run.raw_id %}{{ forms.button("run.cancel", "Cancel…", {"run_id": run.raw_id}, title="Cancel this run") }}{% endif %}{% if run.href %}<a class="btn ghost sm" href="{{ run.href }}" title="The output of {{ run.id }}">Log</a>{% endif %}</td>
+      </tr>
+      {%- endfor %}
+    </tbody>
+  </table>
+  {%- endif %}
+</section>
 </main>
 {% endblock %}

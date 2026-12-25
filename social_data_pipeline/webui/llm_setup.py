@@ -124,7 +124,7 @@ def install(api, ctx):
     """Add the routes of this module to `api`, with what `ctx` (an `app.Context`) gives."""
 
     def refused(session, field_label=None, back=None):
-        return ctx.frame("refused.html", "databases", session, 400, title="Not taken", line=FORM_REFUSED, field=field_label, back=back)
+        return ctx.frame("refused.html", "services", session, 400, title="Not taken", line=FORM_REFUSED, field=field_label, back=back)
 
     async def settings_page(request, template, title, back):
         session_id, session = ctx.current(request)
@@ -132,7 +132,7 @@ def install(api, ctx):
             return ctx.to_login(request, clear_cookie=bool(session_id))
         answer = await ctx.pages.run(lambda: call_broker(lambda: ctx.broker(token=session.token, timeout=ctx.limits.read_seconds), lambda made: actions.call(made, "db.llm_settings", {})))
         if answer is BUSY_GATE:
-            return ctx.frame("busy.html", "databases", session, 503, title=title, line=BUSY)
+            return ctx.frame("busy.html", "services", session, 503, title=title, line=BUSY)
         kind, value = answer
         if kind == "error" and session_ends(value):
             ctx.sessions.forget(session_id)
@@ -145,7 +145,7 @@ def install(api, ctx):
                 failure = {"sentence": overview.SHAPE_SENTENCE, "errors": None}
         else:
             failure = overview.failure(value)
-        return ctx.frame(template, "databases", session, title=title, settings=model, failure=failure, back=back, mcp_databases=MCP_DATABASES, targets=TARGETS, table=actions.TABLE)
+        return ctx.frame(template, "services", session, title=title, settings=model, failure=failure, back=back, mcp_databases=MCP_DATABASES, targets=TARGETS, table=actions.TABLE)
 
     async def make_pending(request, name, build, back):
         session_id, session = ctx.current(request)

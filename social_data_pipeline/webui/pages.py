@@ -287,7 +287,7 @@ def run_facts_block(result, run_id):
     return {"docker_available": data["docker_available"], "run": run_row(found) if found is not None else None}
 
 
-# What the Workers tab says of a worker's GPU image (`worker.protocol.IMAGE_STATES`).
+# What the Services page says of a worker's GPU image (`worker.protocol.IMAGE_STATES`).
 IMAGE_WORDS = {"built": "built", "building": "being built", "missing": "not built yet: the worker builds it when it takes its first classifier run"}
 
 

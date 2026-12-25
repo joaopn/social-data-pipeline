@@ -1,10 +1,9 @@
 """The Management pages besides the Overview, the way an action travels from a form to its outcome, and the output view of a run; `install(api, context)` adds their routes to the application of `app.create_app`.
 
-Pages, each read in one worker of the pages' bound, each block failing on its own; the Sources, Databases and Workers pages and their parts are drawn from the login's kept figures (`kept`: read again on `?fresh=1`, after an action and after a run's end):
+Pages, each read in one worker of the pages' bound, each block failing on its own; the Sources and Services pages and their parts are drawn from the login's kept figures (`kept`: read again on `?fresh=1`, after an action and after a run's end):
 
 - `GET /sources` and `GET /sources/<name>` (a plain name, else not found): one source (of `source.list`), the one named or the first with a plain name: its ingestion state (`source.status`), the finished files per stage (`source.progress`), the runs (`run.list`, for the stages that run now), the error logs (`source.error_logs`, once per profile of the source among `postgres_ingest`, `postgres_ml`, `mongo_ingest`; one too large to send is answered with the terminal command to use instead), its settings (`source.settings`, from which `graph` builds its execution graph) and the files of its folders (`source.size`, with the Overview's short time limit: its size and its dumps folder's file count), shown as a head row (its figures and states, `source_stats`, and a menu: Reconfigure…, Edit the graph…, Add classifiers…, Create indexes…, Remove the source…) and four tabs (`?tab=`: Pipeline, Files & loads, Errors, Configuration; `pipeline`, the old name of the first, is the graph; every tab is rendered, the others hidden, so each read still fails in one place only). Pipeline: the graph's steps with their states drawn from those reads (`graph_model`), and beside it the panel of one step (`chosen_step`: the one of `?step=`, else one of the profile `?run=` names, else the first that needs attention): its details, and its one button, Run with the profile's inputs folded (`run_form`), Follow the run while it runs, or Download for the files of a Hugging Face source not downloaded. Files & loads: `files_matrix` and `loads_rows`. `GET /sources/_rail`: the sizes and dots of the sources in the window's left column (`column`, drawn with every page of the window from what the login keeps) and the number of runs alive, read after the page has loaded (`read_rail`).
-- `GET /databases` and `GET /databases/<database>` (one of the three, else not found): `db.status` and `db.verify` per database (`?tab=`: Servers, MCP servers, Queue setup, Verify); the forms to start and stop services, to reset and remove a database, to remove the MCP servers' and the scheduler's configuration, and to keep or forget the database admin password for the session.
-- `GET /workers`: the GPU workers (`worker.list` without a ping, so nothing waits), each card "checking…" until `GET /workers/state` (a part asked once the page has loaded, on a bound of its own) pings them and answers each one's state: responding, with its SDP version, GPU image and the run in hand (a link when `run.list` lists it as a recorded run), or not responding and why; its start line folded, with Copy; Remove… (`worker.remove`), and the form that adds one (`worker.add`, whose outcome shows the one line to run on the GPU machine with Copy, and Done back to this tab). The `ml` form of a source's page offers "Run on" its workers (`run.start`'s `worker`), and while a recorded run of `ml` on a worker is alive the source's classifier steps carry the worker's name.
+- `GET /services`: the databases, set up or not, with their state (`db.status`) and the setup check's result (`db.verify`), the MCP servers and the query scheduler, and the GPU workers (`worker.list` without a ping, so nothing waits), one row each (`service_rows`) with the actions that apply to it; the inputs of an action (a start's admin password, a worker's fields, the session's database admin password) in side panels. A worker's row says "checking…" until `GET /workers/state` (a part asked once the page has loaded, on a bound of its own) pings the workers and answers each one's state: responding, with its SDP version, GPU image and the run in hand (a link when `run.list` lists it as a recorded run), or not responding and why. The outcome of `worker.add` shows the one line to run on the GPU machine with Copy, and Done back to this page. `GET /databases`, `GET /databases/<database>` (one of the three, else not found) and `GET /workers`, the pages it replaced, lead to it. The `ml` form of a source's page offers "Run on" its workers (`run.start`'s `worker`), and while a recorded run of `ml` on a worker is alive the source's classifier steps carry the worker's name.
 - `GET /runs`: `run.list`. `GET /runs/<run id>` (either form of a run id, else not found; `?offset=` where a view starts): the run's facts, a cancel form while it is alive, and the output view.
 - `GET /system`: the broker's `hello`, the newest 200 lines of the audit log, the table of actions (`?tab=`: Broker and verbs, Audit log).
 
@@ -49,19 +48,18 @@ def _title(action, then):
     """The title of a pending action or an outcome: a restart's own, else the table entry's."""
     return RESTART_TITLE if action.name == "db.stop" and then else action.title
 RUN_PAGE_LIST_LIMIT = 1000
-# The time limit of the Workers tab's state part (`GET /workers/state`): above the 10 s that `worker.list` waits for a worker that does not answer its ping.
+# The time limit of the state part of the Services page's GPU workers (`GET /workers/state`): above the 10 s that `worker.list` waits for a worker that does not answer its ping.
 WORKER_STATE_SECONDS = 20
 AUDIT_LINES = 200
-# The tabs of a source's page, of the Databases page and of the System page (`?tab=`); the first is the one shown without one.
+# The tabs of a source's page and of the System page (`?tab=`); the first is the one shown without one.
 SOURCE_TABS = ("graph", "files", "errors", "configuration")
 # The old name of the source page's first tab, still taken.
 SOURCE_TAB_ALIASES = {"pipeline": "graph"}
-DATABASE_TABS = ("servers", "mcp", "queue", "verify")
 SYSTEM_TABS = ("broker", "audit")
 # A graph step's state: its icon and word (`graph_model`).
 STEP_STATES = {"done": ("✓", "done"), "run": ("▶", "running"), "fail": ("✕", "failed"), "queued": ("…", "waiting"), "idle": ("○", "not run")}
 # The Management page each action belongs to.
-ACTIVE = {"run.start": "sources", "source.remove": "sources", "run.cancel": "runs", "source.add": "add-source", "source.configure": "sources", "source.add_classifiers": "sources", "chat.query_limit": "chat:list", "chat.auto_title": "chat:list", "chat.claude_code": "chat:list", "worker.add": "workers", "worker.remove": "workers"}
+ACTIVE = {"run.start": "sources", "source.remove": "sources", "run.cancel": "runs", "source.add": "add-source", "source.configure": "sources", "source.add_classifiers": "sources", "chat.query_limit": "chat:list", "chat.auto_title": "chat:list", "chat.claude_code": "chat:list", "worker.add": "services", "worker.remove": "services"}
 
 log = logging.getLogger("social_data_pipeline.webui")
 
@@ -197,6 +195,24 @@ def outcome_model(outcome):
     }
 
 
+# The fix of a finding of `db.verify` that the web UI can do itself: the restart of one service (`setup.verify`).
+RESTART_FIX = re.compile(r"sdp db stop ([a-z-]+) && sdp db start \1")
+
+
+def restart_of(finding):
+    """The service whose restart is the fix of a finding of the setup check, or None."""
+    fix = RESTART_FIX.fullmatch(finding["fix"])
+    return fix[1] if fix and fix[1] in actions.SERVICES else None
+
+
+def service_rows(status, checks):
+    """The Databases rows of the Services page from the status's block (ok) and the setup check's results by name: PostgreSQL, the legacy one, last. A row: `db` (None for a name that is not one of the three), `title`, `state` (`running`, `stopped`, `unset`), `check` (its result or None) and, set up, `ports`, `path` and `admin_user`."""
+    rows = [dict(row, state="running" if row["running"] else "stopped", check=checks.get(row["db"])) for row in status["rows"]]
+    rows += [{"db": name, "title": pages.DATABASE_NAMES[name], "state": "unset", "check": checks.get(name)} for name in actions.DATABASES if name not in status["configured"]]
+    order = ("starrocks", "mongo", "postgres", None)
+    return sorted(rows, key=lambda row: order.index(row["db"]))
+
+
 def _first_ending(answers):
     return next((value for kind, value in answers.values() if kind == "error" and session_ends(value)), None)
 
@@ -209,7 +225,7 @@ def install(api, ctx, queue_hooks):
         return actions.TABLE[name].door is not None
 
     def active_of(name):
-        return queue_hooks.active(name) if is_queue(name) else ACTIVE.get(name, "databases")
+        return queue_hooks.active(name) if is_queue(name) else ACTIVE.get(name, "services")
 
     def asker(session):
         def ask(name, fields=None, timeout=None):
@@ -353,50 +369,45 @@ def install(api, ctx, queue_hooks):
             return _not_found()
         return await page(request, "sources", f"Source {name}", "source.html", source_plan(lambda answer: name), source_build(request), keeps="own")
 
-    # ── databases ──
+    # ── services ──
 
-    def databases_build(only, request):
-        def build(session, answers):
-            blocks = pages.build(answers, {"status": pages.databases_status_block, "verify": pages.databases_verify_block})
-            status, verify = blocks["status"], blocks["verify"]
-            sections = []
-            if status["ok"]:
-                for row in status["rows"]:
-                    if only is not None and row["db"] != only:
-                        continue
-                    result = verify["results"].get(row["db"]) if verify["ok"] and row["db"] else None
-                    sections.append({"row": row, "verify": result})
-            tab = request.query_params.get("tab")
-            return {"db_status": status, "db_verify": verify, "sections": sections, "only": only, "services": actions.SERVICES, "databases": actions.DATABASES, "db_password_kept": session.work.db_password_kept, "tab": tab if tab in DATABASE_TABS else DATABASE_TABS[0]}
+    def services_build(session, answers):
+        answers = {**answers, "ports": answers["status"]}
+        blocks = pages.build(answers, {"status": pages.databases_status_block, "ports": overview.databases_block, "verify": pages.databases_verify_block, "workers": pages.workers_block})
+        status, verify = blocks["status"], blocks["verify"]
+        checks = {name: dict(check, findings=[dict(finding, restart=restart_of(finding)) for finding in check["findings"]]) for name, check in verify["results"].items()} if verify["ok"] else {}
+        mcp_check, jobs_check = checks.pop("mcp", None), checks.pop("jobs", None)
+        rows = service_rows(status, checks) if status["ok"] else []
+        # A result of the check without a database's row (the status could not be read): a row of its own, its state not known.
+        rows += [{"db": None, "title": pages.DATABASE_NAMES.get(name, check["name"]), "state": "unknown", "check": check} for name, check in checks.items() if name not in {row["db"] for row in rows}]
+        return {
+            "db_status": status, "db_verify": verify, "ports": blocks["ports"], "rows": rows, "mcp_check": mcp_check, "jobs_check": jobs_check, "workers": blocks["workers"],
+            "services": actions.SERVICES, "databases": actions.DATABASES, "titles": pages.DATABASE_NAMES, "db_password_kept": session.work.db_password_kept, "add_inputs": actions.TABLE["worker.add"].inputs,
+        }
 
-        return build
+    @api.get("/services")
+    async def services_page(request: Request):
+        # The workers are read without a ping: their rows are drawn at once, "checking…", and the state part (`/workers/state`) answers each one's state.
+        return await page(request, "services", "Services", "services.html", plan_of(("status", "db.status", {}), ("verify", "db.verify", {}), ("workers", "worker.list", {"ping": False})), services_build, keeps="all")
 
+    def to_services(request):
+        return RedirectResponse("/services" + ("?fresh=1" if kept.wants_fresh(request) else ""), status_code=303)
+
+    # The addresses of the pages this one replaced.
     @api.get("/databases")
-    async def databases_page(request: Request):
-        return await page(request, "databases", "Databases", "databases.html", plan_of(("status", "db.status", {}), ("verify", "db.verify", {})), databases_build(None, request), keeps="all")
+    @api.get("/workers")
+    async def old_pages(request: Request):
+        return to_services(request)
 
     @api.get("/databases/{name}")
-    async def database_page(request: Request, name: str):
-        if name not in actions.DATABASES:
-            return _not_found()
-        return await page(request, "databases", f"Database {name}", "databases.html", plan_of(("status", "db.status", {}), ("verify", "db.verify", {})), databases_build(name, request), keeps="all")
-
-    # ── workers ──
-
-    @api.get("/workers")
-    async def workers_page(request: Request):
-        # Read without a ping: the cards are drawn at once, "checking…", and the state part (`/workers/state`) answers each one's state.
-        def build(session, answers):
-            blocks = pages.build(answers, {"workers": pages.workers_block})
-            return {"workers": blocks["workers"], "rows": blocks["workers"]["rows"] if blocks["workers"]["ok"] else [], "add_inputs": actions.TABLE["worker.add"].inputs}
-
-        return await page(request, "workers", "Workers", "workers.html", plan_of(("workers", "worker.list", {"ping": False})), build, keeps="all")
+    async def old_database_page(request: Request, name: str):
+        return to_services(request) if name in actions.DATABASES else _not_found()
 
     worker_states = Gate(limits.worker_state_workers)
 
     @api.get("/workers/state")
     async def workers_state(request: Request):
-        """The Workers tab's state part, asked once the page has loaded: the broker asked first whether it still knows the session, then `worker.list` with a ping (up to 10 s for a worker that does not answer) and, when a worker has a run in hand, `run.list` (a run in hand is a link only when it is a recorded run of this deployment), each with WORKER_STATE_SECONDS. Each card's state is sent out of band; a failure is the part's one line and every card says it was not checked. A full bound answers 204."""
+        """The state part of the Services page's GPU workers, asked once the page has loaded: the broker asked first whether it still knows the session, then `worker.list` with a ping (up to 10 s for a worker that does not answer) and, when a worker has a run in hand, `run.list` (a run in hand is a link only when it is a recorded run of this deployment), each with WORKER_STATE_SECONDS. Each row's state and details are sent out of band; a failure is the part's one line and every row says it was not checked. A full bound answers 204."""
         session_id, session = ctx.current(request)
         if session is None:
             return ctx.to_login(request, clear_cookie=bool(session_id))
@@ -543,7 +554,7 @@ def install(api, ctx, queue_hooks):
             fields = actions.parse_form(action, form)
         except actions.Refused as refused:
             label = action.inputs[refused.field].label if refused.field in action.inputs else None
-            return ctx.frame("refused.html", ACTIVE.get(name, "databases"), session, 400, title="Not taken", line=FORM_REFUSED, field=label, source_name=source_of(name, form))
+            return ctx.frame("refused.html", ACTIVE.get(name, "services"), session, 400, title="Not taken", line=FORM_REFUSED, field=label, source_name=source_of(name, form))
         pending = session.work.add_pending(name, fields, ctx.clock())
         return RedirectResponse(f"/pending/{pending.id}", status_code=303)
 

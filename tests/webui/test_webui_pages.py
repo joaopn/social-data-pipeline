@@ -94,7 +94,7 @@ def test_no_rendered_page_holds_inline_code(client, broker, make_app, make_clien
     """Bug class: inline code that only appears in a page as rendered (a block, a notice, an error output)."""
     broker.answers["db.status"] = db_status(auth={"enabled": False, "rw_users": []}, mcp=[{"db": "postgres", "port": 8000, "running": True}])
     broker.answers["run.list"] = run_list(a_run(), docker_available=False)
-    pages = [client.get(route).text for route in ("/overview", "/sources", "/sources/demo", "/databases", "/databases/postgres", "/runs", "/system")]
+    pages = [client.get(route).text for route in ("/overview", "/sources", "/sources/demo", "/services", "/runs", "/system")]
     broker.answers["source.list"] = broker_client.BrokerError("failed", "x", details={"errors": HOSTILE})
     pages.append(client.get("/overview?fresh=1").text)
     stranger = make_client(make_app())
@@ -221,7 +221,7 @@ def test_the_newest_runs_are_listed_by_their_start_and_only_a_run_alive_can_be_c
 
 def test_the_pages_call_nothing_but_read_verbs(client, broker, make_app, make_client):
     """Bug class: a page or a GET calling a verb that changes something (the full sweep of every GET route is `test_webui_management.py`, property i)."""
-    for route in ("/", "/overview", "/sources", "/sources/demo", "/databases", "/databases/postgres", "/runs", "/system", "/login", "/healthz"):
+    for route in ("/", "/overview", "/sources", "/sources/demo", "/services", "/runs", "/system", "/login", "/healthz"):
         client.get(route)
         client.head(route)
     client.post("/logout", data={"form_token": form_token(client)}, headers={"origin": ORIGIN})
@@ -371,11 +371,11 @@ def test_a_second_opening_asks_for_the_runs_and_no_kept_figure(client, broker):
     """Bug class: a page of the Management window that starts the host's slow reads again on every view."""
     broker.answers["source.status"] = lambda fields: source_status(fields["name"], profiles=("parse", "mongo_ingest"))
     broker.answers["worker.list"] = workers_by_ping(a_worker())
-    openings = (("/overview", "/overview/live"), ("/sources/demo?tab=files", "/sources/_rail"), ("/databases?tab=verify",), ("/workers", "/workers/state"))
+    openings = (("/overview", "/overview/live"), ("/sources/demo?tab=files", "/sources/_rail"), ("/services", "/workers/state"))
     for paths in openings:
         for path in paths:
             assert client.get(path).status_code == 200
-    for paths, asked in zip(openings, (["run.list"] * 2, ["run.list"] * 2, [], [])):
+    for paths, asked in zip(openings, (["run.list"] * 2, ["run.list"] * 2, [])):
         broker.calls.clear()
         pages = [client.get(path) for path in paths]
         assert [page.status_code for page in pages] == [200] * len(paths) and [verb for verb in broker.verbs_called() if verb != "audit.list"] == asked

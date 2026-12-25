@@ -217,7 +217,7 @@ def test_the_command_shown_is_what_the_cli_parses():
     assert (parsed.command, parsed.db_command, parsed.source) == ("db", "create-indexes", "demo.v2-x")
 
 
-def test_the_databases_page_and_a_sources_page_lead_to_the_picker(client):
+def test_the_services_page_and_a_sources_page_lead_to_the_picker(client):
     """Bug class: the form exists but no page leads to it."""
-    assert 'href="/indexes"' in client.get("/databases").text
+    assert 'href="/indexes"' in client.get("/services").text
     assert 'href="/indexes?source=demo"' in client.get("/sources/demo?tab=configuration").text

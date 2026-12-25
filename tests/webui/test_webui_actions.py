@@ -84,7 +84,7 @@ def main_text(page):
 def forms_of(page):
     """Each form of a page that posts to /pending: {field name: value} of its inputs (hidden ones with their value, others with the empty text), selects with their options."""
     found = []
-    for body in re.findall(r'<form method="post" action="/pending" class="action-form[^"]*">(.*?)</form>', page, re.DOTALL):
+    for body in re.findall(r'<form method="post" action="/pending" class="(?:action-form[^"]*|db)"[^>]*>(.*?)</form>', page, re.DOTALL):
         fields = {}
         for tag in re.findall(r"<input [^>]*>", body):
             name = re.search(r'name="([^"]*)"', tag).group(1)
@@ -96,23 +96,19 @@ def forms_of(page):
     return found
 
 
-def test_the_databases_page_offers_the_registrys_choices(client, broker):
-    """Bug class: a start or stop form offering a service the broker refuses (or missing one), a reset or removal form for a database that is not configured, or one without its database."""
-    broker.answers["db.status"] = db_status()
-    forms = forms_of(client.get("/databases").text)
+def test_the_services_page_offers_the_registrys_choices(client, broker):
+    """Bug class: a start or stop form of a service the broker refuses, no way to start or stop every service, a reset or removal form for a database that is not configured, or one without its database."""
+    broker.answers["db.status"] = db_status(mcp=[{"db": "mongo", "port": 3000, "running": True, "read_only": True}], jobs={"port": 8050, "running": False})
+    forms = forms_of(client.get("/services").text)
     by_action = {}
     for fields in forms:
         by_action.setdefault(fields["action"], []).append(fields)
-    # One start and one stop form with every service to choose from; the cards' buttons carry one service each, always one the registry takes.
-    choosing = {name: [fields for fields in by_action[name] if isinstance(fields["service"], list)] for name in ("db.start", "db.stop")}
-    assert [fields["service"] for fields in choosing["db.start"]] == [["", *actions.SERVICES]]
-    assert [fields["service"] for fields in choosing["db.stop"]] == [["", *actions.SERVICES]]
-    assert set(choosing["db.start"][0]) == {"form_token", "action", "service", "admin_password"}
-    assert [fields["service"] for fields in by_action["db.start"] if not isinstance(fields["service"], list)] == ["postgres", "mongo"]
-    assert [fields["service"] for fields in by_action["db.stop"] if not isinstance(fields["service"], list)] == ["postgres", "mongo"]
-    assert [fields["db"] for fields in by_action["db.reset"]] == ["postgres", "mongo"]
-    assert [fields["db"] for fields in by_action["db.unsetup"]] == ["postgres", "mongo"]
-    assert set(by_action) == {"db.start", "db.stop", "db.reset", "db.unsetup", "db.unsetup_mcp", "db.unsetup_jobs", "session.set_db_password", "session.clear_db_password"}
+    # The start and the stop of every service (an empty choice), then one per service of the state they apply to, always a service the registry takes.
+    assert [fields["service"] for fields in by_action["db.start"]] == ["", "mongo", "jobs"] and [fields["service"] for fields in by_action["db.stop"]] == ["", "postgres", "mongo-mcp"]
+    assert all(set(fields) == {"form_token", "action", "service", "admin_password"} for fields in by_action["db.start"])
+    assert [fields["db"] for fields in by_action["db.reset"]] == ["mongo", "postgres"]
+    assert [fields["db"] for fields in by_action["db.unsetup"]] == ["mongo", "postgres"]
+    assert set(by_action) == {"db.start", "db.stop", "db.reset", "db.unsetup", "db.unsetup_mcp", "db.unsetup_jobs", "session.set_db_password", "session.clear_db_password", "worker.add"}
     assert set(by_action["session.set_db_password"][0]) == {"form_token", "action", "password"}
 
 
@@ -754,9 +750,9 @@ def test_put_back_drops_an_action_that_expired_during_the_call_and_keeps_the_bou
 
 def test_keeping_and_forgetting_the_database_password_is_said_on_the_pages(client, broker, token):
     """Bug class: a page that says a database password is kept when it is not (a run then fails on a missing password), or the reverse."""
-    assert "No database admin password is kept for this session" in client.get("/databases").text
+    assert "No database admin password is kept for this session" in client.get("/services").text
     confirm(client, pending_path(choose(client, "session.set_db_password", token, password=SECRET)), token, PASSWORD)
-    assert "A database admin password is kept for this session" in client.get("/databases").text
+    assert "A database admin password is kept for this session" in client.get("/services").text
     confirm(client, pending_path(choose(client, "session.clear_db_password", token)), token)
-    assert "No database admin password is kept for this session" in client.get("/databases").text
+    assert "No database admin password is kept for this session" in client.get("/services").text
 

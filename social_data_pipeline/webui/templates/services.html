@@ -1,0 +1,261 @@
+{#- The Services page (`/services`, `management.services_build`): one row per database, set up or not, one per MCP server and one for the query scheduler, one per GPU worker, each with the one button that applies to its state (Start or Stop, or Set up…) and its rare actions in a menu. Under a row the findings of the setup check, one note row each. A form or a button makes a pending action with its fields preset; an action with inputs (a start's admin password, a worker's fields, the session's password) has them in a side panel. The workers are drawn "checking…" until the state part (`/workers/state`, asked once the page has loaded) answers each one's state out of band. -#}
+{% extends "frame.html" %}
+{% import "_forms.html" as forms with context %}
+{% import "_worker_macros.html" as wm %}
+
+{#- One button that makes a pending action with its fields preset: a row's Stop, an item of a menu. -#}
+{% macro post(action, label, hidden={}, cls="") -%}
+<form method="post" action="/pending" class="action-form inline">{{ forms.token() }}<input type="hidden" name="action" value="{{ action }}">
+  {%- for key, value in hidden.items() %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor -%}
+  <button type="submit"{% if cls %} class="{{ cls }}"{% endif %}>{{ label }}</button></form>
+{%- endmacro %}
+
+{% macro menu(name) -%}
+<details class="menu"><summary class="btn sm icon ghost" title="More for {{ name }}" aria-label="More for {{ name }}">⋯</summary><div class="pop">{{ caller() }}</div></details>
+{%- endmacro %}
+
+{#- A service's Start (its panel asks for the admin password) or Stop, whichever applies. -#}
+{% macro toggle(service, state) -%}
+{%- if service in services and state == "running" %}{{ post("db.stop", "Stop", {"service": service}, "btn sm") }}
+{%- elif service in services and state == "stopped" %}{% if service in databases %}<a class="btn sm" href="/databases/setup/start?db={{ service }}" data-open="panel-start-{{ service }}">Start</a>{% else %}<button type="button" class="btn sm" data-open="panel-start-{{ service }}">Start</button>{% endif %}
+{%- endif %}
+{%- endmacro %}
+
+{% macro state(value) -%}
+<span class="st{{ ' ok' if value == 'running' }}{{ ' muted' if value == 'unknown' }}"><i></i>{{ {"running": "running", "stopped": "stopped", "unset": "not set up", "unknown": "not known"}[value] }}</span>
+{%- endmacro %}
+
+{#- A read that failed (`_failure.html`), with what it was to read: the page has three. -#}
+{% macro failure(label, block) -%}
+<p class="notice notice-bad"><b>{{ label }} could not be read:</b> {{ block.sentence }}</p>
+{%- if block.errors %}
+<pre class="output">{{ block.errors }}</pre>
+{%- endif %}
+{%- endmacro %}
+
+{#- The findings of one result of the setup check, a note row each: what is wrong, and its fix as a link where the web UI has it. -#}
+{% macro notes(check, columns) -%}
+{%- for finding in (check.findings if check else []) %}
+<tr class="note"><td colspan="{{ columns }}"><b>{{ finding.category }}:</b> {{ finding.message }}{% if finding.restart %} <a href="/restart?services={{ finding.restart }}" title="{{ finding.fix }}">Restart {{ titles[finding.restart] }}…</a>{% elif finding.fix and finding.fix != "-" %} · Fix: <code>{{ finding.fix }}</code>{% endif %}</td></tr>
+{%- endfor %}
+{%- endmacro %}
+
+{#- A side panel that posts one action: its inputs are the caller's, its button stands in the foot beside `extra`. -#}
+{% macro panel(id, title, action, button, hidden={}, extra="") -%}
+<aside class="drawer" id="{{ id }}" role="dialog" aria-labelledby="{{ id }}-title">
+  <div class="dh"><h2 id="{{ id }}-title">{{ title }}</h2><button type="button" class="btn icon ghost right" data-close title="Close" aria-label="Close">✕</button></div>
+  <form method="post" action="/pending" class="db" id="{{ id }}-form">
+    {{ forms.token() }}
+    <input type="hidden" name="action" value="{{ action }}">
+    {%- for key, value in hidden.items() %}
+    <input type="hidden" name="{{ key }}" value="{{ value }}">
+    {%- endfor %}
+    {{ caller() }}
+  </form>
+  <div class="df"><button type="submit" form="{{ id }}-form" class="btn primary">{{ button }}</button>{% if extra %}{{ extra }}{% else %}<button type="button" class="btn ghost" data-close>Cancel</button>{% endif %}</div>
+</aside>
+{%- endmacro %}
+
+{% macro start_panel(service, name) -%}
+{%- call panel("panel-start-" ~ (service or "every"), "Start " ~ name, "db.start", "Start…", {"service": service}) %}
+{{ forms.admin_password(db_password_kept) }}
+{%- endcall %}
+{%- endmacro %}
+
+{% block shell %}
+<main class="main services">
+<div class="head"><h1>Services</h1><span class="muted">databases, access for agents, GPU workers</span>
+  <span class="right">{% include "_stamp.html" %}
+    <button type="button" class="btn sm ghost" data-open="panel-password" title="{{ 'A' if db_password_kept else 'No' }} database admin password is kept for this session"><span aria-hidden="true">🔑</span> Admin password: {{ "kept" if db_password_kept else "not kept" }}</button>
+    <details class="menu"><summary class="btn icon" title="More" aria-label="More">⋯</summary><div class="pop">
+      <a href="/databases/setup/start" data-open="panel-start-every">Start every service…</a>
+      {{ post("db.stop", "Stop every service…", {"service": ""}) }}
+      <hr>
+      <a href="{{ stamp.href }}">Check the setup again</a>
+      <a href="/indexes">Create indexes…</a>
+    </div></details>
+    <a class="btn" href="/databases/setup?new=1">Set up a database…</a></span>
+</div>
+{%- if ports.ok and ports.open_ports %}
+{%- set count = ports.open_ports | map(attribute="ports") | map("length") | sum %}
+<details class="att"><summary><span class="st wait"><i></i></span><span><b>Open ports:</b> {{ count }} port{{ " is" if count == 1 else "s are" }} published on every address of this machine.</span><span class="muted small right">Details ▾</span></summary>
+  <p class="ink2 small">{% for service in ports.open_ports %}{{ service.service }} ({{ service.ports | join(", ") }}){% if not loop.last %}, {% endif %}{% endfor %}: other machines can reach them.</p></details>
+{%- endif %}
+
+<h2 class="sec">Databases</h2>
+{%- if not db_status.ok %}
+{{ failure("The databases", db_status) }}
+{%- endif %}
+{%- if not db_verify.ok %}
+{{ failure("The setup check", db_verify) }}
+{%- else %}
+{%- for warning in db_verify.warnings %}
+<div class="att"><span class="st wait"><i></i></span><span>{{ warning }}</span></div>
+{%- endfor %}
+{%- endif %}
+{%- if rows %}
+<table class="tbl">
+  <thead><tr><th scope="col">State</th><th scope="col">Service</th><th scope="col">Ports</th><th scope="col">Details</th><th scope="col">Checks</th><th></th></tr></thead>
+  <tbody>
+  {%- for row in rows %}
+    <tr>
+      <td>{{ state(row.state) }}</td>
+      <td><span class="nm{{ ' muted' if row.state == 'unset' }}">{{ row.title }}</span>{% if row.db == "postgres" %} <span class="tag">legacy</span>{% endif %}</td>
+      {%- if row.state in ("unset", "unknown") %}
+      <td class="muted">–</td>
+      <td class="muted">{% if row.state == "unset" and row.db == "postgres" %}New analytics work targets StarRocks.{% endif %}</td>
+      {%- else %}
+      <td class="mono ports">{{ row.ports | join(" · ") }}</td>
+      <td class="ink2">{% if row.admin_user %}admin <span class="mono">{{ row.admin_user }}</span>{% else %}no admin user: authentication is off{% endif %} · <span class="mono">{{ row.path }}</span></td>
+      {%- endif %}
+      <td>
+        {%- if row.state == "unset" %}
+        {%- elif row.check is none %}<span class="muted">{{ "no result" if db_verify.ok else "not read" }}</span>
+        {%- elif row.check.ok %}<span class="st ok"><i></i>no drift</span>
+        {%- else %}<span class="st wait"><i></i>{% if row.check.findings %}{{ row.check.findings | length }} finding{{ "s" if row.check.findings | length != 1 }}{% else %}drift{% endif %}</span>{% endif %}</td>
+      <td class="act">
+        {%- if row.state == "unset" %}<a class="btn sm" href="/databases/setup?new=1&amp;db={{ row.db }}">Set up…</a>
+        {%- elif row.db and row.state != "unknown" %}{{ toggle(row.db, row.state) }}
+        {%- call menu(row.title) %}
+          <a href="/databases/setup?change=1&amp;db={{ row.db }}">Change the setup…</a>
+          <a href="/indexes?database={{ row.db }}">Create indexes…</a>
+          <hr>
+          {{ post("db.reset", "Reset: delete its data…", {"db": row.db}, "danger") }}
+          {{ post("db.unsetup", "Remove the database…", {"db": row.db}, "danger") }}
+        {%- endcall %}
+        {%- endif %}</td>
+    </tr>
+    {{- notes(row.check, 6) }}
+  {%- endfor %}
+  </tbody>
+</table>
+{%- endif %}
+
+{% macro mcp_menu() -%}
+{%- call menu("the MCP servers") %}
+  <a href="/setup/mcp">Change the MCP servers…</a>
+  <hr>
+  {{ post("db.unsetup_mcp", "Remove the MCP configuration…", {}, "danger") }}
+{%- endcall %}
+{%- endmacro %}
+<h2 class="sec">Access for agents <span class="x">MCP servers and the query scheduler</span></h2>
+<table class="tbl">
+  <thead><tr><th scope="col">State</th><th scope="col">Service</th><th scope="col">Port</th><th scope="col">Details</th><th></th></tr></thead>
+  <tbody>
+  {%- for server in (db_status.mcp if db_status.ok else []) %}
+    {%- set server_state = "running" if server.running else "stopped" %}
+    <tr>
+      <td>{{ state(server_state) }}</td>
+      <td><span class="nm">{{ server.name }}</span></td>
+      <td class="mono">{{ server.port }}</td>
+      <td class="ink2">{{ "logs in as the read-only user" if server.read_only else "does not log in as a read-only user" }}</td>
+      <td class="act">{{ toggle(server.name, server_state) }}{{ mcp_menu() }}</td>
+    </tr>
+  {%- else %}
+    <tr>
+      <td>{{ state("unset" if db_status.ok else "unknown") }}</td>
+      <td><span class="nm muted">MCP servers</span></td>
+      <td class="muted">–</td>
+      <td class="muted">Let the chat's assistant and outside agents query a database.</td>
+      <td class="act">{% if db_status.ok %}<a class="btn sm" href="/setup/mcp">Set up…</a>{% else %}{{ mcp_menu() }}{% endif %}</td>
+    </tr>
+  {%- endfor %}
+  {{- notes(mcp_check, 5) }}
+  {%- set jobs = db_status.jobs if db_status.ok else none %}
+  {%- set jobs_state = "unknown" if not db_status.ok else "unset" if jobs is none else "running" if jobs.running else "stopped" %}
+    <tr>
+      <td>{{ state(jobs_state) }}</td>
+      <td><span class="nm{{ ' muted' if jobs is none }}">Query scheduler</span></td>
+      {%- if jobs is none %}
+      <td class="muted">–</td>
+      <td class="muted">Runs the long queries of the Queue window.</td>
+      {%- else %}
+      <td class="mono">{{ jobs.port }}</td>
+      {#- The top bar's part (`_status.html`) fills in how many queries wait. #}
+      <td class="ink2"><span class="queue-waits"></span><a href="/queue">Open Queue</a></td>
+      {%- endif %}
+      <td class="act">
+        {%- if jobs_state == "unset" %}<a class="btn sm" href="/setup/queue">Set up…</a>
+        {%- else %}{{ toggle("jobs", jobs_state) }}
+        {%- call menu("the query scheduler") %}
+          <a href="/setup/queue">Change the scheduler…</a>
+          <hr>
+          {{ post("db.unsetup_jobs", "Remove the scheduler's configuration…", {}, "danger") }}
+        {%- endcall %}
+        {%- endif %}</td>
+    </tr>
+  {{- notes(jobs_check, 5) }}
+  </tbody>
+</table>
+
+<h2 class="sec">GPU workers <span class="x">machines that run the classifiers through a shared folder</span></h2>
+{%- if not workers.ok %}
+{{ failure("The workers", workers) }}
+{%- elif not workers.rows %}
+<p class="muted">No GPU worker is added.</p>
+{%- else %}
+<div hx-get="/workers/state" hx-trigger="load" hx-swap="outerHTML"></div>
+<table class="tbl">
+  <thead><tr><th scope="col">State</th><th scope="col">Worker</th><th scope="col">GPUs</th><th scope="col">Details</th><th></th></tr></thead>
+  <tbody>
+  {%- for row in workers.rows %}
+    <tr>
+      <td>{{ wm.state(row) }}</td>
+      <td><span class="nm">{{ row.name }}</span></td>
+      <td{% if row.gpus is not none %} class="mono"{% endif %}>{% if row.gpus is none %}<span class="unfinished">not set: remove and add the worker again</span>{% else %}GPUs {{ row.gpus }}{% endif %}</td>
+      <td class="ink2">{{ wm.details(row, workers.sdp_version) }}</td>
+      <td class="act">
+        {%- call menu(row.name) %}
+          <button type="button" data-open="panel-command-{{ row.key }}">Show its start command</button>
+          {%- if row.raw_name %}
+          <hr>
+          {{ post("worker.remove", "Remove the worker…", {"name": row.raw_name}, "danger") }}
+          {%- endif %}
+        {%- endcall %}</td>
+    </tr>
+  {%- endfor %}
+  </tbody>
+</table>
+{%- endif %}
+<button type="button" class="btn sm" data-open="panel-worker">+ Add a worker</button>
+</main>
+
+<div class="scrim"></div>
+{% call panel("panel-worker", "Add a GPU worker", "worker.add", "Add worker…") %}
+{{ forms.field("name", add_inputs["name"], hint="") }}
+{{ forms.field("shared_folder", add_inputs["shared_folder"], hint="Where this machine mounts the share.") }}
+<label class="f">{{ add_inputs["gpus"].label }}<input type="text" class="mono" name="gpus" autocomplete="off" spellcheck="false" placeholder="0,1" required><span class="muted small">GPU numbers on the GPU machine, comma-separated, as nvidia-smi shows them.</span></label>
+{{ forms.field("gpu_shared_folder", add_inputs["gpu_shared_folder"], hint="Where the GPU machine mounts the share. Same as above unless it differs there.", placeholder_from="shared_folder") }}
+{%- endcall %}
+{% call panel("panel-password", "Database admin password", "session.set_db_password", "Keep it for this session…", extra=post("session.clear_db_password", "Forget it", {}, "btn ghost")) %}
+<p class="ink2">{% if db_password_kept %}A database admin password is kept for this session: a start and a run use it when their form leaves the field empty.{% else %}No database admin password is kept for this session.{% endif %}</p>
+<label class="f">Database admin password
+  <input type="password" name="password" autocomplete="off" maxlength="1024" required>
+</label>
+{%- endcall %}
+{{ start_panel("", "every service") }}
+{%- for row in rows if row.db and row.state == "stopped" %}
+{{ start_panel(row.db, row.title) }}
+{%- endfor %}
+{%- if db_status.ok %}
+{%- for server in db_status.mcp if server.name in services and not server.running %}
+{{ start_panel(server.name, server.name) }}
+{%- endfor %}
+{%- if db_status.jobs and not db_status.jobs.running %}
+{{ start_panel("jobs", "the query scheduler") }}
+{%- endif %}
+{%- endif %}
+{%- for row in (workers.rows if workers.ok else []) %}
+<aside class="drawer" id="panel-command-{{ row.key }}" role="dialog" aria-labelledby="panel-command-{{ row.key }}-title">
+  <div class="dh"><h2 id="panel-command-{{ row.key }}-title">Start {{ row.name }}</h2><button type="button" class="btn icon ghost right" data-close title="Close" aria-label="Close">✕</button></div>
+  <div class="db">
+    <p>On the GPU machine, run:</p>
+    {{ wm.copyable("start-" ~ row.key, row.start_line) }}
+    {%- if row.raw_name %}
+    <p class="muted small">Then run the classifiers of a source on it, from the source's page or in a terminal here:</p>
+    <div class="cli wrap"><span>python sdp.py run ml --source &lt;name&gt; --worker <b>{{ row.name }}</b></span></div>
+    {%- endif %}
+  </div>
+</aside>
+{%- endfor %}
+{% endblock %}

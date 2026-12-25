@@ -22,7 +22,7 @@ pytest.importorskip("fastapi")
 pytest.importorskip("starlette.testclient")
 
 from test_webui_pages import inline_code
-from webui_helpers import DONE, ORIGIN, PASSWORD, confirm, form_token, llm_settings, log_in, pending_path, restart_needed, wait_until
+from webui_helpers import DONE, ORIGIN, PASSWORD, confirm, db_status, form_token, llm_settings, log_in, pending_path, restart_needed, wait_until
 
 from social_data_pipeline.control import client as broker_client
 from social_data_pipeline.webui import actions, llm_setup
@@ -149,10 +149,13 @@ def test_the_login_stays_on_while_it_is_on(app, client, broker):
     assert kept(app, client, post(client, "/setup/queue", drawn_form(page, "/setup/queue"))).fields["auth_enabled"] is True
 
 
-def test_the_databases_page_links_both_forms_and_the_pages_have_no_inline_code(client, broker):
-    """Bug class: a form nobody reaches from the page the mock-up puts its Change… on; inline script or style, which the content policy blocks."""
-    page = client.get("/databases").text
-    assert '<a class="btn sm" href="/setup/mcp">Change…</a>' in page and '<a class="btn sm" href="/setup/queue">Change…</a>' in page
+def test_the_services_page_links_both_forms_and_the_pages_have_no_inline_code(client, broker):
+    """Bug class: a form nobody reaches from the Services page; inline script or style, which the content policy blocks."""
+    page = client.get("/services").text
+    assert '<a class="btn sm" href="/setup/mcp">Set up…</a>' in page and '<a class="btn sm" href="/setup/queue">Set up…</a>' in page
+    broker.answers["db.status"] = db_status(mcp=[{"db": "postgres", "port": 8000, "running": True, "read_only": True}], jobs={"port": 8050, "running": True})
+    page = client.get("/services?fresh=1").text
+    assert '<a href="/setup/mcp">Change the MCP servers…</a>' in page and '<a href="/setup/queue">Change the scheduler…</a>' in page
     for route in ("/setup/mcp", "/setup/queue", "/restart?services=postgres"):
         assert inline_code(client.get(route).text) == [], route
 

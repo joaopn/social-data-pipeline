@@ -216,7 +216,7 @@ def test_a_data_path_changed_is_said_on_the_confirm_page_with_the_old_folder(cli
     wait_until(lambda: "db.setup" in broker.verbs_called())
     sent = [request["fields"] for request in broker.requests if request["verb"] == "db.setup"][0]
     assert sent["pgdata_path"] == "/mnt/pg" and "mongo_data_path" not in sent and sent["ro_password_mode"] == "keep" and sent["auth"] is True
-    assert 'href="/databases"' in client.get(outcome).text
+    assert 'href="/services"' in client.get(outcome).text
 
 
 def test_the_lines_and_changes_of_a_change_are_pinned_whole():
@@ -233,7 +233,7 @@ def test_the_lines_and_changes_of_a_change_are_pinned_whole():
     assert CHANGED_LINES[-1] == setup_db_table.RESTART == actions._NOTHING_RESTARTS
 
 
-def test_the_databases_page_offers_change(client, broker):
-    """Bug class: the database cards and the page without a way to change a database set up."""
-    page = main_html(client.get("/databases").text)
-    assert 'href="/databases/setup?change=1"' in page and 'href="/databases/setup?change=1&amp;db=postgres"' in page and 'href="/databases/setup?change=1&amp;db=mongo"' in page
+def test_the_services_page_offers_change(client, broker):
+    """Bug class: the rows of the databases without a way to change one that is set up."""
+    page = main_html(client.get("/services").text)
+    assert 'href="/databases/setup?change=1&amp;db=postgres"' in page and 'href="/databases/setup?change=1&amp;db=mongo"' in page

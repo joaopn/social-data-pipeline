@@ -1,4 +1,4 @@
-"""The "Set up a database" wizard of the Databases page (`sdp db setup`: the first time, a database added, or "Change…" of the databases set up); `install(api, ctx)` adds its routes, before the Management pages' (`/databases/setup` would otherwise be read as a database's name).
+"""The "Set up a database" wizard of the Services page (`sdp db setup`: the first time, a database added, or "Change…" of the databases set up); `install(api, ctx)` adds its routes, before the Management pages' (`/databases/setup` would otherwise be read as a database's name).
 
 A change (`?change=1`, mode `change`) is the terminal's `db setup` run over the setup: it reads `db.settings` (the current answers, never a password) instead of `db.status`, fills the steps in with them (`setup_db_table.prefill`), keeps a path in the answers only when it differs from the current one (so one left as it is is written exactly as it is), offers to keep the tablespaces, the extra StarRocks disks, the PGTune output and the read-only password, refuses authentication switched off on its step (the broker refuses it too), and gives the pending action the confirm page's lines and the list of what changes (old, new) made with the read, and the outcome page's way to restart.
 
@@ -255,12 +255,12 @@ def install(api, ctx):
         return PlainTextResponse("Not found.\n", status_code=404)
 
     def expired(session):
-        return ctx.frame("refused.html", "databases", session, 410, title="Set up a database", line=EXPIRED, field=None, back=("/databases/setup?new=1", "Start again"))
+        return ctx.frame("refused.html", "services", session, 410, title="Set up a database", line=EXPIRED, field=None, back=("/databases/setup?new=1", "Start again"))
 
     def show(session, draft, step, status=200):
         model = step_model(draft, step)
         draft.error = None
-        return ctx.frame("setup_db.html", "databases", session, status, title=model["heading"], wizard=model)
+        return ctx.frame("setup_db.html", "services", session, status, title=model["heading"], wizard=model)
 
     @api.get("/databases/setup")
     async def start(request: Request):
@@ -271,14 +271,14 @@ def install(api, ctx):
         verb = "db.settings" if change else "db.status"
         answer = await ctx.pages.run(lambda: call_broker(lambda: ctx.broker(token=session.token, timeout=limits.read_seconds), lambda made: actions.call(made, verb, {})))
         if answer is BUSY_GATE:
-            return ctx.frame("busy.html", "databases", session, 503, title="Set up a database", line=BUSY)
+            return ctx.frame("busy.html", "services", session, 503, title="Set up a database", line=BUSY)
         kind, value = answer
         if kind == "error" and session_ends(value):
             ctx.sessions.forget(session_id)
             return ctx.to_login(request, why(value), clear_cookie=True)
         block = pages.build({"status": answer}, {"status": settings_block if change else pages.databases_status_block})["status"]
         if not block["ok"]:
-            return ctx.frame("refused.html", "databases", session, 503, title=CHANGE_TITLE if change else "Set up a database", line=block["sentence"], field=None, back=("/databases", "Back to Databases"))
+            return ctx.frame("refused.html", "services", session, 503, title=CHANGE_TITLE if change else "Set up a database", line=block["sentence"], field=None, back=("/services", "Back to Services"))
         configured = block["configured"]
         if change:
             if not configured:
@@ -316,7 +316,7 @@ def install(api, ctx):
         picked = request.query_params.get("db")
         if picked is not None and picked not in DATABASES:
             return not_found()
-        return ctx.frame("setup_db_start.html", "databases", session, title="Start it now", service=picked, database_name=NAMES.get(picked), db_password_kept=session.work.db_password_kept)
+        return ctx.frame("setup_db_start.html", "services", session, title="Start it now", service=picked, database_name=NAMES.get(picked), db_password_kept=session.work.db_password_kept)
 
     @api.get("/databases/setup/{step}")
     async def show_step(request: Request, step: str):
@@ -352,7 +352,7 @@ def install(api, ctx):
         shown = None
         if draft.mode == "change":
             # Made with the read the form started from: the old values the confirm page names (the old data folders among them).
-            shown = {"writes": table.writes(fields, draft.current), "changes": table.changes(fields, draft.current), "back": ("/databases", "Databases")}
+            shown = {"writes": table.writes(fields, draft.current), "changes": table.changes(fields, draft.current), "back": ("/services", "Services")}
         pending = session.work.add_pending("db.setup", fields, now, shown=shown)
         # The pending action holds the passwords now; the draft keeps the other answers for a new attempt.
         for name in SECRETS:

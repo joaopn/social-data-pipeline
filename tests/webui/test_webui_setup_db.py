@@ -1,4 +1,4 @@
-"""Tests for the "Set up a database" wizard (`webui.setup_db`) and its table entry (`webui.setup_db_table`): `sdp db setup` for a database not set up yet, from the Databases page.
+"""Tests for the "Set up a database" wizard (`webui.setup_db`) and its table entry (`webui.setup_db_table`): `sdp db setup` for a database not set up yet, from the Services page.
 
 The contracts pinned here, each test naming the bug class it catches:
 
@@ -6,7 +6,7 @@ The contracts pinned here, each test naming the bug class it catches:
 - A step's answers are kept across Back and Next; a password is never drawn back into a page; an expired wizard is gone.
 - Every step's form stays under the guard's 64 fields, with the most rows a list can have.
 - The confirm page's lines of what a setup writes, pinned whole for a first-time setup and for a database added.
-- The way to start a database after its setup ("Start it now") and the Databases page's buttons.
+- The way to start a database after its setup ("Start it now") and the Services page's buttons.
 
 Passwords are made-up values.
 """
@@ -208,9 +208,9 @@ def test_the_command_shown_is_what_the_cli_parses():
         assert (parsed.command, parsed.db_command, parsed.add) == ("db", "setup", add)
 
 
-def test_the_databases_page_offers_the_setup_and_start_it_now(client, broker):
+def test_the_services_page_offers_the_setup_and_start_it_now(client, broker):
     """Bug class: the mock-up's "Set up a database…" and "Set up…" buttons missing or leading nowhere, or a database just set up offered no way to start it with its admin password."""
-    page = main_html(client.get("/databases").text)
+    page = main_html(client.get("/services").text)
     assert 'href="/databases/setup?new=1"' in page and 'href="/databases/setup?new=1&amp;db=starrocks"' in page
     # mongo is stopped in the stand-in's status.
     assert 'href="/databases/setup/start?db=mongo"' in page

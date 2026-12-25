@@ -1,4 +1,4 @@
-/* The Management window's own rules, on the kit's tokens of app.css: the Overview (services, notices, the table of sources, recent runs), the left column, the Sources tab (the execution graph), the Databases and System tabs, the Runs, and the confirm, outcome and refusal pages drawn as the mock-up's dialog (a card in the page: no height and no scroll box of its own, so an approval's whole statement stays on the page). The mock-up's inline styles are classes here. */
+/* The Management window's own rules, on the kit's tokens of app.css: the Overview (services, notices, the table of sources, recent runs), the left column, the Sources tab (the execution graph), the Services page, the System tab, the Runs, and the confirm, outcome and refusal pages drawn as the mock-up's dialog (a card in the page: no height and no scroll box of its own, so an approval's whole statement stays on the page). The mock-up's inline styles are classes here. */
 
 [hidden] { display: none !important; }
 
@@ -83,11 +83,24 @@
 .errlog + .errlog { margin-top: 22px; }
 .errlog .log { white-space: pre-wrap; overflow-wrap: anywhere; }
 
-/* Databases and System */
+/* Services (services.html): a section's heading, a name in a table and the note rows under a row; a notice that folds its details; a menu's forms; a side panel's inputs. */
+.sec { display: flex; align-items: baseline; gap: 10px; margin: 26px 0 8px; font-size: 11px; font-weight: 650; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); }
+.sec .x { font-size: 12px; font-weight: 400; letter-spacing: 0; text-transform: none; }
+.tbl .nm { font-size: 13.5px; font-weight: 650; }
+.tbl tr.note { border: 0; background: none; font-size: inherit; }
+.tbl tr.note > td { height: auto; padding: 9px 12px 11px 38px; background: var(--warn-soft); color: var(--ink-2); overflow-wrap: anywhere; }
+.services > .head { flex-wrap: wrap; }
+.services .tbl th:first-child { width: 150px; }
+.services .tbl tr:not(.note) > td { padding-top: 4px; padding-bottom: 4px; }
+.services .tbl .mono { overflow-wrap: anywhere; } .services .tbl td.ports { white-space: nowrap; }
+details.att { display: block; } .head + details.att { margin-top: 14px; }
+details.att > summary { display: flex; align-items: center; gap: 10px; list-style: none; } details.att > summary::-webkit-details-marker { display: none; }
+details.att > p { margin: 8px 0 2px 18px; }
+.pop .action-form { display: block; }
+.drawer > .db > * + * { margin-top: 12px; } .drawer > form.db { padding-top: 4px; }
+
+/* System */
 .tabs-h { margin-left: 10px; }
-.dbcards { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
-.wcards { grid-template-columns: repeat(auto-fill, minmax(440px, 1fr)); }
-.card.unset { border-style: dashed; }
 .card > .row h2, .card > .row h3 { margin: 0; }
 .narrow { max-width: 820px; }
 .syscards { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
@@ -105,11 +118,6 @@
 /* Spacing the kit's base rules would make smaller: a section after the cards, a subtitle under its heading. */
 .main > .mt-l, .pane > .mt-l, .main > section > .mt-l { margin-top: 20px; }
 h2 + p.small, .main h2 + .muted.small { margin-top: 4px; }
-/* The forms that start or stop any service and keep the session's password: one line each, their notes under them. */
-.svc .forms { flex-direction: column; gap: 10px; }
-.svc .action-form { flex-direction: row; flex-wrap: wrap; align-items: flex-end; gap: 6px 12px; border: 0; padding: 0; background: none; min-width: 0; }
-.svc .action-form label.f { width: 16rem; flex: none; }
-.svc .action-form > p { order: 2; flex-basis: 100%; margin: 0; }
 h1 .mono { font-size: inherit; }
 
 /* The setup forms (_forms.html `field` and the macros of each kind): the mock-up's two-column .form (.wide spans both), a fieldset holding one list, map or record, and a list's rows (one item each, its Remove box at the end). */
@@ -177,14 +185,12 @@ ul.writes { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: 
 /* Where the page has less than about 1100px beside the left column. */
 @media (max-width: 1330px) { .wiz { grid-template-columns: minmax(0, 1fr); } .wiz-side { position: static; } }
 
-/* A confirm page's text that is a list of short items (`actions.worker_add_sentence`), and a line with its Copy button (the Workers tab's start lines, the outcome of Add a worker). */
+/* A confirm page's text that is a list of short items (`actions.worker_add_sentence`), and a line with its Copy button (a GPU worker's start command, the outcome of Add a worker). */
 ul.notice.bullets { padding-left: 28px; display: flex; flex-direction: column; gap: 4px; }
 .notice > ul.bullets { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
 .copyline { align-items: flex-start; }
 .copyline > pre { min-width: 0; flex-wrap: nowrap; }
 .copyline code { min-width: 0; }
-.wstate .dot { display: inline-block; margin-right: 4px; }
-details.startline > summary { font-size: 13px; color: var(--ink-2); }
 
 /* ---------- Overview (`overview.html`, `_overview_row.html`, `_overview_live.html`) ----------
    The services on one line, the notices, the sources as a table with rows of one height, the newest runs. */

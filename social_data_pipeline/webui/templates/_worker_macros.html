@@ -1,24 +1,21 @@
-{#- The pieces of the Workers tab, of the Overview and of the outcome of Add a worker: the Overview's lines of the GPU workers in its right column (`workers_line`: "checking…" when drawn from the page's read, which pings nothing, and each one's state when the live figures send it out of band); a line with its Copy button (`app.js` copies the text of the element the button's `data-copy` names), and a worker card's state (`pages.workers_block`'s row: "checking…" until the state part, `/workers/state`, answers it out of band). -#}
+{#- The pieces of the Services page, of the Overview and of the outcome of Add a worker: the Overview's lines of the GPU workers in its right column (`workers_line`: "checking…" when drawn from the page's read, which pings nothing, and each one's state when the live figures send it out of band); a line with its Copy button (`app.js` copies the text of the element the button's `data-copy` names), and a worker's state and details in its row of the Services page (`pages.workers_block`'s row: "checking…" until the state part, `/workers/state`, answers both out of band). -#}
 {%- macro copyable(id, line) %}
 <div class="row copyline"><pre class="cli wrap grow"><code id="{{ id }}">{{ line }}</code></pre><button type="button" class="btn sm" data-copy="{{ id }}">Copy</button></div>
 {%- endmacro %}
 
-{%- macro state(row, sdp_version, oob=False) %}
-<dl class="kv mt wstate" id="ws-{{ row.key }}"{% if oob %} hx-swap-oob="true"{% endif %}>
-  {%- if row.state == "unasked" %}
-  <dt>State</dt><dd class="muted">checking…</dd>
-  {%- elif row.state == "silent" %}
-  <dt>State</dt><dd><span class="dot bad"></span> not responding: {{ row.problem }}</dd>
-  {%- else %}
-  <dt>State</dt><dd><span class="dot {{ 'warn' if row.version_differs else 'ok' }}"></span> responding</dd>
-  <dt>SDP version</dt><dd>{{ row.version }}{% if row.version_differs %}<br><span class="small unfinished">This deployment runs {{ sdp_version }}: run the same version on both machines.</span>{% endif %}</dd>
-  <dt>GPU image</dt><dd><span class="mono">{{ row.image_tag }}</span> · {{ row.image }}</dd>
-  <dt>Run in hand</dt><dd>
-    {%- if row.run is none %}none
-    {%- elif row.recorded %}<a class="mono" href="/runs/{{ row.run_id }}">{{ row.run }}</a> <span class="small muted">{{ row.recorded.profile }} on {{ row.recorded.source }} · {{ row.recorded.state }}</span>
-    {%- else %}<span class="mono">{{ row.run }}</span> <span class="small muted">(not a recorded run of this deployment: one followed in a terminal)</span>{% endif %}</dd>
-  {%- endif %}
-</dl>
+{%- macro state(row, oob=False) %}
+<span class="st wstate{{ {'unasked': ' muted', 'silent': ' bad'}.get(row.state, ' wait' if row.version_differs else ' ok') }}" id="ws-{{ row.key }}"{% if oob %} hx-swap-oob="true"{% endif %}><i></i>{{ {"unasked": "checking…", "silent": "not responding"}.get(row.state, "responding") }}</span>
+{%- endmacro %}
+
+{%- macro details(row, sdp_version, oob=False) %}
+<span id="wd-{{ row.key }}"{% if oob %} hx-swap-oob="true"{% endif %}>
+  {%- if row.state == "silent" %}{{ row.problem }} · {% elif row.state == "responding" -%}
+  <span title="GPU image {{ row.image_tag }}: {{ row.image }}">SDP {{ row.version }}</span>
+  {%- if row.version_differs %} <span class="unfinished">(this deployment runs {{ sdp_version }}: run the same version on both machines)</span>{% endif %}
+  {%- if row.image != "built" %} · GPU image {{ row.image }}{% endif %} · {% endif -%}
+  <span class="mono">{{ row.shared_folder }}</span>{% if not row.folder_present %} <span class="unfinished">(the worker's folder is missing here: is the shared folder mounted?)</span>{% endif %}
+  {%- if row.run is not none %} · runs {% if row.recorded %}<a href="/runs/{{ row.run_id }}" title="{{ row.run }}: {{ row.recorded.state }}">{{ row.recorded.profile }} on {{ row.recorded.source }}</a>{% else %}<span class="mono">{{ row.run }}</span> (followed in a terminal, not recorded here){% endif %}{% endif -%}
+</span>
 {%- endmacro %}
 
 {%- macro workers_line(workers, oob=False) %}

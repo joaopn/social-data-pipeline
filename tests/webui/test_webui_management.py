@@ -108,7 +108,7 @@ def test_hostile_text_is_escaped_everywhere_and_never_an_attribute(client, broke
     outcome_page = client.get(confirm(client, pending_path(choose(client, "db.stop", token)), token).headers["location"]).text
     page_of_run = client.get(f"/runs/{RUN_ID}").text
     view = re.search(r'hx-get="([^"]+)" hx-trigger="load"', page_of_run).group(1)
-    pages = {route: client.get(route).text for route in ("/sources", "/sources/demo", "/databases", "/databases/postgres", "/runs", "/system")}
+    pages = {route: client.get(route).text for route in ("/sources", "/sources/demo", "/services", "/runs", "/system")}
     pages[f"/runs/{RUN_ID}"] = page_of_run
     pages["output"] = client.get(html.unescape(view), headers=HX).text
     pages["outcome"] = outcome_page
@@ -128,7 +128,7 @@ def test_hostile_text_is_escaped_everywhere_and_never_an_attribute(client, broke
     assert pages["/system"].count(ESCAPED_MARK) >= 5
     assert pages["output"].count(ESCAPED_MARK) == 1 and pages["outcome"].count(ESCAPED_MARK) == 2
     assert 'href="/sources/demo"' in pages["/sources"] and '<a href="/runs/live-0123456789ab">' in pages["/runs"]
-    forms = re.findall(r'<input type="hidden" name="db" value="([^"]*)">', pages["/databases"])
+    forms = re.findall(r'<input type="hidden" name="db" value="([^"]*)">', pages["/services"])
     assert forms == ["postgres", "postgres"]
 
 
@@ -163,7 +163,7 @@ def test_no_get_or_head_asks_the_broker_for_anything_but_reads_and_no_head_chang
     live_view = html.unescape(re.search(r'hx-get="([^"]+)" hx-trigger="load"', main_html(client.get("/runs/live-0123456789ab").text)).group(1))
     broker.calls.clear()
     broker.requests.clear()
-    routes = [view, live_view, "/", "/overview", "/sources", "/sources/demo", "/databases", "/databases/postgres", "/databases/mongo", "/runs", f"/runs/{RUN_ID}", f"/runs/{RUN_ID}?offset=5", "/runs/live-0123456789ab", "/system", pending, outcome, "/login", "/healthz", "/static/app.css"]
+    routes = [view, live_view, "/", "/overview", "/sources", "/sources/demo", "/services", "/databases", "/databases/postgres", "/workers", "/runs", f"/runs/{RUN_ID}", f"/runs/{RUN_ID}?offset=5", "/runs/live-0123456789ab", "/system", pending, outcome, "/login", "/healthz", "/static/app.css"]
     before = state_of(app, client)
     for route in routes:
         for headers in ({}, HX):
@@ -220,11 +220,11 @@ def test_each_read_of_the_source_page_fails_on_its_own(client, broker, verb, whe
         assert "profiles are not known" in response.text and "Remove the source…</button>" in response.text
 
 
-@pytest.mark.parametrize("verb, kept", [("db.status", ['<span class="ok">ok   </span> postgres', '<span class="ok">ok   </span> mongo']), ("db.verify", ["PostgreSQL", "MongoDB", "Reset postgres", "The checks could not be read"])])
-def test_each_read_of_the_databases_page_fails_on_its_own(client, broker, verb, kept):
+@pytest.mark.parametrize("verb, kept", [("db.status", ["PostgreSQL", "MongoDB", "no drift", "not known"]), ("db.verify", ["PostgreSQL", "MongoDB", "running", "Reset: delete its data…", "not read"])])
+def test_each_read_of_the_services_page_fails_on_its_own(client, broker, verb, kept):
     """Bug class: the checks lost because the status failed, or the status lost because the checks (which probe the containers) failed."""
     failing(verb, broker)
-    response = client.get("/databases")
+    response = client.get("/services")
     assert response.status_code == 200 and response.text.count(TIMEOUT) == 1
     for text in kept:
         assert text in response.text, text
@@ -263,7 +263,7 @@ def test_no_new_page_or_partial_holds_inline_code(client, broker, monkeypatch):
     rendered = [client.get(pending).text, confirm(client, pending, token).text, confirm(client, pending, token, "made-up-wrong-pw").text, choose(client, "run.start", token, profile="x").text]
     outcome = confirm(client, pending, token, PASSWORD).headers["location"]
     rendered += [client.get(outcome).text, client.get(outcome, headers=HX).text]
-    for route in ("/sources", "/sources/demo", "/databases", "/databases/mongo", "/runs", f"/runs/{RUN_ID}", "/system"):
+    for route in ("/sources", "/sources/demo", "/services", "/runs", f"/runs/{RUN_ID}", "/system"):
         rendered.append(client.get(route).text)
     view = html.unescape(re.search(r'hx-get="([^"]+)" hx-trigger="load"', main_html(rendered[-2])).group(1))
     rendered.append(client.get(view, headers=HX).text)
@@ -341,9 +341,10 @@ def test_every_management_page_has_the_left_column_with_its_row_marked(client):
     """Bug class: a page of the Management window without the column (no way out of it), with the old tab bar still above it, or with another page's row marked; the Queue window losing its tab bar with it."""
     token = form_token(client)
     pages = {"/overview": "/overview", "/sources": "/sources/demo", "/sources/demo": "/sources/demo", "/add-source": "/add-source"}
-    pages.update({path: path for path in ("/databases", "/workers", "/runs", "/system", "/config")})
-    pages.update({"/databases/postgres": "/databases", f"/runs/{RUN_ID}": "/runs", "/databases/setup?new=1": "/databases"})
-    pages[pending_path(choose(client, "db.stop", token))] = "/databases"
+    pages.update({path: path for path in ("/services", "/runs", "/system", "/config")})
+    pages.update({"/databases/postgres": "/services", "/workers": "/services", f"/runs/{RUN_ID}": "/runs", "/databases/setup?new=1": "/services", "/setup/mcp": "/services", "/indexes": "/services"})
+    pages[pending_path(choose(client, "db.stop", token))] = "/services"
+    pages[pending_path(choose(client, "worker.remove", token, name="gpu-01"))] = "/services"
     run = pending_path(choose(client, "run.start", token, profile="parse", source="demo"))
     pages[run] = "/sources/demo"
     for path, row in pages.items():
@@ -495,7 +496,7 @@ def test_a_task_shows_its_label_on_the_runs_page_its_page_and_the_overview(clien
 def test_the_navigation_links_every_management_page(client):
     """Bug class: a Management page that cannot be reached from the frame, or one still marked as coming later."""
     page = client.get("/overview").text
-    for address in ("/overview", "/sources/demo", "/databases", "/workers", "/runs", "/system", "/config"):
+    for address in ("/overview", "/sources/demo", "/services", "/runs", "/system", "/config"):
         assert f'href="{address}"' in page
     assert "next update" not in page and "next update" not in client.get("/runs").text
 

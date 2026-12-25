@@ -233,7 +233,7 @@ def install(api, ctx):
             return ctx.to_login(request, clear_cookie=bool(session_id)), None
         answers = await ctx.pages.run(lambda: plan(session))
         if answers is BUSY_GATE:
-            return ctx.frame("busy.html", "databases", session, 503, title="Create indexes", line=BUSY), None
+            return ctx.frame("busy.html", "services", session, 503, title="Create indexes", line=BUSY), None
         ending = next((value for kind, value in answers.values() if kind == "error" and session_ends(value)), None)
         if ending is not None:
             ctx.sessions.forget(session_id)
@@ -273,7 +273,7 @@ def install(api, ctx):
             targets = blocks["targets"]
             model["targets"] = targets
             model["tables"] = picker_model(targets) if targets["ok"] else []
-        return ctx.frame("indexes.html", "databases", session, title="Create indexes", **model)
+        return ctx.frame("indexes.html", "services", session, title="Create indexes", **model)
 
     @api.post("/indexes")
     async def indexes_pick(request: Request):
@@ -284,20 +284,20 @@ def install(api, ctx):
         source, database = form.get("source"), form.get("database")
         back = (f"/indexes?source={source}&database={database}&step=columns", "Back to the columns") if actions.is_plain_name(source) and database in actions.DATABASES else ("/indexes", "Back")
         if not actions.is_plain_name(source) or database not in actions.DATABASES:
-            return ctx.frame("refused.html", "databases", session, 400, title="Not taken", line=PICK_REFUSED, field=None, back=back)
+            return ctx.frame("refused.html", "services", session, 400, title="Not taken", line=PICK_REFUSED, field=None, back=back)
 
         session, answers = await read(request, lambda current: {"targets": ask(current, "db.index_targets", {"source": source, "db": database})})
         if answers is None:
             return session
         block = pages.build(answers, {"targets": targets_block})["targets"]
         if not block["ok"]:
-            return ctx.frame("refused.html", "databases", session, 400, title="Not taken", line=block["sentence"], field=None, back=back)
+            return ctx.frame("refused.html", "services", session, 400, title="Not taken", line=block["sentence"], field=None, back=back)
         try:
             fields, _picked = fields_from_form(form, block, source)
         except PickRefused as refused:
-            return ctx.frame("refused.html", "databases", session, 400, title="Not taken", line=refused.line, field=None, back=back)
+            return ctx.frame("refused.html", "services", session, 400, title="Not taken", line=refused.line, field=None, back=back)
         lines = preview(block, fields)
         pending = session.work.add_pending("db.create_indexes", fields, ctx.clock(), shown=lines, weight=sum(len(line.encode("utf-8")) for line in lines))
         if pending is None:
-            return ctx.frame("refused.html", "databases", session, 400, title="Not taken", line=NOT_KEPT, field=None, back=back)
+            return ctx.frame("refused.html", "services", session, 400, title="Not taken", line=NOT_KEPT, field=None, back=back)
         return RedirectResponse(f"/pending/{pending.id}", status_code=303)

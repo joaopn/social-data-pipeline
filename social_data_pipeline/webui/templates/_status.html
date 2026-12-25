@@ -1,4 +1,4 @@
-{#- The live indicators of the top bar. `indicators` none: the placeholders the frame draws (grey dots), which ask `/status` once the page has loaded; else the answer of `/status` (`status.read`), which replaces them, asks again in 30 seconds and sets the number on the Queue window's tab out of band. -#}
+{#- The live indicators of the top bar. `indicators` none: the placeholders the frame draws (grey dots), which ask `/status` once the page has loaded; else the answer of `/status` (`status.read`), which replaces them, asks again in 30 seconds and sets the number on the Queue window's tab and in the scheduler's row of the Services page (`.queue-waits`) out of band. -#}
 <span class="status hide-s" hx-get="/status" hx-trigger="{{ 'every 30s' if indicators else 'load, every 30s' }}" hx-swap="outerHTML">
   {%- for key in ("broker", "scheduler", "sandbox") %}
   {%- if indicators %}
@@ -14,4 +14,5 @@
 {%- else %}
 <span id="queue-badge" hx-swap-oob="true"></span>
 {%- endif %}
+<div hx-swap-oob="innerHTML:.queue-waits">{% if indicators.pending %}{{ indicators.pending }} quer{{ 'y waits' if indicators.pending == 1 else 'ies wait' }} for approval · {% endif %}</div>
 {%- endif %}

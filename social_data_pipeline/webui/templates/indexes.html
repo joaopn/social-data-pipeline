@@ -35,7 +35,7 @@
     {%- endif %}
   </div>
   {%- if offered %}
-  <p class="muted small mt">The databases this source loads into, as the command offers them. The database must be running. Where it has authentication on, keep the database admin password for this session first (Databases page){% if db_password_kept %}: one is kept now{% endif %}.</p>
+  <p class="muted small mt">The databases this source loads into, as the command offers them. The database must be running. Where it has authentication on, keep the database admin password for this session first (Services page){% if db_password_kept %}: one is kept now{% endif %}.</p>
   {%- else %}
   <p class="muted mt">This source loads into no database: there is nothing to index.</p>
   {%- endif %}
@@ -61,7 +61,7 @@
 {%- if not targets.ok %}
 <div class="mt">{% with block = targets %}{% include "_failure.html" %}{% endwith %}</div>
 {%- if not db_password_kept %}
-<p class="muted small">If the database has authentication on, keep the database admin password for this session on the Databases page, then come back.</p>
+<p class="muted small">If the database has authentication on, keep the database admin password for this session on the Services page, then come back.</p>
 {%- endif %}
 <div class="row mt narrow"><span class="right row"><a class="btn" href="/indexes?source={{ source }}&amp;database={{ database }}">Back</a></span></div>
 {%- elif not tables %}

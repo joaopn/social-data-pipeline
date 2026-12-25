@@ -1,4 +1,4 @@
-"""The GPU workers in the web UI: the Workers tab from the real `worker.list` answer, "Run on" in the `ml` run form, and a classifier step labelled with the worker its run is on."""
+"""The GPU workers in the web UI: the Services page's rows from the real `worker.list` answer, "Run on" in the `ml` run form, and a classifier step labelled with the worker its run is on."""
 
 from __future__ import annotations
 
@@ -25,8 +25,8 @@ def client(make_app, make_client):
     return made
 
 
-def test_the_real_getters_answer_as_the_broker_wraps_it_draws_the_workers_tab(client, broker, tmp_path, monkeypatch):
-    """Bug class: a parser and the stand-in agreeing on a shape the broker never sends (B102): the real `get_worker_list` wrapped by the broker's `_getter_reply`, read without a ping, must draw both cards "checking…" with Remove and their start lines with Copy; read with a ping, the state part must draw one worker responding with its recorded run linked and one not responding with the reason."""
+def test_the_real_getters_answer_as_the_broker_wraps_it_draws_the_workers(client, broker, tmp_path, monkeypatch):
+    """Bug class: a parser and the stand-in agreeing on a shape the broker never sends (B102): the real `get_worker_list` wrapped by the broker's `_getter_reply`, read without a ping, must draw both rows "checking…" with Remove and their start lines with Copy; read with a ping, the state part must draw one worker responding with its recorded run linked and one not responding with the reason."""
     import functools
     import threading
 
@@ -48,7 +48,7 @@ def test_the_real_getters_answer_as_the_broker_wraps_it_draws_the_workers_tab(cl
         return reply["result"]
 
     broker.answers["worker.list"] = wrapped(ping=False)
-    page = client.get("/workers").text
+    page = client.get("/services").text
     assert "could not be read" not in page and "did not have the expected shape" not in page
     assert page.count("checking…") == 2 and 'hx-get="/workers/state" hx-trigger="load"' in page
     assert page.count('value="worker.remove"') == 2 and 'value="worker.add"' in page
@@ -71,9 +71,9 @@ def test_the_real_getters_answer_as_the_broker_wraps_it_draws_the_workers_tab(cl
     broker.answers["worker.list"] = pinged
     broker.answers["run.list"] = run_list(a_run(profile="ml", flags={"worker": "gpu-01"}))
     part = client.get("/workers/state", headers={"hx-request": "true"}).text
-    assert part.count('hx-swap-oob="true"') == 2 and "checking…" not in part
-    assert f'<a class="mono" href="/runs/{RUN_ID}">{RUN_ID}</a>' in part and "sdp-gpu:test" in part
-    assert "not responding: no answer within 1.0 s: is the worker started on the GPU machine?" in part
+    assert part.count('hx-swap-oob="true"') == 4 and "checking…" not in part
+    assert re.search(rf'runs <a href="/runs/{RUN_ID}"[^>]*>ml on demo</a>', part) and "sdp-gpu:test" in part
+    assert part.count("not responding") == 1 and "no answer within 1.0 s: is the worker started on the GPU machine?" in part
     assert [request["fields"] for request in broker.requests if request["verb"] == "worker.list"][-1] == {"ping": True}
 
 
@@ -107,7 +107,7 @@ def test_the_confirm_page_of_adding_a_worker_draws_its_text_as_bullets(client):
 
 @pytest.mark.parametrize("verb", ["worker.add", "worker.remove"])
 def test_the_result_page_of_a_worker_added_or_removed_shows_only_its_heading_the_command_to_copy_and_done(client, broker, verb):
-    """Bug class: the result of adding or removing a worker buried under the action's name, the terminal command and the raw output, with no way to copy the finished command and no way back to a fresh Workers tab (the maintainer: the user should only copy and paste)."""
+    """Bug class: the result of adding or removing a worker buried under the action's name, the terminal command and the raw output, with no way to copy the finished command and no way back to the workers (the maintainer: the user should only copy and paste)."""
     line = "python sdp.py worker start gpu-01 --shared-folder '/mnt/gpu share/sdp'"
     output = {
         "worker.add": f"\n  Worker gpu-01 added: its folder is /mnt/shared/sdp/.sdp-workers/gpu-01.\n  On the GPU machine, in a clone of SDP 3.1.0, run:\n\n    {line}\n\n",

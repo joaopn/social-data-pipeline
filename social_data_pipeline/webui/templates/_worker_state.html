@@ -1,6 +1,9 @@
-{#- The state part of the Services page's GPU workers (`GET /workers/state`): in the place of its empty placeholder nothing, or the line of a failed read; each row's state and details out of band (`ws-` and `wd-<name in hexadecimal>`), or on a failure "not checked" in every row. -#}
+{#- The state part of the Services page's GPU workers (`GET /workers/state`): in the place of its empty placeholder nothing, or the line of a failed read; each row's state and details out of band (`ws-` and `wd-<name in hexadecimal>`), or on a failure "not checked" in every row. The answer to one row's Check (`?name=<worker>`) holds that row alone, a failure's line in the place of its details (`state.key`: the row's). -#}
 {%- import "_worker_macros.html" as wm %}
-{%- if state.get("line") %}
+{%- if state.get("line") and state.key is defined %}
+<span class="st wstate muted" id="ws-{{ state.key }}" hx-swap-oob="true"><i></i>not checked</span>
+<span id="wd-{{ state.key }}" hx-swap-oob="true">{{ state.line }}</span>
+{%- elif state.get("line") %}
 <p class="notice notice-bad mt">The workers could not be asked whether they answer: {{ state.line }}</p>
 <div hx-swap-oob="innerHTML:.wstate"><i></i>not checked</div>
 {%- else %}

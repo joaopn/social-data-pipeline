@@ -3,7 +3,7 @@
 Pages, each read in one worker of the pages' bound, each block failing on its own; the Sources and Services pages and their parts are drawn from the login's kept figures (`kept`: read again on `?fresh=1`, after an action and after a run's end):
 
 - `GET /sources` and `GET /sources/<name>` (a plain name, else not found): one source (of `source.list`), the one named or the first with a plain name: its ingestion state (`source.status`), the finished files per stage (`source.progress`), the runs (`run.list`, for the stages that run now), the error logs (`source.error_logs`, once per profile of the source among `postgres_ingest`, `postgres_ml`, `mongo_ingest`; one too large to send is answered with the terminal command to use instead), its settings (`source.settings`, from which `graph` builds its execution graph) and the files of its folders (`source.size`, with the Overview's short time limit: its size and its dumps folder's file count), shown as a head row (its figures and states, `source_stats`, and a menu: Reconfigure…, Edit the graph…, Add classifiers…, Create indexes…, Remove the source…) and four tabs (`?tab=`: Pipeline, Files & loads, Errors, Configuration; `pipeline`, the old name of the first, is the graph; every tab is rendered, the others hidden, so each read still fails in one place only). Pipeline: the graph's steps with their states drawn from those reads (`graph_model`), and beside it the panel of one step (`chosen_step`: the one of `?step=`, else one of the profile `?run=` names, else the first that needs attention): its details, and its one button, Run with the profile's inputs folded (`run_form`), Follow the run while it runs, or Download for the files of a Hugging Face source not downloaded. Files & loads: `files_matrix` and `loads_rows`. `GET /sources/_rail`: the sizes and dots of the sources in the window's left column (`column`, drawn with every page of the window from what the login keeps) and the number of runs alive, read after the page has loaded (`read_rail`).
-- `GET /services`: the databases, set up or not, with their state (`db.status`) and the setup check's result (`db.verify`), the MCP servers and the query scheduler, and the GPU workers (`worker.list` without a ping, so nothing waits), one row each (`service_rows`) with the actions that apply to it; the inputs of an action (a start's admin password, a worker's fields, the session's database admin password) in side panels. A worker's row says "checking…" until `GET /workers/state` (a part asked once the page has loaded, on a bound of its own) pings the workers and answers each one's state: responding, with its SDP version, GPU image and the run in hand (a link when `run.list` lists it as a recorded run), or not responding and why. The outcome of `worker.add` shows the one line to run on the GPU machine with Copy, and Done back to this page. `GET /databases`, `GET /databases/<database>` (one of the three, else not found) and `GET /workers`, the pages it replaced, lead to it. The `ml` form of a source's page offers "Run on" its workers (`run.start`'s `worker`), and while a recorded run of `ml` on a worker is alive the source's classifier steps carry the worker's name.
+- `GET /services`: the databases, set up or not, with their state (`db.status`) and the setup check's result (`db.verify`), the MCP servers and the query scheduler, and the GPU workers (`worker.list` without a ping, so nothing waits), one row each (`service_rows`) with the actions that apply to it; the inputs of an action (a start's admin password, a worker's fields, the session's database admin password) in side panels. A worker's row says "checking…" until `GET /workers/state` (a part asked once the page has loaded, on a bound of its own) pings the workers and answers each one's state: responding, with its SDP version, GPU image and the run in hand (a link when `run.list` lists it as a recorded run), or not responding and why; the row's Check asks the same address with `?name=<worker>`, which pings that worker alone, past the kept figures, and redraws its row. The outcome of `worker.add` shows the one line to run on the GPU machine with Copy, and Done back to this page. `GET /databases`, `GET /databases/<database>` (one of the three, else not found) and `GET /workers`, the pages it replaced, lead to it. The `ml` form of a source's page offers "Run on" its workers (`run.start`'s `worker`), and while a recorded run of `ml` on a worker is alive the source's classifier steps carry the worker's name.
 - `GET /runs`: `run.list` (`runs_rows`). `GET /runs/<run id>` (either form of a run id, else not found; `?offset=` where a view starts): the run's facts, a cancel form while it is alive, and the output view.
 - `GET /system`: four tabs (`?tab=`, only the open one read and drawn): Health (whether each part of the deployment runs, `health_rows`, and in the head one sentence of it and the figures' age), Activity (the newest 200 lines of the audit log), Config files (`config_editor`) and Permissions (the table of actions by class).
 
@@ -421,18 +421,29 @@ def install(api, ctx, queue_hooks):
 
     @api.get("/workers/state")
     async def workers_state(request: Request):
-        """The state part of the Services page's GPU workers, asked once the page has loaded: the broker asked first whether it still knows the session, then `worker.list` with a ping (up to 10 s for a worker that does not answer) and, when a worker has a run in hand, `run.list` (a run in hand is a link only when it is a recorded run of this deployment), each with WORKER_STATE_SECONDS. Each row's state and details are sent out of band; a failure is the part's one line and every row says it was not checked. A full bound answers 204."""
+        """The state part of the Services page's GPU workers, asked once the page has loaded: the broker asked first whether it still knows the session, then `worker.list` with a ping (up to 10 s for a worker that does not answer) and, when a worker has a run in hand, `run.list` (a run in hand is a link only when it is a recorded run of this deployment), each with WORKER_STATE_SECONDS. Each row's state and details are sent out of band; a failure is the part's one line and every row says it was not checked. A full bound answers 204.
+
+        With `?name=<worker>` (the row's Check) only that worker is pinged: the broker is asked directly, the answer is not kept, and the kept answer for all the workers is dropped, so that the next view pings them again. Only that worker's row is redrawn; a failure, a full bound included, is said in it."""
         session_id, session = ctx.current(request)
         if session is None:
             return ctx.to_login(request, clear_cookie=bool(session_id))
 
-        ask = kept.Reader(session.kept, lambda verb, fields: call_broker(lambda: ctx.broker(token=session.token, timeout=WORKER_STATE_SECONDS), lambda made: actions.call(made, verb, fields)), ends=kept.code_ends)
+        name = request.query_params.get("name")
+
+        def ask_broker(verb, fields):
+            return call_broker(lambda: ctx.broker(token=session.token, timeout=WORKER_STATE_SECONDS), lambda made: actions.call(made, verb, fields))
+
+        ask = kept.Reader(session.kept, ask_broker, ends=kept.code_ends)
 
         def work():
             error = queue.broker_session_error(ctx, session, timeout=WORKER_STATE_SECONDS)
             if error is not None:
                 return {"error": error}
-            answers = {"workers": ask("worker.list", {"ping": True})}
+            if name is None:
+                answers = {"workers": ask("worker.list", {"ping": True})}
+            else:
+                answers = {"workers": ask_broker("worker.list", {"ping": True, "name": name})}
+                session.kept.drop(("worker.list", ("ping", True)))
             if answers["workers"][0] == "error":
                 return {"error": answers["workers"][1]}
             workers = pages.build(answers, {"workers": pages.workers_block})["workers"]
@@ -450,12 +461,17 @@ def install(api, ctx, queue_hooks):
 
         made = await worker_states.run(work)
         if made is BUSY_GATE:
-            return Response(status_code=204)
+            if name is None:
+                return Response(status_code=204)
+            made = {"line": BUSY}
         if "error" in made:
             ending = queue.ended_session(ctx, request, session_id, made["error"])
             if ending is not None:
                 return ending
             made = {"line": words.sentence(made["error"])}
+        if name is not None:
+            # The row's key, as `pages.workers_block` makes it: a failure is said in this row alone.
+            made["key"] = name.encode("utf-8", "replace").hex()
         return ctx.render("_worker_state.html", state=made)
 
     # ── runs ──

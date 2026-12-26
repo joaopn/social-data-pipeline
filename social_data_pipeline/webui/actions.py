@@ -713,7 +713,7 @@ TABLE = _table(
     Action("db.settings", "read", "The current answers of the database setup", form="python sdp.py db settings"),
     Action("source.settings", "read", "The current answers of a source's setup", {"name": _SOURCE}, form="python sdp.py source settings <name>"),
     Action("source.classifiers", "read", "The GPU classifiers the base configuration defines", form="python sdp.py source classifiers"),
-    Action("worker.list", "read", "List the GPU workers", {"ping": Input("bool", "Ping the workers", absent="yes")}, form="python sdp.py worker list [--no-ping]"),
+    Action("worker.list", "read", "List the GPU workers", {"ping": Input("bool", "Ping the workers", absent="yes"), "name": Input("name", "Only this worker")}, form="python sdp.py worker list [--no-ping]"),
     Action("chat.settings", "read", "The chat's settings for the whole deployment (the read-only query limit, generated chat titles, the starting prompt of new chats, the installed and the tested Claude Code version)", form="python sdp.py chat settings"),
     Action("config.list", "read", "List the configuration files, each editable or read-only", form="python sdp.py config list"),
     Action("config.show", "read", "The text of one configuration file", {"file": Input("config_file", "File", required=True)}, form="python sdp.py config show <file>"),

@@ -1,6 +1,6 @@
 """The figures the Management window keeps per login, so that a page is drawn without starting the host's reads again.
 
-`Kept` holds the answers of a login's kept read verbs (`KEPT_VERBS`), each under the verb and its fields with the wall-clock time its read began, in memory only. A page asks through a `Reader`: a kept verb is answered from the store when it is there, otherwise the broker is asked and the answer kept, a failed one too (a slow read is not tried again on every view); an answer that ends the login's session and the broker's "busy" are not kept. Every other verb passes through, and an answer of `run.list` also tells which kept figures are out of date (`Kept.see_runs`). Otherwise a figure stays until it is read again (Refresh) or until the store is emptied, which every action does.
+`Kept` holds the answers of a login's kept read verbs (`KEPT_VERBS`), each under the verb and its fields with the wall-clock time its read began, in memory only. A page asks through a `Reader`: a kept verb is answered from the store when it is there, otherwise the broker is asked and the answer kept, a failed one too (a slow read is not tried again on every view); an answer that ends the login's session and the broker's "busy" are not kept. Every other verb passes through, and an answer of `run.list` also tells which kept figures are out of date (`Kept.see_runs`). Otherwise a figure stays until it is read again (Refresh), until the store is emptied, which every action does, or until it is dropped (`Kept.drop`: the workers' answer, by a check of one worker).
 
 `stamp` is what a page's head says of its figures: their age and the way to read them again. Standard library and this package only.
 """
@@ -40,6 +40,12 @@ class Kept:
     def empty(self):
         with self._lock:
             self._answers.clear()
+            self._changes += 1
+
+    def drop(self, key):
+        """Forget the answer kept under `key`, if any; a change as `empty` is one, so an answer whose read began before is not kept."""
+        with self._lock:
+            self._answers.pop(key, None)
             self._changes += 1
 
     def empty_after(self, call):

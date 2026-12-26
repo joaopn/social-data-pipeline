@@ -7207,17 +7207,17 @@ def _worker_dispatch():
 _WORKER_NOT_PINGED = "not asked: the list was read without a ping"
 
 
-def get_worker_list(*, ping=True):
-    """List the GPU workers added here, after pinging them all at once (this waits up to `ping_seconds` for a worker that does not answer); with `ping` false nothing is pinged and nothing waits. Prints nothing and returns:
+def get_worker_list(*, ping=True, name=None):
+    """List the GPU workers added here, after pinging them all at once (this waits up to `ping_seconds` for a worker that does not answer); with `ping` false nothing is pinged and nothing waits. With `name` (the web UI's Check; the terminal has no such option) only that worker is listed and pinged. Prints nothing and returns:
 
     - `sdp_version`: this deployment's SDP version;
     - `ping_seconds`: how long a worker had to answer (`protocol.PING_WAIT_SECONDS`);
     - `workers`, by name, each with `name`, `shared_folder` (as this machine mounts it), `gpus` (the GPU ids every run on it uses; None for a worker added before GPUs were a worker setting), `added`, `folder_present` (whether its folder in the shared folder is there), `start_line` (the finished command to run on the GPU machine, `dispatch.start_line` with the GPU machine's path of the shared folder), `responding` (True when it answered the ping), `problem` (why it is not responding, a sentence; None when it is), and from its answer `sdp_version` (the worker's), `version_matches`, `image` (`missing`, `building`, `built`), `image_tag` (the GPU image it runs classifiers from) and `run` (the run id in hand, or None); these five are None when it is not responding. Without a ping `responding` and these five are None, and `problem` says that it was not asked.
 
-    Raises ActionError when the list of workers cannot be read."""
+    Raises ActionError when the list of workers cannot be read, or when `name` is no worker added here."""
     dispatch = _worker_dispatch()
     try:
-        workers = dispatch.read_workers(ROOT)
+        workers = dispatch.read_workers(ROOT) if name is None else {name: dispatch.worker_record(ROOT, name)[0]}
     except dispatch.DispatchError as e:
         raise ActionError(e.message) from None
     folders = {name: dispatch.protocol.worker_folder(record["shared_folder"], name) for name, record in workers.items()}

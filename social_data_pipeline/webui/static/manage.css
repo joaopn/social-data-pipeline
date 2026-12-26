@@ -81,6 +81,8 @@
 .services .tbl th:first-child { width: 150px; }
 .services .tbl tr:not(.note) > td { padding-top: 4px; padding-bottom: 4px; }
 .services .tbl .mono { overflow-wrap: anywhere; } .services .tbl td.ports { white-space: nowrap; }
+/* A worker's state while its Check runs (htmx puts the class on it and takes it off at the end, a failed request's too): "checking…" in the place of its words. */
+.st.wstate.htmx-request { gap: 0; font-size: 0; color: var(--muted); } .st.wstate.htmx-request::after { content: "checking…"; margin-left: 7px; font-size: 13px; } .st.wstate.htmx-request > i { background: var(--muted); }
 details.att { display: block; } .head + details.att { margin-top: 14px; }
 details.att > summary { display: flex; align-items: center; gap: 10px; list-style: none; } details.att > summary::-webkit-details-marker { display: none; }
 details.att > p { margin: 8px 0 2px 18px; }

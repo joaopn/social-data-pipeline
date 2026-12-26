@@ -117,6 +117,8 @@ WITHOUT = {("db.setup", "add"): {"databases"}, ("db.setup", "ro_password_mode"):
 VALID_VALUES = {("db.setup", "databases"): ["mongo"], ("db.setup", "ro_password"): "correct-horse", ("db.setup", "ro_password_confirm"): "correct-horse"}
 # Socket inputs named apart from the CLI destination they stand for, each with why: the run store keys a task's source by the field `source`, and the download's positional is `name`.
 RENAMED = {("source.download", "source"): "name"}
+# Socket inputs the CLI has no flag for, on purpose: the web UI's Check of one GPU worker.
+SOCKET_ONLY = {("worker.list", "name")}
 
 LINE_BREAK_VALUES = ["a\nB=c", "a\rB=c", "a\u2028B=c", "a\x85B=c", "ok\n"]
 PATH_VALUES = ["/etc/passwd", "..", "../x", "a/b"]
@@ -265,7 +267,7 @@ class TestSocketInputsAreNarrowerThanTheCli:
         """Bug class: the socket accepting a field the command has no use for, which is either dead or an input someone invented past the CLI."""
         verb = verbs.VERBS[name]
 
-        assert {RENAMED.get((name, field), field) for field in verb.socket_inputs} <= verb.cli_inputs | verb.prompted_inputs
+        assert {RENAMED.get((name, field), field) for field in verb.socket_inputs if (name, field) not in SOCKET_ONLY} <= verb.cli_inputs | verb.prompted_inputs
         assert verb.cli_inputs & verb.prompted_inputs == set()
 
     @pytest.mark.parametrize("name", DISABLED_VERBS)

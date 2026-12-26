@@ -435,7 +435,8 @@ VERBS = _registry(
         name="worker.list", cls="read", cli=("worker", "list"),
         cli_inputs={"ping"},
         # False: the workers are listed without a ping, so nothing waits up to 10 s for a worker that does not answer (`worker list --no-ping`).
-        socket_inputs={"ping": Field(Bool())},
+        # `name`: only this worker is listed and pinged (the web UI's Check); `worker list` has no such option.
+        socket_inputs={"ping": Field(Bool()), "name": Field(Name())},
         socket_enabled=True,
         action="get_worker_list",
     ),

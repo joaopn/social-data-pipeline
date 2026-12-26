@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Reddit: `was_initially_deleted` for both data types: true when the dump marks the record as deleted or removed at the first of the dump's two retrievals and available again at the second, false when a second retrieval did not mark it so, empty when the record was not retrieved twice.
 - Parse prints, per file, the bytes that are not valid UTF-8 (replaced by U+FFFD), the NUL characters removed and the blank lines skipped, and for Reddit the rows whose `_meta.retrieved_2nd_on` was 0, when a count is not zero.
 - `repair_classifier_outputs.py reparse-report` and `reparse-repair`, for classifier outputs written before the source was parsed again. `reparse-report` changes nothing: per classifier file it lists the ids the new language detection file lacks and the rows whose author, subreddit or retrieval time differ, and optionally the rows whose language is now outside the classifier's list or changed against an older language detection folder. `reparse-repair` writes corrected copies into another folder, with authors and subreddits from the new file and ids that were cut short restored; a row it cannot match to exactly one new row stops its file.
+- Web UI: each GPU worker on the Services page has a **Check** button that asks that worker again whether it answers. Restart the broker (`python sdp.py broker stop`, `python sdp.py broker start`) and run `python sdp.py webui rebuild` to pick it up.
 
 ### Changed
 

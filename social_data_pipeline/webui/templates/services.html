@@ -1,4 +1,4 @@
-{#- The Services page (`/services`, `management.services_build`): one row per database, set up or not, one per MCP server and one for the query scheduler, one per GPU worker, each with the one button that applies to its state (Start or Stop, or Set up…) and its rare actions in a menu. Under a row the findings of the setup check, one note row each. A form or a button makes a pending action with its fields preset; an action with inputs (a start's admin password, a worker's fields, the session's password) has them in a side panel. The workers are drawn "checking…" until the state part (`/workers/state`, asked once the page has loaded) answers each one's state out of band. -#}
+{#- The Services page (`/services`, `management.services_build`): one row per database, set up or not, one per MCP server and one for the query scheduler, one per GPU worker, each with the one button that applies to its state (Start or Stop, or Set up…) and its rare actions in a menu. Under a row the findings of the setup check, one note row each. A form or a button makes a pending action with its fields preset; an action with inputs (a start's admin password, a worker's fields, the session's password) has them in a side panel. The workers are drawn "checking…" until the state part (`/workers/state`, asked once the page has loaded) answers each one's state out of band; a row's Check asks for that worker alone, and its state reads "checking…" while the request runs (`manage.css`, `.wstate.htmx-request`). -#}
 {% extends "frame.html" %}
 {% import "_forms.html" as forms with context %}
 {% import "_worker_macros.html" as wm %}
@@ -205,6 +205,7 @@
       <td{% if row.gpus is not none %} class="mono"{% endif %}>{% if row.gpus is none %}<span class="unfinished">not set: remove and add the worker again</span>{% else %}GPUs {{ row.gpus }}{% endif %}</td>
       <td class="ink2">{{ wm.details(row, workers.sdp_version) }}</td>
       <td class="act">
+        {%- if row.raw_name %}<button type="button" class="btn sm" hx-get="/workers/state?name={{ row.raw_name | urlencode }}" hx-swap="none" hx-indicator="#ws-{{ row.key }}">Check</button>{% endif %}
         {%- call menu(row.name) %}
           <button type="button" data-open="panel-command-{{ row.key }}">Show its start command</button>
           {%- if row.raw_name %}

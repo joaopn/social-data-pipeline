@@ -83,6 +83,22 @@ def test_worker_add_keeps_the_gpu_machines_path_and_prints_the_finished_line_wit
     assert listed == {"gpu": finished, "same": f"python sdp.py worker start same --shared-folder {shared}", "old": f"python sdp.py worker start old --shared-folder {shared}"}
 
 
+def test_the_worker_list_with_a_name_lists_and_pings_that_worker_only(tmp_path, monkeypatch):
+    """Bug class: a check of one worker that pings the others too, or an unknown name answered with an empty list instead of a refusal."""
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    monkeypatch.setattr(sdp, "ROOT", tmp_path)
+    for name in ("gpu-01", "gpu-02"):
+        assert sdp.do_worker_add(name=name, shared_folder=str(shared), gpus=[0]) == 0
+    pinged = []
+    monkeypatch.setattr(dispatch, "ping_workers", lambda folders: pinged.extend(folders) or {folder: {"responding": False, "why": "no answer"} for folder in folders})
+
+    assert [worker["name"] for worker in sdp.get_worker_list(name="gpu-02")["workers"]] == ["gpu-02"]
+    assert pinged == [protocol.worker_folder(str(shared), "gpu-02")]
+    with pytest.raises(sdp.ActionError, match="no worker named gpu-03"):
+        sdp.get_worker_list(name="gpu-03")
+
+
 @pytest.mark.parametrize("parsed_is_a_link", [False, True], ids=["folder-outside", "link-inside-to-outside"])
 def test_a_run_on_a_worker_is_refused_before_anything_is_written_when_the_source_is_outside_the_shared_folder(tmp_path, monkeypatch, capsys, parsed_is_a_link):
     """Bug class: a task sent for a source the worker cannot reach (its parsed folder outside the shared folder, also through a link inside it that `realpath` resolves outside), which the worker would only refuse later; or a refusal that leaves a snapshot, an output folder or a task behind in the shared folder."""

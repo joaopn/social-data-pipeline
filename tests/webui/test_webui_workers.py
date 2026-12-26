@@ -77,6 +77,33 @@ def test_the_real_getters_answer_as_the_broker_wraps_it_draws_the_workers(client
     assert [request["fields"] for request in broker.requests if request["verb"] == "worker.list"][-1] == {"ping": True}
 
 
+def asked_for_workers(broker):
+    return [request["fields"] for request in broker.requests if request["verb"] == "worker.list"]
+
+
+def test_a_check_pings_and_redraws_the_named_worker_only(client, broker):
+    """Bug class: a row's Check that pings every worker (up to 10 s for each view of one that does not answer), or whose answer changes another row."""
+    workers = (a_worker(), a_worker(name="gpu-02"))
+    broker.answers["worker.list"] = lambda fields: worker_list(*(worker for worker in workers if fields.get("name", worker["name"]) == worker["name"]))
+    assert 'hx-get="/workers/state?name=gpu-02"' in client.get("/services").text
+
+    part = client.get("/workers/state?name=gpu-02", headers={"hx-request": "true"}).text
+    assert asked_for_workers(broker)[-1] == {"ping": True, "name": "gpu-02"}
+    assert set(re.findall(r'id="(w[sd]-\w+)"', part)) == {f"ws-{b'gpu-02'.hex()}", f"wd-{b'gpu-02'.hex()}"} and "responding" in part
+
+
+def test_after_a_check_the_next_view_asks_every_worker_again(client, broker):
+    """Bug class: the answer kept from before a check drawn again on the next view of Services, so a worker that the check found is "not responding" once more (B157)."""
+    broker.answers["worker.list"] = worker_list(a_worker(responding=False, problem="it did not answer"))
+    assert "not responding" in client.get("/workers/state").text
+    broker.answers["worker.list"] = worker_list(a_worker())
+    client.get("/workers/state?name=gpu-01")
+
+    part = client.get("/workers/state").text
+    assert asked_for_workers(broker) == [{"ping": True}, {"ping": True, "name": "gpu-01"}, {"ping": True}]
+    assert "not responding" not in part and "responding" in part
+
+
 def test_the_ml_form_posts_its_worker_and_never_a_rebuild_with_it(client, broker):
     """Bug class: "Run on" offered on another profile's form or not sent with `run.start` (the run then starts on this machine), or a rebuild sent together with a worker, which the broker refuses after the operator confirmed."""
     broker.answers["source.status"] = lambda fields: source_status(fields["name"], profiles=["parse", "ml"])

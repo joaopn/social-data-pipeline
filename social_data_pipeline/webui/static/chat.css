@@ -12,8 +12,10 @@
 .cw .chat-list .navi .lbl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cw .side-line { padding: 4px 10px; }
 .cw .left .chat-list { flex: 1 1 auto; min-height: 0; overflow: auto; }
-/* the data in reach: docked at the bottom of the column (the chat list above takes the height left and scrolls by itself), a box that opens and closes (app.js keeps it per browser); a long list scrolls inside it */
-.cw .reach-box { margin-top: auto; flex: none; border-top: 1px solid var(--line); padding-top: 2px; }
+/* the data in reach: docked at the bottom of the column (the chat list above takes the height left and scrolls by itself), a box that opens and closes (app.js keeps it per browser); a long list scrolls inside it; its refresh icon lies over the right end of the heading, beside the box so that a click does not open or close it */
+.cw .reach-dock { position: relative; margin-top: auto; flex: none; border-top: 1px solid var(--line); padding-top: 2px; }
+.cw .reach-refresh { position: absolute; top: 9px; right: 4px; }
+.cw .reach-refresh.htmx-request { opacity: .5; }
 .cw .reach-box > summary { list-style: none; padding: 14px 10px 4px; font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
 .cw .reach-box > summary::-webkit-details-marker { display: none; }
 .cw .reach-box > summary::after { content: "▸"; margin-left: 6px; }
@@ -136,7 +138,7 @@ a.thumb { color: inherit; } a.thumb:hover { border-color: var(--muted); text-dec
   .cw .mid { order: -1; height: calc(100vh - 46px); } /* its scroller (.convo) scrolls within this height */
   .cw .left, .cw .rightp { overflow: visible; border: 0; border-top: 1px solid var(--line); }
   .cw .left .chat-list { flex: none; overflow: visible; }
-  .cw .reach-box { margin-top: 8px; }
+  .cw .reach-dock { margin-top: 8px; }
   :root[data-chat-panel="closed"] .cw, :root[data-chat-left="closed"] .cw, :root[data-chat-left="closed"][data-chat-panel="closed"] .cw { grid-template-columns: minmax(0, 1fr); }
   /* stacked: no edges, the left column always shown, without its Hide button or handle, and no strip kept clear for its handle */
   .cw .col-edge, .cw .left-hide, :root[data-chat-left="closed"] .cw .panel-handle[data-chat-left] { display: none; }

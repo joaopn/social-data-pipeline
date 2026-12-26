@@ -2,10 +2,10 @@
 
 Every route first asks the broker whether the session still lives (`queue.broker_checked`: `audit.list` with a limit of 1, its yes believed 5 seconds for a page or a part, never for a change, a download or an image), in a worker of the window's bound (`Limits.chat_workers`, four places; "busy" when full), and the runner only then, in the same worker; pages are rendered in a worker too. Everything the runner sends is hostile: each answer is checked whole by `assistant`, each event by `event_model` (an event of another type or shape is one line saying so, nothing of it shown), every text goes through `statements.visible` and the template's escaping, the assistant's text through `prose` (data, never markup), a file's name becomes a link only when it follows the runner's rule (`assistant.is_file_name`: a path under the chat's folder of at most three folders and the file, its parts joined by `/`, each of letters, digits, spaces, dots, dashes and underscores and none `.` or `..`), and nothing of an answer reaches a header or a script.
 
-Both pages are the mock-up's three columns (`chat.html`): on the left the chats, newest first (title, a dot while a turn runs), a button for a new chat (with the browser's default model, filled by `app.js` from the models `hello` offers) and the data in reach (per database the sources the assistant can query, one per line with its size on disk, `GET /chat/reach`: read once per login and kept in the session, drawn at once on later pages and asked again in the background once the kept read is older than `REACH_FRESH_SECONDS`; a part asked once the page has loaded while none is kept; whether the assistant can submit to the query queue, from `hello`); in the middle the open chat's conversation with the answer box after its last event (they scroll together: the box is seen once scrolled to the bottom); on the right "This chat" (it can be hidden, and the conversation then takes its width): the chat's title (a field of its own form, edited in place: `POST /chat/<id>/title`), its backend, its model (the picker, `hello`'s `models`, part of the send form by its `form` attribute; text when the back end offers no choice: `_chat_model_line.html`), its turn totals (a lazy part) and the Export link, the sandbox as one line that opens on the facts of what it can and cannot reach (`hello`), the open chat's files and its queries. A failure of `hello` is shown in the side columns only.
+Both pages are the mock-up's three columns (`chat.html`): on the left the chats, newest first (title, a dot while a turn runs), a button for a new chat (with the browser's default model, filled by `app.js` from the models `hello` offers) and the data in reach (per database the sources the assistant can query, one per line with its size on disk, `GET /chat/reach`: kept in the browser by `app.js` and read again only by its refresh icon; a part asked once the page has loaded while the browser keeps none; whether the assistant can submit to the query queue, from `hello`); in the middle the open chat's conversation with the answer box after its last event (they scroll together: the box is seen once scrolled to the bottom); on the right "This chat" (it can be hidden, and the conversation then takes its width): the chat's title (a field of its own form, edited in place: `POST /chat/<id>/title`), its backend, its model (the picker, `hello`'s `models`, part of the send form by its `form` attribute; text when the back end offers no choice: `_chat_model_line.html`), its turn totals (a lazy part) and the Export link, the sandbox as one line that opens on the facts of what it can and cannot reach (`hello`), the open chat's files and its queries. A failure of `hello` is shown in the side columns only.
 
 - `GET /chat`: the three columns with no chat open (`chat.list`, `hello`). `POST /chat/new` makes one (`chat.new`, with the form's `model` when it is not empty) and leads to it.
-- `GET /chat/reach`: the left column's data in reach (`reach.read_reach`), on a bound of its own (`Limits.chat_reach_workers`; a full bound answers 204 and the placeholder or the kept read stays): the broker asked first (an ended session gets `HX-Redirect`), then `hello`, `db.status`, `source.list`, `source.status` per source and `source.size` per source with data in reach, bounded as the Overview's live figures. Its model is kept in the login's session (`WebSession.reach`, with the time of the read) unless the whole block failed, which drops a read kept before.
+- `GET /chat/reach`: the left column's data in reach (`reach.read_reach`), on a bound of its own (`Limits.chat_reach_workers`; a full bound answers 204 and the block on screen stays): the broker asked first (an ended session gets `HX-Redirect`), then `hello`, `db.status`, `source.list`, `source.status` per source and `source.size` per source with data in reach, bounded as the Overview's live figures. The broker's reads are the kept figures where there are any (`kept.Reader`); `?fresh=1` reads them again, and one that fails keeps its older figure, with a line saying so. The answer says when its figures were read and marks a failure of the whole block, for `app.js`.
 - `GET /chat/<id>` (an id of the runner's form, else not found; a chat that is listed becomes the login's last chat, `WebSession.last_chat`, to which the top bar's Chat tab leads, and one the runner does not list, or a successful `POST /chat/<id>/delete`, clears it): the chats (the list `chat.list` gave when the chat was looked up: the runner is not asked twice), the first 200 events rendered here, a box to send a question, a stop button while a turn runs, the chat's files (`chat.files`: names are paths, a file of a subfolder shown as `scripts/vol.py`; a line says how many names the runner left out by its rule and how many files of subfolders by their type) with their download links, the sandbox (`hello`), the way to delete it. `GET /chat/<id>?from=N` starts the view at the event N. `GET /chat/<id>/events?offset=N&from=F` is the htmx part that appends the events from N on and carries the next request: every 2 seconds while a turn runs, at once after an answer that brought events, none once the turn has ended and nothing more came (`HX-Redirect` to the login for a session that ended); a part whose events hold a generated title (`title`, drawn as nothing in the conversation) also replaces, out of band, the chat list's label of the chat and the element from which `app.js` fills the title's field (`last_title`: only while the field has no focus and holds its saved title); a view appends at most 2,000 events, then offers to continue from there. A page of events is at most 512 KiB of text (`assistant`) and its model at most `Limits.chat_units_max` units (runs of text, blocks and items): an event beyond them is a line with a link to a view that starts at it, the first event of a page is always shown (cut when it alone is too long), and the model is built and rendered in the worker that asked.
 - `POST /chat/<id>/send` (`text`, 1 to 32,000 characters once its line ends are `\\n`; a refused text is shown again in the box with its sentence; `model` from the picker of "This chat", "" for the back end's default, sent to the runner as it is, which keeps it for the chat), `POST /chat/<id>/stop`, `POST /chat/<id>/title` (`title`, the title's field of "This chat": its whitespace collapsed to single spaces, 1 to 80 characters, else refused before the runner is asked; `chat.rename`; a refused title is shown again in the field with its sentence under it), `GET /chat/<id>/delete` (a page that changes nothing) and `POST /chat/<id>/delete`; each change leads back with a redirect to a GET.
 - `GET /chat/<id>/table/<name>` (a name of the runner's rule ending in `.csv`): the first 256 KiB of the file (one `chat.file` piece, the broker asked first and never believed from before) as a table in the frame: decoded as UTF-8 with errors replaced, parsed by `csv` (strict), at most 500 rows under the header row and 50 columns, the cells within the page's units (`Limits.chat_units_max`), every cell through `statements.visible` and the template's escaping; a file that is not CSV (a NUL, a quote that does not close where the file was read whole, a field over `csv`'s limit) is one sentence.
@@ -33,7 +33,7 @@ from fastapi.responses import PlainTextResponse, RedirectResponse
 from starlette.responses import Response
 
 from social_data_pipeline.control import client
-from social_data_pipeline.webui import actions, assistant, chat_export, prose, queue, reach, results, statements, vlspec, words
+from social_data_pipeline.webui import actions, assistant, chat_export, kept, prose, queue, reach, results, statements, vlspec, words
 from social_data_pipeline.webui.calls import BUSY_GATE, Gate, call_broker
 from social_data_pipeline.webui.scheduler import SchedulerUnavailable
 
@@ -61,8 +61,6 @@ IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg")
 SIGNATURES = ((b"\x89PNG\r\n\x1a\n", "image/png"), (b"\xff\xd8\xff", "image/jpeg"))
 SANDBOX_POLICY = "sandbox"
 NOT_FOUND = "Not found.\n"
-# How long a login's kept read of "Data in reach" is drawn as it is; an older one is drawn too, with the request that refreshes it in place.
-REACH_FRESH_SECONDS = 60
 BUSY = "The web UI is busy with other requests to the chat: try again in a moment."
 DOWNLOADS_BUSY = "The web UI already sends two of the chat's files: try again when one has ended."
 EXPORTS_BUSY = "The web UI already sends two of the chat's files or exports: try again when one has ended."
@@ -671,16 +669,9 @@ def install(api, ctx):
 
     def page_model(chat_id=None, **values):
         """Every field `chat.html` reads, for no chat open (`chat_id` None) or for one."""
-        model = {"chat_id": chat_id, "chat_model": None, "failure": None, "hello": None, "hello_failure": None, "chats": None, "start": 0, "draft": "", "line": None, "text_max": assistant.TEXT_MAX, "events": [], "events_failure": None, "trigger": None, "next_href": None, "continue_href": None, "running": False, "files": None, "files_failure": None, "left_out": 0, "unlisted": 0, "more": False, "chat_title": None, "title_saved": "", "title_draft": None, "title_line": None, "queries_detached": QUERIES_DETACHED, "totals_trigger": TOTALS_ASK, "reach": None, "reach_stale": False}
+        model = {"chat_id": chat_id, "chat_model": None, "failure": None, "hello": None, "hello_failure": None, "chats": None, "start": 0, "draft": "", "line": None, "text_max": assistant.TEXT_MAX, "events": [], "events_failure": None, "trigger": None, "next_href": None, "continue_href": None, "running": False, "files": None, "files_failure": None, "left_out": 0, "unlisted": 0, "more": False, "chat_title": None, "title_saved": "", "title_draft": None, "title_line": None, "queries_detached": QUERIES_DETACHED, "totals_trigger": TOTALS_ASK}
         model.update(values)
         return model
-
-    def kept_reach(model, session):
-        """Put the login's kept read of "Data in reach" in `model`, and whether it is older than `REACH_FRESH_SECONDS` (the page then asks `/chat/reach` again)."""
-        kept = session.reach
-        if kept is not None:
-            model["reach"], read_at = kept
-            model["reach_stale"] = ctx.clock() - read_at > REACH_FRESH_SECONDS
 
     def ask_hello(model):
         """Ask `hello` and put its answer, or the sentence of its failure, in `model` (the side columns only); returns the error or None."""
@@ -693,7 +684,6 @@ def install(api, ctx):
 
     def list_work(session):
         model = page_model()
-        kept_reach(model, session)
         error = ask_hello(model)
         if error is not None and getattr(error, "code", None) == "unreachable":
             # The runner cannot be reached: the list is not asked for (the same wait again), the page says why in its middle.
@@ -712,21 +702,21 @@ def install(api, ctx):
 
     @api.get("/chat/reach")
     async def reach_part(request: Request):
-        """The left column's "Data in reach" (`reach.read_reach`), a part the page asks once it has loaded, on a bound of its own (`Limits.chat_reach_workers`; a full bound answers 204 and the placeholder stays)."""
+        """The left column's "Data in reach" (`reach.read_reach`), a part the page asks once it has loaded when the browser keeps none, on a bound of its own (`Limits.chat_reach_workers`; a full bound answers 204 and the block on screen stays). `?fresh=1` (the refresh icon) reads the kept figures again."""
         session_id, session = ctx.current(request)
         if session is None:
             return ctx.to_login(request, clear_cookie=bool(session_id))
 
-        def ask(verb, fields):
+        def ask_broker(verb, fields):
             return call_broker(lambda: ctx.broker(token=session.token, timeout=reach.CALL_SECONDS), lambda made: actions.call(made, verb, fields))
+
+        ask = kept.Reader(session.kept, ask_broker, fresh=kept.wants_fresh(request), ends=kept.code_ends)
 
         def work():
             made = reach.read_reach(lambda: queue.broker_session_error(ctx, session, timeout=reach.CALL_SECONDS), lambda: _ask(lambda: runner.hello(timeout=reach.CALL_SECONDS)), ask)
             if isinstance(made, reach.ReachSessionEnded):
                 return made
-            # Kept for the login's later Chat pages; a failure of the whole block is not kept, and drops an older read, which it no longer confirms.
-            session.reach = (made, ctx.clock()) if made["line"] is None else None
-            return ctx.render("_chat_reach.html", reach=made, reach_stale=False)
+            return ctx.render("_chat_reach.html", reach=made, read_at=min(ask.times, default=time.time()), refresh_failed=ask.failed)
 
         made = await reach_gate.run(work)
         if made is BUSY_GATE:
@@ -768,7 +758,6 @@ def install(api, ctx):
     def conversation_work(chat_id, draft="", line=None, start=0, title_draft=None, title_line=None):
         def work(session):
             model = page_model(chat_id, start=start, draft=draft, line=line, title_draft=title_draft, title_line=title_line)
-            kept_reach(model, session)
             kind, chat, chats = find(chat_id)
             if chats is not None:
                 model["chats"] = chat_rows(chats, chat_id)

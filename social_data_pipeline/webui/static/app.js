@@ -619,6 +619,60 @@ var sdpTabStore = {
   });
 })();
 
+// The Chat window's data in reach (#chat-reach) is kept in this browser (localStorage, the block as `/chat/reach` answered it; the key's version changes with the markup of _chat_reach.html) and read again only by its refresh icon. A kept block takes the placeholder's place while this script runs, before htmx starts (at DOMContentLoaded), so the placeholder's own request is never sent; with none kept, or without storage, the placeholder asks once. An answer is drawn here instead of by htmx: one that is no failure of the whole block (data-failed) is kept, and such a failure leaves the kept block with "Refresh failed" under it. Logging out forgets the block.
+(function () {
+  var KEY = "sdp.reach.v1";
+
+  function parse(text) {
+    var holder = document.createElement("template");
+    holder.innerHTML = text || "";
+    return holder.content.querySelector("#chat-reach");
+  }
+
+  function draw(block) {
+    document.getElementById("chat-reach").replaceWith(block);
+    document.querySelector(".cw .reach-refresh").title = "Read " + block.getAttribute("data-read") + ". Click to read again.";
+  }
+
+  function markFailed(block) {
+    if (!block.querySelector(".reach-failed")) {
+      var line = document.createElement("span");
+      line.className = "row small muted reach-failed";
+      line.textContent = "Refresh failed";
+      block.appendChild(line);
+    }
+  }
+
+  var stored = document.getElementById("chat-reach") ? parse(sdpStore.get(KEY)) : null;
+  if (stored) {
+    draw(stored);
+  }
+
+  document.addEventListener("htmx:beforeSwap", function (event) {
+    if (!event.detail.shouldSwap || event.detail.target.id !== "chat-reach") {
+      return;
+    }
+    event.detail.shouldSwap = false;
+    var block = parse(event.detail.serverResponse);
+    if (block.hasAttribute("data-failed")) {
+      var kept = parse(sdpStore.get(KEY));
+      if (kept) {
+        markFailed(kept);
+        block = kept;
+      }
+    } else {
+      sdpStore.set(KEY, event.detail.serverResponse);
+    }
+    draw(block);
+  });
+
+  document.addEventListener("submit", function (event) {
+    if (event.target.matches("form.logout")) {
+      sdpStore.remove(KEY);
+    }
+  });
+})();
+
 // The new-chat forms (input.default-model) send this browser's default model for new chats (localStorage `sdp.defaultModel`, written by the settings box), only when it is one of the models the sandbox offers (`data-models`); otherwise the field stays empty and the chat starts on the back end's default.
 (function () {
   function storedModel() {

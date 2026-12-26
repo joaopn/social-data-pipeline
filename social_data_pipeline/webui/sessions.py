@@ -25,7 +25,7 @@ def _key(session_id):
 
 @dataclass
 class WebSession:
-    """One session: the broker's token, its form token, when it began (on the clock of `WebSessions`), its work, its number at the broker (from the login's reply; None when the reply had none), which names the session to the scheduler as `web-<number>`, what the Chat window keeps for the login (the chat last opened, the read of "Data in reach", its last install of Claude Code) and the figures the Management window keeps, the same store in every session."""
+    """One session: the broker's token, its form token, when it began (on the clock of `WebSessions`), its work, its number at the broker (from the login's reply; None when the reply had none), which names the session to the scheduler as `web-<number>`, what the Chat window keeps for the login (the chat last opened, its last install of Claude Code) and the figures the Management window keeps, the same store in every session."""
 
     token: str = field(repr=False)
     form_token: str = field(repr=False)
@@ -34,8 +34,6 @@ class WebSession:
     number: int | None = None
     # The chat last opened in this login (an id that passed `assistant.is_chat_id`), which the top bar's Chat tab reopens; None before one is opened or after it was deleted.
     last_chat: str | None = None
-    # The login's kept read of the Chat window's "Data in reach": (the model `reach.read_reach` returned, the clock's time of the read), or None.
-    reach: tuple | None = field(default=None, repr=False)
     # The kept answers of the Management window's reads (`kept.Kept`), one store for every login.
     kept: object = field(default=None, repr=False)
     # The login's last install of Claude Code started from the web UI (`claude_install.Install`, also when it follows another login's install that ran), or None.

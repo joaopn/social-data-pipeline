@@ -9,6 +9,7 @@ It is not collected by pytest (no test can run the page's script). In headless C
 - the answer box: a box of blanks and Enter sends nothing, Shift+Enter makes a new line, an Enter while an input method composes (`isComposing`, and `keyCode` 229) does nothing, Enter sends the question, and the turn totals of the right column are asked again once the turn has ended;
 - a generated title: after a new chat's first question, the chat list's label and the title's field change to the generated title without a reload, the conversation shows nothing of it (no "not understood" line) and the turn totals' Cost says it includes the title; while the field has the focus, or holds an edit, it is left as it is (the list still changes), and a reload shows the generated title in the field;
 - the chat's title (the first line of the right column, a field of its own form): idle it has no box and no Save button, focused it shows Save; Enter saves it (one POST to `/title`, none to `/send`) and after the reload the field and the open chat's entry in the left list show it; Escape puts the saved title back, takes the focus away and hides Save again; a title of blanks is refused with the sentence under the field and what was typed kept; an empty field is stopped by the browser (nothing posted); screenshots of the column idle, focused and refused when a folder is given;
+- the data in reach: once read, a reload of the page draws it from this browser and sends no request for it; a click on its refresh icon sends one;
 - the right column: the model picker is in it; Hide gives the conversation its width (two grid columns), the handle covers no part of the conversation or the answer box, the state survives a reload (and a click elsewhere on the page does not show it again), the handle shows it again; the sandbox's facts stay open after a reload once opened;
 - the side columns' edges: a mouse drag of the left edge by +80 px and of the right one by -80 px widens each by about that, kept after a reload; a double-click gives the default width back; a drag past the maximum stops at it; a drag that would leave the conversation under 400 px stops there; the arrow keys change a focused edge's width by 16 px;
 - the left column: Hide gives the conversation its width, the handle "Chats" covers no part of the conversation and shows it again, the state survives a reload; both columns hidden at once leave one grid column; at 1000 px wide no edge, no left Hide button and no left handle is shown and the left column is drawn although hidden above.
@@ -301,6 +302,15 @@ def main():
 
         # ── data in reach and the chart ──
         expect(wait_until("() => { const part = document.getElementById('chat-reach'); return part !== null && !part.hasAttribute('hx-get') && !part.innerText.includes('checking'); }", None, 30), f"data in reach is filled in ({page.inner_text('#chat-reach') if page.locator('#chat-reach').count() else 'no block'!r})")
+        reads = []
+        page.on("request", lambda request: reads.append(request.url[len(base) - 1:]) if urllib.parse.urlsplit(request.url).path == "/chat/reach" else None)
+        page.reload()
+        page.wait_for_load_state("networkidle")
+        expect(reads == [] and "checking" not in page.inner_text("#chat-reach"), f"the next load of the page draws the block this browser keeps and asks for nothing ({reads})")
+        with page.expect_response(lambda response: "/chat/reach" in response.url, timeout=60_000):
+            page.click(".reach-refresh")
+        page.wait_for_load_state("networkidle")
+        expect(reads == ["/chat/reach?fresh=1"], f"a click on the refresh icon asks for it once ({reads})")
         if page.locator(".vl-chart").count():
             drawn = wait_until("() => document.querySelector('.vl-chart svg') !== null", None, 30)
             expect(drawn, "the chart is drawn")

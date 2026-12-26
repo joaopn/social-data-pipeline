@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import html
 import re
+import time
 
 import pytest
 
@@ -250,6 +251,7 @@ def test_the_page_draws_a_placeholder_that_asks_the_part_once(client, scripted):
 
 
 READ_VERBS = ("db.status", "source.list", "source.status", "source.size")
+REFRESH = '<button type="button" class="btn ghost sm icon reach-refresh" hx-get="/chat/reach?fresh=1" hx-target="#chat-reach" hx-swap="outerHTML" hx-sync="#chat-reach:drop" aria-label="Refresh" title="Refresh">'
 PLACEHOLDER = '<div class="col" id="chat-reach" hx-get="/chat/reach" hx-trigger="load" hx-swap="outerHTML">'
 
 
@@ -265,7 +267,7 @@ def block_of(page):
 
 @pytest.fixture
 def kept(client, scripted, broker):
-    """A login that has read the block once: StarRocks holds reddit."""
+    """The block read once, so that the web UI keeps its figures: StarRocks holds reddit."""
     scripted.answers["hello"] = HELLO
     broker.answers["db.status"] = status()
     with_sources(broker, {"reddit": [("sr_ingest", 40)]})
@@ -273,44 +275,51 @@ def kept(client, scripted, broker):
     return reads(broker)
 
 
-def test_a_kept_read_is_drawn_at_once_and_not_asked_again_within_a_minute(client, broker, clock, kept):
-    """Bug class: every Chat page (opening a chat, sending, switching) re-reading the whole block (up to ~53 broker calls) and showing "checking…" although this login read it moments ago."""
-    clock.now += chat.REACH_FRESH_SECONDS - 1
+def test_a_chat_page_holds_only_the_placeholder_however_old_the_read(client, broker, clock, kept):
+    """Bug class: a Chat page drawing a block of the server's own beside the one the browser keeps, or asking for it again by itself once it is a minute old."""
+    clock.now += 61
     for page in (client.get("/chat").text, client.get(f"/chat/{CHAT_ID}").text):
         tag, rows = block_of(page)
-        assert tag == '<div class="col" id="chat-reach">' and rows.startswith("StarRocks reddit (1.4 GB)") and "checking" not in text_of(page)
+        assert tag == PLACEHOLDER and rows.startswith("StarRocks: checking") and "reddit" not in text_of(page)
+        assert re.findall(r'<[^>]*"/chat/reach[^>]*>', page) == [PLACEHOLDER, REFRESH]
     assert reads(broker) == kept
 
 
 def test_the_data_in_reach_is_a_box_that_opens_and_closes_at_the_bottom_of_the_left_column(client, kept):
-    """Bug class: the block outside its box (it would not collapse, or the docking rules miss it), the box closed by default, the queue's line left out of it, or the sources joined on one line again."""
+    """Bug class: the block outside its box (it would not collapse, or the docking rules miss it), the box closed by default, the queue's line left out of it, or the refresh icon inside the heading, where a click would also open or close the box."""
     page = client.get("/chat").text
     left = page.split('<aside class="left"', 1)[1].split("</aside>", 1)[0]
-    box = re.search(r'<details class="reach-box" open>\s*<summary>Data in reach</summary>(.*?)</details>', left, re.DOTALL)
-    assert box and left.rstrip().endswith("</details>") and "<h4>Data in reach</h4>" not in page
-    assert '<div class="col" id="chat-reach">' in box[1] and '<ul class="reach-list">' in box[1] and "Queue · " in text_of(box[1])
-    assert rows_of(box[1])[0] == "StarRocks: reddit (1.4 GB)"
+    box = re.search(r'<div class="reach-dock">\s*<details class="reach-box" open>\s*<summary>Data in reach</summary>(.*?)</details>\s*(<button.*?>)<span aria-hidden="true">↻</span></button>\s*</div>\s*$', left, re.DOTALL)
+    assert box and "<h4>Data in reach</h4>" not in page
+    assert PLACEHOLDER in box[1] and "Queue · " in text_of(box[1]) and box[2] == REFRESH
 
 
-def test_a_stale_kept_read_is_drawn_and_refreshed_in_place(client, broker, clock, kept):
-    """Bug class: a kept read shown for the whole login however old (a database started or stopped never showing), or a stale one hidden behind "checking…"."""
-    clock.now += chat.REACH_FRESH_SECONDS + 1
-    tag, rows = block_of(client.get("/chat").text)
-    assert tag == PLACEHOLDER and rows.startswith("StarRocks reddit (1.4 GB)")
+def test_a_plain_read_draws_from_the_kept_figures(client, broker, kept):
+    """Bug class: every browser's first look at the block starting the host's reads again although the web UI keeps their answers."""
+    rows, part = reach_rows(client)
+    assert rows[0] == "StarRocks: reddit (1.4 GB)" and "Refresh failed" not in part
     assert reads(broker) == kept
-    reach_rows(client)
-    assert block_of(client.get("/chat").text)[0] == '<div class="col" id="chat-reach">'
 
 
-def test_a_whole_block_failure_is_not_kept(client, scripted, broker, clock, kept):
-    """Bug class: a read the broker could not answer kept for the login (the block saying "Not known" for a minute after the broker is back), or an older read drawn as fact after the broker said it could not be read."""
-    clock.now += chat.REACH_FRESH_SECONDS + 1
-    broker.answers["audit.list"] = broker_client.BrokerUnreachable(broker_client.NO_SOCKET)
-    assert reach_rows(client)[0][0].startswith("Not known: the broker did not answer")
-    broker.answers["audit.list"] = {"data": []}
+def test_a_refresh_that_fails_keeps_the_older_figures_and_says_so(client, broker, monkeypatch, kept):
+    """Bug class: a click on the refresh icon that asks nothing, or one the broker refuses taking the sizes (or the whole block) away, hiding that it failed, or passing the older figures off as read now."""
+    before = re.search(r'data-read="([^"]+)"', reach_rows(client)[1])[1]
+    later = time.time() + 3600
+    monkeypatch.setattr(time, "time", lambda: later)
+    for verb in READ_VERBS:
+        broker.answers[verb] = broker_client.BrokerError("failed", MARK)
+    answer = client.get("/chat/reach?fresh=1", headers=HX)
+    assert reads(broker) == kept * 2
+    assert rows_of(answer.text)[0] == "StarRocks: reddit (1.4 GB)" and text_of(answer.text).endswith("Refresh failed")
+    assert f'data-read="{before}">' in answer.text and MARK not in answer.text
+
+
+def test_a_whole_block_failure_is_marked_for_the_script(client, broker, clock, kept):
+    """Bug class: a block that says "Not known" kept by the browser in the place of the figures it had, because the answer does not tell the script that it is a failure."""
     clock.now += queue.SESSION_CHECK_SECONDS + 1
-    tag, rows = block_of(client.get("/chat").text)
-    assert tag == PLACEHOLDER and rows.startswith("StarRocks: checking")
+    broker.answers["audit.list"] = broker_client.BrokerUnreachable(broker_client.NO_SOCKET)
+    rows, part = reach_rows(client)
+    assert rows[0].startswith("Not known: the broker did not answer") and re.search(r'id="chat-reach" data-read="[^"]+ UTC" data-failed>', part)
 
 
 # ── the model of a chat ─────────────────────────────────────────────────────

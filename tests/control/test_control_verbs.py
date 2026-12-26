@@ -59,6 +59,7 @@ CLASSIFICATION = {
     "source.status": ("read", True),
     "source.progress": ("read", True),
     "source.size": ("read", True),
+    "source.pending": ("read", True),
     "source.error_logs": ("read", True),
     "run.list": ("read", True),
     "run.logs": ("read", True),

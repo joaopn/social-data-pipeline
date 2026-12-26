@@ -58,6 +58,7 @@ SUBCOMMANDS = [
     ["source", "status", "--help"],
     ["source", "progress", "--help"],
     ["source", "size", "--help"],
+    ["source", "pending", "--help"],
     ["source", "error-logs", "--help"],
     # run
     ["run", "--help"],

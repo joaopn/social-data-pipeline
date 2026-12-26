@@ -36,6 +36,7 @@ Usage:
     sdp.py source status [name]              Show source processing/ingestion status
     sdp.py source progress [name] [--json]   Show how many files each processing stage has finished
     sdp.py source size [name] [--json]       Show how much disk space each source's stage folders take
+    sdp.py source pending [name] [--json]    Show how many files a run of each step would take now
     sdp.py source error-logs [name]          Show database ingestion error logs
 
     sdp.py run <profile> [--source <name>]   Run pipeline for a source (--build to rebuild, --filter to select files)
@@ -6583,6 +6584,109 @@ def print_source_size(data):
 
 
 # ============================================================================
+# sdp source pending
+# ============================================================================
+
+def cmd_source_pending(args):
+    """Show how many files a run of each step of a source would take if it were started now."""
+    try:
+        data = get_source_pending(name=args.name)
+    except ActionError as e:
+        if getattr(args, "json", False):
+            # Standard output stays empty, so a reader of the JSON is not handed a line that is not JSON.
+            print(f"  Error: {e.message}", file=sys.stderr)
+        else:
+            print(f"\n  Error: {e.message}\n")
+        return e.exit_code
+
+    if getattr(args, "json", False):
+        print(json.dumps(data, indent=2))
+    else:
+        print_source_pending(data)
+    if args.name is not None and not data["sources"][0]["found"]:
+        return 1
+    return 0
+
+
+def get_source_pending(*, name=None):
+    """Count the files a run of each step would take if it were started now with the usual settings (no file filter; parse skips the files that already have a lingua output), for the named source or for all. Prints and writes nothing and returns `{"sources": [...]}` for `print_source_pending`: one entry per source with `name`, `found`, `warnings` (the line about a platform.yaml that cannot be read), `not_readable` (None, or why the config cannot be used) and `steps`, one per step the source has a profile for, each with `step`, `profile`, `classifier`, `pending`, `done` and `not_readable` as `setup.pending.pending_steps` describes them. Every `not_readable` is None or a constant reason, and every name is display-safe. Raises ActionError for a name that is not one path component, the empty string included (only None means all sources); a well-formed name without a readable config is an entry with `found` false."""
+    if name is not None and not _is_one_path_component(name):
+        raise ActionError(_SOURCE_NAME_NOT_VALID)
+
+    from social_data_pipeline.setup.utils import list_sources
+
+    sources = [name] if name is not None else list_sources()
+    return {"sources": [_source_pending_entry(source) for source in sources]}
+
+
+def _source_pending_entry(source):
+    """The entry of one source in the data of `get_source_pending`."""
+    from social_data_pipeline.setup.pending import pending_steps
+    from social_data_pipeline.setup.utils import get_source_profiles, read_source_config
+
+    entry = {"name": _display_safe(source), "found": False, "warnings": [], "not_readable": None, "steps": []}
+    try:
+        config, warning = read_source_config(source)
+    except Exception:
+        # As in `source progress`: the reader lets OSError, UnicodeDecodeError, RecursionError and the YAML parser's KeyError, IndexError or AttributeError for a tagged value through. This source's config cannot be read and the next source is still reported.
+        entry["not_readable"] = _PROGRESS_CONFIG_NOT_READABLE
+        return entry
+    if warning is not None:
+        entry["warnings"].append(_display_safe(warning))
+        entry["not_readable"] = _PROGRESS_CONFIG_NOT_READABLE
+    if config is None:
+        return entry
+
+    entry["found"] = True
+    if not isinstance(config, dict):
+        entry["not_readable"] = _PROGRESS_CONFIG_NOT_A_MAPPING
+        return entry
+    paths = config.get("paths", {})
+    if not isinstance(paths, dict):
+        entry["not_readable"] = _PROGRESS_PATHS_NOT_A_MAPPING
+        return entry
+
+    folders = {stage: _resolve_progress_folder(paths.get(stage, f"./data/{stage}/{source}")) for stage in _SIZE_STAGES}
+    env = load_env()
+    # The state files are where `source status` finds them; a relative path is under the project root.
+    state_dirs = {db: ROOT / env.get(key, f"./data/database/{db}") / "state_tracking" for db, key in _DB_DATA_PATH_ENV.items()}
+    for step in pending_steps(source, config, get_source_profiles(source), CONFIG_DIR, folders, state_dirs):
+        entry["steps"].append({**step, "step": _display_safe(step["step"]), "classifier": None if step["classifier"] is None else _display_safe(step["classifier"])})
+    return entry
+
+
+def print_source_pending(data):
+    """Print the text of `source pending` from the data of `get_source_pending`."""
+    if not data["sources"]:
+        print("\n  No sources configured. Run: python sdp.py source add <name>\n")
+        return
+
+    print()
+    print("  Social Data Pipeline - Source Pending")
+    print("  =====================================")
+
+    for entry in data["sources"]:
+        source = entry["name"]
+        for warning in entry["warnings"]:
+            print(warning)
+        if entry["not_readable"]:
+            print(f"\n  Source '{source}': not readable ({entry['not_readable']})")
+            continue
+        if not entry["found"]:
+            print(f"\n  Source '{source}': not found")
+            continue
+
+        print(f"\n  Source: {source}")
+        if not entry["steps"]:
+            print("    no profiles configured")
+        width = max((len(step["step"]) for step in entry["steps"]), default=0) + 2
+        for step in entry["steps"]:
+            text = f"not readable ({step['not_readable']})" if step["not_readable"] else f"{step['pending']} pending, {step['done']} done"
+            print(f"    {(step['step'] + ':').ljust(width)}{text}")
+    print()
+
+
+# ============================================================================
 # sdp source error-logs
 # ============================================================================
 
@@ -8519,6 +8623,11 @@ def build_parser():
     src_size_p.add_argument("name", nargs="?", help="Source name (default: all sources)")
     src_size_p.add_argument("--json", action="store_true", help="Print the data as JSON instead of the text")
     src_size_p.set_defaults(func=cmd_source_size)
+
+    src_pending_p = source_sub.add_parser("pending", help="Show how many files a run of each step would take now")
+    src_pending_p.add_argument("name", nargs="?", help="Source name (default: all sources)")
+    src_pending_p.add_argument("--json", action="store_true", help="Print the data as JSON instead of the text")
+    src_pending_p.set_defaults(func=cmd_source_pending)
 
     src_errors_p = source_sub.add_parser("error-logs", help="Show database ingestion error logs")
     src_errors_p.add_argument("name", nargs="?", help="Source name (default: all sources)")

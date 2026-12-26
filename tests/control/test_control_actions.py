@@ -26,6 +26,7 @@ ACTIONS = {
     "source.status": "get_source_status",
     "source.progress": "get_source_progress",
     "source.size": "get_source_size",
+    "source.pending": "get_source_pending",
     "source.error_logs": "get_source_error_logs",
     "run.list": "get_run_list",
     "run.logs": "get_run_logs",

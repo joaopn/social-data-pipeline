@@ -85,6 +85,9 @@ def _convert_created_utc(value, data: Dict):
     # Dumps of 2007-11 to 2015-11 hold created_utc as a text of digits.
     if isinstance(value, str) and _ASCII_DIGITS.fullmatch(value):
         return int(value)
+    # The submissions dump of 2023-05 holds created_utc as a number with a decimal point, 1682899200.0.
+    if isinstance(value, float) and math.isfinite(value) and value.is_integer():
+        return int(value)
     return value
 
 

@@ -126,11 +126,11 @@ The parser does not write `is_deleted`, the column that `is_available` replaced.
 
 ### Named conversions
 
-The only conversions of a source field stored under its own name are listed in one place, `NAMED_CONVERSIONS` in `platforms/reddit/parser.py`; a column derived from other fields has its rule in its own function, described in its own section here. Each named conversion covers a form that the dumps are known to hold; any other value is passed on unchanged, so that the row check refuses it.
+The only conversions of a source field stored under its own name are listed in one place, `NAMED_CONVERSIONS` in `platforms/reddit/parser.py`; a column derived from other fields has its rule in its own function, described in its own section here. Each named conversion covers forms that the dumps are known to hold; any other value is passed on unchanged, so that the row check refuses it.
 
 | Field | Form converted | Result |
 |-------|----------------|--------|
-| `created_utc` | Text of ASCII digits (dumps of 2007-11 to 2015-11) | The integer |
+| `created_utc` | Text of ASCII digits (dumps of 2007-11 to 2015-11), or a float with no fractional part (the submissions dump of 2023-05) | The integer |
 | `upvote_ratio` | An integer (dumps from 2023-04 hold 0 and 1) | The same number as a float |
 | `parent_id` | A non-negative integer, the parent's base-10 id (some comments of 2023-04 to 2025-03) | Base 36 with the prefix `t3_` when that equals the record's `link_id`, else `t1_`; `32053427645` becomes `t1_eq3s725` |
 | `controversiality` | `0` or `1` | `false` or `true` (the column is a `boolean`); any other value is refused |

@@ -352,6 +352,8 @@ class TestRedditValues:
         ("created_utc", {"created_utc": "1199145600"}, 1199145600),
         ("created_utc", {"created_utc": 1199145600}, 1199145600),
         ("created_utc", {"created_utc": "1500000000.0"}, "1500000000.0"),
+        ("created_utc", {"created_utc": 1682899200.0}, 1682899200),
+        ("created_utc", {"created_utc": 1682899200.5}, 1682899200.5),
         ("upvote_ratio", {"upvote_ratio": 1}, 1.0),
         ("upvote_ratio", {"upvote_ratio": 0.93}, 0.93),
         ("upvote_ratio", {"upvote_ratio": True}, True),
@@ -738,6 +740,11 @@ class TestRowTypeCheckAtEndOfFile:
             process_single_file(input_file, str(tmp_path / "RC_2024-01.parquet"), "comments", types, ["is_edited", "edited_on"], file_format="parquet")
         assert any(line.split()[1:3] == ["edited", "float"] and "1600000000.5 (id a1)" in line for line in capsys.readouterr().out.splitlines())
         assert sorted(p.name for p in tmp_path.iterdir()) == ["in"]
+
+    def test_only_a_created_utc_with_a_fraction_fails_the_file(self, tmp_path):
+        input_file = _write_dump(tmp_path, [{"id": "a1", "created_utc": 1682899200.0}, {"id": "a2", "created_utc": 1682899200.5}])
+        with pytest.raises(RowTypeError, match="1 value"):
+            process_single_file(input_file, str(tmp_path / "RC_2024-01.parquet"), "comments", {**_CHECK_TYPES, "created_utc": "integer"}, ["created_utc"], file_format="parquet")
 
 
 # ============================================================================

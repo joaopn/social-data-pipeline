@@ -67,7 +67,7 @@ The template extracts 35 fields for submissions and 22 for comments, after `data
 | Group | Field | Type | Data types | How it is filled |
 |-------|-------|------|------------|------------------|
 | Core | `retrieved_utc` | integer | both | The retrieval time (see [Retrieval time](#retrieval-time)) |
-| Core | `created_utc` | integer | both | The dump's value; text of digits becomes an integer (see [Named conversions](#named-conversions)) |
+| Core | `created_utc` | integer | both | The dump's value; text of digits, or a whole number written with a decimal point, becomes an integer (see [Named conversions](#named-conversions)) |
 | Core | `id10` | bigint | submissions | The base-10 value of `id` (see [id10](#id10)) |
 | Core | `score` | integer | both | The dump's value |
 | Core | `upvote_ratio` | float | submissions | The dump's value; an integer becomes a float (see [Named conversions](#named-conversions)) |
@@ -109,11 +109,11 @@ Edit the `fields` section in `config/sources/reddit/platform.yaml` to choose whi
 
 ## Named conversions
 
-The parser changes the form of a field stored under its own name only through these four rules, each for a form that the dumps are known to hold. Any other value that does not match its column's type fails the file. Columns that the parser derives from other fields have their rules in their own sections below; one of them, `subreddit_ad_status`, writes a number as text (see [Advertising rating of the subreddit](#advertising-rating-of-the-subreddit)).
+The parser changes the form of a field stored under its own name only through these four rules, each for forms that the dumps are known to hold. Any other value that does not match its column's type fails the file. Columns that the parser derives from other fields have their rules in their own sections below; one of them, `subreddit_ad_status`, writes a number as text (see [Advertising rating of the subreddit](#advertising-rating-of-the-subreddit)).
 
 | Field | The dump gives | Stored as |
 |-------|----------------|-----------|
-| `created_utc` | Text of ASCII digits, for example `"1136073600"` | That integer, `1136073600` |
+| `created_utc` | Text of ASCII digits, for example `"1136073600"`, or a whole number written with a decimal point, for example `1682899200.0` | That integer, `1136073600` or `1682899200`. A number with a fractional part fails the file |
 | `upvote_ratio` | An integer, `0` or `1` | The same number as a float, `0.0` or `1.0` |
 | `parent_id` | A number: the parent's base-10 id without its prefix | The number in base 36 with the prefix `t3_` when that equals the record's `link_id` (the parent is the submission), else `t1_` (the parent is a comment). `32053427645` becomes `t1_eq3s725` |
 | `controversiality` | `0` or `1` | `false` or `true`. Any other value fails the file |

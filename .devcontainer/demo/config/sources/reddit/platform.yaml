@@ -95,6 +95,7 @@ field_types:
   num_crossposts: integer
   crosspost_parent: text
   subreddit_subscribers: integer
+  subreddit_ad_status: text
   locked: boolean
   quarantine: boolean
   over_18: boolean
@@ -126,6 +127,7 @@ fields:
     - subreddit
     - subreddit_type
     - subreddit_subscribers
+    - subreddit_ad_status
     - stickied
     - gilded
     - distinguished

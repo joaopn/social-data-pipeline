@@ -683,7 +683,7 @@ fields:
     - created_utc
     - id10
     - score
-    # ... 33 fields total ...
+    # ... 34 fields total ...
   comments:
     - retrieved_utc
     - created_utc

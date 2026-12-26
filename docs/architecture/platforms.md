@@ -43,7 +43,7 @@ The parse profile delegates to a platform-specific parser based on the `PLATFORM
 
 | Platform | Parser | What it does |
 |----------|--------|--------------|
-| `reddit` (default) | `social_data_pipeline/platforms/reddit/parser.py` | Deletion detection and removal names, base-36 id conversion, retrieval-time format compatibility, the split of `edited`, the advertising mark, four named conversions, lowercased `author` and `subreddit` (below) |
+| `reddit` (default) | `social_data_pipeline/platforms/reddit/parser.py` | Deletion detection and removal names, base-36 id conversion, retrieval-time format compatibility, the split of `edited`, the advertising mark, the subreddit's advertising rating, four named conversions, lowercased `author` and `subreddit` (below) |
 | `custom/<name>` | `social_data_pipeline/platforms/custom/parser.py` | JSON, CSV and Parquet parsing with configurable field extraction, the row type check for JSON input and a strict cast for CSV and Parquet input; Parquet input is used for Hugging Face datasets |
 
 | | Reddit | Custom | Hugging Face |
@@ -52,7 +52,7 @@ The parse profile delegates to a platform-specific parser based on the `PLATFORM
 | Parser | `platforms/reddit/parser.py` | `platforms/custom/parser.py` | The custom parser with `input_format: parquet` |
 | Input | NDJSON dumps `RS_YYYY-MM.*` and `RC_YYYY-MM.*` in `submissions/` and `comments/` | NDJSON, CSV or Parquet, names matching the patterns set at setup | Parquet files fetched by `python sdp.py source download` |
 | `dataset` column | The month from the file name (`RC_2024-01` gives `2024-01`) | The file's name without extension | The file's name without extension |
-| Computed fields | `is_deleted`, `removal_type`, `id10`, `is_edited`, `edited_on`, `is_ad`; `retrieved_utc` from older or newer field names | None | None |
+| Computed fields | `is_deleted`, `removal_type`, `id10`, `is_edited`, `edited_on`, `is_ad`, `subreddit_ad_status`; `retrieved_utc` from older or newer field names | None | None |
 | File patterns | From the template | Built from a glob you type at setup | Generated from the dataset's configs |
 
 Every output starts with the `dataset` column (Reddit puts `id` right after it), followed by the fields configured for that data type.
@@ -105,7 +105,7 @@ The names stored are the source's own words: `deleted`, `author`, `moderator`, `
 
 ### Named conversions
 
-The only conversions of source values in the Reddit parser are listed in one place, `NAMED_CONVERSIONS` in `platforms/reddit/parser.py`. Each covers a form that the dumps are known to hold; any other value is passed on unchanged, so that the row check refuses it.
+The only conversions of a source field stored under its own name are listed in one place, `NAMED_CONVERSIONS` in `platforms/reddit/parser.py`; a column derived from other fields has its rule in its own function, described in its own section here. Each named conversion covers a form that the dumps are known to hold; any other value is passed on unchanged, so that the row check refuses it.
 
 | Field | Form converted | Result |
 |-------|----------------|--------|
@@ -125,6 +125,18 @@ The dump's `edited` holds a category (`false`, `true`) or a quantity (the time o
 | `is_ad` | `promoted` is true; `is_created_from_ads_ui` is true; the record carries the key `promoted` at all, whatever its value: true. Otherwise false |
 
 An `edited` of another kind than a boolean, a number or null, a `_meta.is_edited` that is not a boolean or null, and a `promoted` or `is_created_from_ads_ui` that is not a boolean or null are refused and fail the file. Each column is computed only when it is listed in the data type's `fields`.
+
+### subreddit_ad_status
+
+The dumps carry Reddit's advertising rating of a submission's subreddit as a word and as a number, and which of the two a record has depends on its month. Both say the same thing, so they go into one `text` column (`determine_ad_status`), first match wins:
+
+| Priority | Source field | Era (submissions) | Stored |
+|----------|--------------|-------------------|--------|
+| 1 | `parent_whitelist_status`, a non-empty text | 2005-06 to 2010-12, 2017-08 to 2024-10 | The text as it comes, neither lowercased nor checked against a list |
+| 2 | `pwls`, an integer | 2018-03+ | The integer written as text: `6` becomes `'6'` |
+| 3 | Neither (missing, null, or an empty text and no number) | Any; every record of 2011-01 to 2017-07 | Empty |
+
+The integer-to-text step is not in `NAMED_CONVERSIONS`, which holds only fields converted under their own name. No number is translated to a word: the number 1 came with three different words, so a record that has only the number does not say which one applies. Both fields are checked before either decides: a `parent_whitelist_status` that is not a text or null, and a `pwls` that is not an integer or null (a text, a boolean, a float with or without decimals), are refused and fail the file. The column is computed only when it is listed in the data type's `fields`. The counts of which number came with which word are on [Reddit dumps](../user-guide/reddit.md#advertising-rating-of-the-subreddit).
 
 ## Custom platforms
 

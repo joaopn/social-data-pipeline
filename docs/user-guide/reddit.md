@@ -16,7 +16,7 @@ The Reddit platform (`PLATFORM=reddit`) is the default and the only built-in pla
 | `submissions` | `RS_YYYY-MM.*` | Reddit posts (submissions) |
 | `comments` | `RC_YYYY-MM.*` | Reddit comments |
 
-The parser adds Reddit-specific work on top of plain field extraction: it detects deleted and removed content and names the removal, reads the retrieval time from whichever field each era of dumps carries, splits the dump's `edited` field in two, marks advertising submissions, converts the base-36 ids to numbers, and applies four named conversions to values that some dumps hold in another form. Every other value is written as the dump gives it, and must be exactly of its column's type: a file with a value that does not fit is not written (see [Parsing](parsing.md#how-parse-checks-every-row)).
+The parser adds Reddit-specific work on top of plain field extraction: it detects deleted and removed content and names the removal, reads the retrieval time from whichever field each era of dumps carries, splits the dump's `edited` field in two, marks advertising submissions, stores the advertising rating of each submission's subreddit, converts the base-36 ids to numbers, and applies four named conversions to values that some dumps hold in another form. Every other value is written as the dump gives it, and must be exactly of its column's type: a file with a value that does not fit is not written (see [Parsing](parsing.md#how-parse-checks-every-row)).
 
 ## Where to put the dumps
 
@@ -62,7 +62,7 @@ A record without an `id` (missing, null or empty text) gives no row: it is count
 
 ## Fields
 
-The template extracts 33 fields for submissions and 21 for comments, after `dataset` and `id`, in this order within each data type:
+The template extracts 34 fields for submissions and 21 for comments, after `dataset` and `id`, in this order within each data type:
 
 | Group | Field | Type | Data types | How it is filled |
 |-------|-------|------|------------|------------------|
@@ -81,6 +81,7 @@ The template extracts 33 fields for submissions and 21 for comments, after `data
 | Subreddit | `subreddit` | text | both | The dump's value, lowercased |
 | Subreddit | `subreddit_type` | text | both | The dump's value (see [Subreddit type, spoiler and post hint](#subreddit-type-spoiler-and-post-hint)) |
 | Subreddit | `subreddit_subscribers` | integer | submissions | The dump's value |
+| Subreddit | `subreddit_ad_status` | text | submissions | Reddit's advertising rating of the subreddit: the dump's word, else its number as text (see [Advertising rating of the subreddit](#advertising-rating-of-the-subreddit)) |
 | Status | `stickied` | boolean | both | The dump's value |
 | Status | `gilded` | integer | both | The dump's value |
 | Status | `distinguished` | text | both | The dump's value |
@@ -107,7 +108,7 @@ Edit the `fields` section in `config/sources/reddit/platform.yaml` to choose whi
 
 ## Named conversions
 
-The parser changes the form of a source value only through these four rules, each for a form that the dumps are known to hold. Any other value that does not match its column's type fails the file.
+The parser changes the form of a field stored under its own name only through these four rules, each for a form that the dumps are known to hold. Any other value that does not match its column's type fails the file. Columns that the parser derives from other fields have their rules in their own sections below; one of them, `subreddit_ad_status`, writes a number as text (see [Advertising rating of the subreddit](#advertising-rating-of-the-subreddit)).
 
 | Field | The dump gives | Stored as |
 |-------|----------------|-----------|
@@ -138,6 +139,73 @@ The dump's `edited` field holds `false`, `true` or the time of the edit, so it b
 A time in `edited` with a fraction of a second, or an `edited` or `_meta.is_edited` of another kind (a text, for example), fails the file.
 
 `is_ad` (submissions) is true when `promoted` is true, when `is_created_from_ads_ui` is true, or when the record carries the key `promoted` at all, whatever its value; it is false otherwise. A `promoted` or `is_created_from_ads_ui` that is neither a boolean nor null fails the file.
+
+## Advertising rating of the subreddit
+
+`subreddit_ad_status` (submissions) is Reddit's advertising rating of the subreddit a submission was posted in. It rates the subreddit, not the submission: the submission's own rating (`whitelist_status` and `wls` in the dumps) is not stored. It is not an NSFW flag either.
+
+The dumps carry this rating in two fields: as a word in `parent_whitelist_status` (for example `all_ads`) and as a number in `pwls` (for example `6`). The column takes the first of these that the record holds:
+
+1. **The word**, when `parent_whitelist_status` is a non-empty text. It is stored exactly as it comes: not lowercased and not checked against a list.
+2. **The number, written as text**, when there is no word and `pwls` is an integer: `6` is stored as the text `6`. Any integer is accepted, and none is translated to a word.
+3. **Empty** (NULL), when the record has neither. A missing field, a null and an empty word all count as absent.
+
+A value of another kind in either field fails the file, even when the other field would have decided: a `parent_whitelist_status` that is neither a text nor null, or a `pwls` that is neither an integer nor null (a text such as `"6"`, a boolean, or a number with a decimal point such as `6.0`).
+
+### What the column holds in each period
+
+Which of the two fields a dump has depends on its month, so the same rating appears as a word in one period and as a number in another:
+
+| Dumps | Fields in the dump | `subreddit_ad_status` holds |
+|-------|--------------------|-----------------------------|
+| 2005-06 to 2010-12 | `parent_whitelist_status` | The word |
+| 2011-01 to 2017-07 | Neither | Nothing: empty on every submission |
+| 2017-08 to 2018-02 | `parent_whitelist_status` | The word |
+| 2018-03 to 2024-09 | Both | The word, or the number on a record that has only the number |
+| 2024-10 | Both, but the word stops partway through the month | The word, or the number: 8,507,314 of the month's 38,990,206 submissions have only the number |
+| From 2024-11 on | `pwls` | The number, as text |
+
+In the periods that have the fields, they are often null, and the column is then empty: both are empty on 36 % of the submissions of 2018-06 and on 52 % of those of 2026-11. An empty value says only that the record carries no rating. It does not say that the subreddit had no advertising; the word for that is `no_ads`.
+
+### Why numbers are not translated
+
+The dumps do not say what each number means. The only evidence is which word came with which number on the records that have both. These are the counts over all 11,904,498 submissions of 2018-06 and all 38,990,206 of 2024-10:
+
+| `pwls` | `parent_whitelist_status` in 2018-06 (records) | `parent_whitelist_status` in 2024-10 (records) |
+|--------|------------------------------------------------|------------------------------------------------|
+| 0 | `no_ads` (167,265) | Not in the month |
+| 1 | `house_only` (869,769), `promo_specified` (11,752), `promo_adult` (65) | `house_only` (435) |
+| 3 | `promo_adult_nsfw` (753,960) | Not in the month |
+| 5 | `promo_all` (40,591) | Not in the month |
+| 6 | `all_ads` (5,755,932) | `all_ads` (7,460,304) |
+| 7 | Not in the month | `some_ads` (1,010,654) |
+
+The number 1 came with three different words, so a record that has only `1` does not say which of the three it is. Storing one of them would be a guess, so the parser stores every number as the dump gives it, and you can apply a translation of your own.
+
+- In 2024-10, the submissions with a number and no word have `6` (7,474,672), `7` (1,032,201) or `1` (441).
+- No word came with two different numbers. The numbers 2 and 4 are in neither month.
+- In Arctic Shift's published per-month statistics, `promo_adult` is last listed in 2018-09 and `promo_specified` in 2018-10.
+- The pairing in the table reproduces the monthly mean of `pwls` in those statistics within 0.04 for every month from 2018-04 to 2024-10. It does not for 2018-03, the first month with numbers (3.71 published, 5.14 computed), so the numbers of that month are unexplained. Its records that have a word are unaffected, since the word is what is stored.
+
+### Comparing words and numbers
+
+To compare submissions across the change from words to numbers, turn the words into numbers in your query, not the numbers into words. In the table each word has exactly one number, while the number 1 has three words. The cost is that `house_only`, `promo_specified` and `promo_adult` become one group:
+
+```sql
+CASE subreddit_ad_status
+    WHEN 'no_ads' THEN '0'
+    WHEN 'house_only' THEN '1'
+    WHEN 'promo_specified' THEN '1'
+    WHEN 'promo_adult' THEN '1'
+    WHEN 'promo_adult_nsfw' THEN '3'
+    WHEN 'promo_all' THEN '5'
+    WHEN 'all_ads' THEN '6'
+    WHEN 'some_ads' THEN '7'
+    ELSE subreddit_ad_status
+END
+```
+
+The `ELSE` keeps numbers, empty values and any word that is not in the table as they are. This translation is yours, not the dump's: it rests on the two months counted above, and the dumps before 2018-03 have no numbers to check it against. The numbers stand for categories, so do not average them.
 
 ## Subreddit type, spoiler and post hint
 

@@ -419,6 +419,39 @@ class TestEditedAdAndCrosspost:
     def test_is_ad_levels(self, record, expected):
         assert transform_json({"id": "abc", **record}, "2024-01", ["is_ad"])[2] is expected
 
+    @pytest.mark.parametrize("record, expected", [
+        ({"parent_whitelist_status": "all_ads", "pwls": 6}, "all_ads"),
+        ({"pwls": 6}, "6"),
+        ({"parent_whitelist_status": None, "pwls": 0}, "0"),
+        ({"parent_whitelist_status": "", "pwls": 1}, "1"),
+        ({"parent_whitelist_status": "", "pwls": None}, None),
+        ({}, None),
+    ], ids=["word_and_number", "number_only", "null_word_and_zero", "empty_word", "empty_word_and_null", "missing"])
+    def test_subreddit_ad_status_levels(self, record, expected):
+        # Bug classes: a number translated to a word nobody knows it means, 0 read as absent, a missing rating given a value.
+        assert transform_json({"id": "abc", **record}, "2024-01", ["subreddit_ad_status"])[2] == expected
+
+    @pytest.mark.parametrize("record, field", [
+        ({"parent_whitelist_status": 6, "pwls": 6}, "parent_whitelist_status"),
+        ({"parent_whitelist_status": False}, "parent_whitelist_status"),
+        ({"parent_whitelist_status": "all_ads", "pwls": "6"}, "pwls"),
+        ({"pwls": "6"}, "pwls"),
+        ({"pwls": True}, "pwls"),
+        ({"pwls": 6.0}, "pwls"),
+        ({"pwls": 6.5}, "pwls"),
+    ], ids=["word_int", "word_bool", "number_text_under_a_word", "number_text", "number_bool", "number_float_whole", "number_float_fraction"])
+    def test_subreddit_ad_status_of_another_kind_is_refused(self, record, field):
+        with pytest.raises(WrongKind, match=field):
+            transform_json({"id": "abc", **record}, "2024-01", ["subreddit_ad_status"])
+
+    def test_subreddit_ad_status_only_when_asked(self):
+        record = {"id": "abc", "parent_whitelist_status": "all_ads"}
+        not_asked, asked = dict(record), dict(record)
+        transform_json(not_asked, "2024-01", ["score"])
+        transform_json(asked, "2024-01", ["subreddit_ad_status"])
+        assert "subreddit_ad_status" not in not_asked
+        assert asked["subreddit_ad_status"] == "all_ads"
+
     @pytest.mark.parametrize("record, expected", [({"crosspost_parent": "t3_abc"}, "t3_abc"), ({}, None)])
     def test_crosspost_parent_passes_through(self, record, expected):
         assert transform_json({"id": "abc", **record}, "2024-01", ["crosspost_parent"])[2] == expected

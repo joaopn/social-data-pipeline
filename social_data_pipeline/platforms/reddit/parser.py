@@ -80,7 +80,7 @@ def _is_plain_int(value) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-# Named conversions: these are the ONLY intended conversions of source values in the Reddit parser. Each one turns a variant that the dumps are known to hold into the type of the field's column; every value a rule does not cover is passed on unchanged, so that the type check refuses it.
+# Named conversions: these are the ONLY intended conversions of a source field stored under its own name (a column derived from other fields states its rule in its determine_ function). Each one turns a variant that the dumps are known to hold into the type of the field's column; every value a rule does not cover is passed on unchanged, so that the type check refuses it.
 def _convert_created_utc(value, data: Dict):
     # Dumps of 2007-11 to 2015-11 hold created_utc as a text of digits.
     if isinstance(value, str) and _ASCII_DIGITS.fullmatch(value):
@@ -311,6 +311,25 @@ def determine_is_ad(data: Dict) -> bool:
     return promoted or from_ads_ui or 'promoted' in data
 
 
+def determine_ad_status(data: Dict) -> Optional[str]:
+    """
+    Reddit's advertising rating of a submission's subreddit, first match wins: parent_whitelist_status when it is a non-empty text, as it comes; pwls when it is an integer, written as text (6 becomes '6'); otherwise (both missing or null, an empty text counting as absent) None.
+
+    No number is translated to a word, because the number 1 came with three different words, and neither a word nor a number is checked against a list.
+
+    Raises WrongKind, whichever level decides, for a parent_whitelist_status that is not a text or null, and for a pwls that is not an integer or null (a text, a boolean or a float, with or without a fractional part).
+    """
+    word = _text_or_absent('parent_whitelist_status', data.get('parent_whitelist_status'))
+    number = data.get('pwls')
+    if number is not None and not _is_plain_int(number):
+        raise _wrong_kind('pwls', number, 'an integer')
+    if word is not None:
+        return word
+    if number is not None:
+        return str(number)
+    return None
+
+
 def get_all_columns(data_type: str, fields_to_extract: List[str]) -> List[str]:
     """
     Get the full column list for CSV header.
@@ -331,6 +350,7 @@ def transform_json(data: Dict, dataset: str, fields_to_extract: List[str], file_
     - retrieved_utc comes from determine_retrieved_utc; a _meta.retrieved_2nd_on of 0 is counted in counter when one is given
     - is_deleted and removal_type come from the removal waterfall (determine_removal_status)
     - is_edited and edited_on come from determine_edited, is_ad from determine_is_ad, each only when requested
+    - subreddit_ad_status comes from determine_ad_status, only when requested
     - the extracted fields named in NAMED_CONVERSIONS go through their conversion
     - subreddit and author are lowercased when they are text
     """
@@ -343,7 +363,7 @@ def transform_json(data: Dict, dataset: str, fields_to_extract: List[str], file_
     data['is_deleted'] = is_deleted
     data['removal_type'] = removal_type
 
-    # is_edited, edited_on and is_ad only when requested in field list
+    # is_edited, edited_on, is_ad and subreddit_ad_status only when requested in field list
     if 'is_edited' in fields_to_extract or 'edited_on' in fields_to_extract:
         is_edited, edited_on = determine_edited(data)
         if 'is_edited' in fields_to_extract:
@@ -353,6 +373,9 @@ def transform_json(data: Dict, dataset: str, fields_to_extract: List[str], file_
 
     if 'is_ad' in fields_to_extract:
         data['is_ad'] = determine_is_ad(data)
+
+    if 'subreddit_ad_status' in fields_to_extract:
+        data['subreddit_ad_status'] = determine_ad_status(data)
 
     # Compute id10 only if requested in field list (base 36 id to base 10)
     if 'id10' in fields_to_extract:

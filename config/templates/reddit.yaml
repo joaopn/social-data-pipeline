@@ -134,6 +134,7 @@ field_types:
   num_crossposts: integer
   crosspost_parent: text
   subreddit_subscribers: integer
+  subreddit_ad_status: text
   locked: boolean
   quarantine: boolean
   over_18: boolean
@@ -173,6 +174,7 @@ field_types:
 #   - is_edited: true when edited is true or a time, or _meta.is_edited is true; false when edited is false; null otherwise
 #   - edited_on: the time of edited when it is a time in whole seconds; null otherwise (a time with a fraction fails the file)
 #   - is_ad: true when promoted or is_created_from_ads_ui is true, or the record carries the key promoted at all; false otherwise
+#   - subreddit_ad_status: the text of parent_whitelist_status as it comes; else the number of pwls written as text, not translated; null when the record has neither
 #   - subreddit, author: lowercased when present
 #   - created_utc, upvote_ratio, parent_id, controversiality: named conversions (see NAMED_CONVERSIONS in platforms/reddit/parser.py)
 fields:
@@ -191,6 +193,7 @@ fields:
     - subreddit
     - subreddit_type
     - subreddit_subscribers
+    - subreddit_ad_status
   # status and flags
     - stickied
     - gilded

@@ -406,7 +406,8 @@ def test_a_get_of_the_pending_page_changes_nothing(client, broker, token, clock,
         assert the_session(app, client).work.pending_count() == 1
     clock.now += 3
     assert client.get(path).status_code == 404
-    assert broker.requests == []
+    # Only whether the session lives.
+    assert [(request["verb"], request["fields"]) for request in broker.requests] == [("audit.list", {"limit": 1})] * 3
 
 
 def test_a_pending_secret_is_in_no_page_no_repr_no_log_and_no_exception(client, broker, token, app, caplog):

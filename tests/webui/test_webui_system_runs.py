@@ -67,7 +67,7 @@ def test_the_old_config_address_leads_to_the_tab_with_its_file_and_a_save_stays_
     assert moved.status_code == 303 and moved.headers["location"] == "/system?tab=config&file=sources%2Freddit%2Fml.yaml"
     broker.calls.clear()
     page = main_html(client.get(moved.headers["location"]).text)
-    assert broker.kinds() == ["call", "call"] and broker.verbs_called() == ["config.list", "config.show"]
+    assert broker.kinds() == ["call"] * 3 and broker.verbs_called() == ["audit.list", "config.list", "config.show"]
     assert '<a class="tab on" href="/system?tab=config" aria-current="page">' in page and f'name="file" value="{name}"' in page and ">\na: 1\n</textarea>" in page
 
     assert 'hx-post="/config/save" hx-target="#config-editor" hx-swap="outerHTML"' in page and '<section id="config-editor"' in page

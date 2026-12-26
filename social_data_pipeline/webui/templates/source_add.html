@@ -174,7 +174,7 @@
           {%- for db, title, profile, words in (("starrocks", "StarRocks", "sr_ingest", ""), ("mongo", "MongoDB", "mongo_ingest", " · reads the extracted files, not lingua's columns"), ("postgres", "PostgreSQL", "postgres_ingest", "")) if profile in offered %}
           <label class="ck"><input type="checkbox" name="profiles[{{ profile }}]" value="yes"{% if (visited and raw.get("profiles[" ~ profile ~ "]") == "yes") or not visited %} checked{% endif %}><span>{{ title }}{% if db == "postgres" %} <span class="tag">legacy</span>{% endif %}<span class="d"><code>{{ profile }}</code>{{ words }}</span></span></label>
           {%- else %}
-          <p class="muted small">No database is set up: set one up under Databases to load the records.</p>
+          <p class="muted small">No database is set up: set one up on <a href="/services">Services</a> to load the records.</p>
           {%- endfor %}
         </div>
       </div>

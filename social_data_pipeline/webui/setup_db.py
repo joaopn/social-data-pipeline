@@ -254,13 +254,13 @@ def install(api, ctx):
     def not_found():
         return PlainTextResponse("Not found.\n", status_code=404)
 
-    def expired(session):
-        return ctx.frame("refused.html", "services", session, 410, title="Set up a database", line=EXPIRED, field=None, back=("/databases/setup?new=1", "Start again"))
+    async def expired(request, session):
+        return await ctx.asked_frame(request, "refused.html", "services", session, 410, title="Set up a database", line=EXPIRED, field=None, back=("/databases/setup?new=1", "Start again"))
 
-    def show(session, draft, step, status=200):
+    async def show(request, session, draft, step, status=200):
         model = step_model(draft, step)
         draft.error = None
-        return ctx.frame("setup_db.html", "services", session, status, title=model["heading"], wizard=model)
+        return await ctx.asked_frame(request, "setup_db.html", "services", session, status, title=model["heading"], wizard=model)
 
     @api.get("/databases/setup")
     async def start(request: Request):
@@ -290,7 +290,7 @@ def install(api, ctx):
             draft.fields = table.prefill(read)
             new_draft(session.work, draft)
             picked = request.query_params.get("db")
-            return show(session, draft, picked if picked in configured else "databases")
+            return await show(request, session, draft, picked if picked in configured else "databases")
         auth_on = any(row["admin_user"] for row in block["rows"])
         mode = "add" if configured else "first"
         now = ctx.clock()
@@ -306,7 +306,7 @@ def install(api, ctx):
             else:
                 draft.fields["databases"] = sorted(set(draft.fields.get("databases", [])) | {picked}, key=DATABASES.index)
         draft.touched = now
-        return show(session, draft, "databases")
+        return await show(request, session, draft, "databases")
 
     @api.get("/databases/setup/start")
     async def start_now(request: Request):
@@ -316,7 +316,7 @@ def install(api, ctx):
         picked = request.query_params.get("db")
         if picked is not None and picked not in DATABASES:
             return not_found()
-        return ctx.frame("setup_db_start.html", "services", session, title="Start it now", service=picked, database_name=NAMES.get(picked), db_password_kept=session.work.db_password_kept)
+        return await ctx.asked_frame(request, "setup_db_start.html", "services", session, title="Start it now", service=picked, database_name=NAMES.get(picked), db_password_kept=session.work.db_password_kept)
 
     @api.get("/databases/setup/{step}")
     async def show_step(request: Request, step: str):
@@ -327,10 +327,10 @@ def install(api, ctx):
             return not_found()
         draft = draft_of(session.work, ctx.clock(), limits.pending_seconds)
         if draft is None:
-            return expired(session)
+            return await expired(request, session)
         if step not in steps(draft):
             return RedirectResponse("/databases/setup/databases", status_code=303)
-        return show(session, draft, step)
+        return await show(request, session, draft, step)
 
     @api.post("/databases/setup/confirm")
     async def confirm(request: Request):
@@ -340,7 +340,7 @@ def install(api, ctx):
         now = ctx.clock()
         draft = draft_of(session.work, now, limits.pending_seconds)
         if draft is None:
-            return expired(session)
+            return await expired(request, session)
         try:
             fields = actions.check_fields(actions.TABLE["db.setup"], dict(draft.fields))
             refused = table.first_refusal(fields, current_for(draft))
@@ -348,7 +348,7 @@ def install(api, ctx):
                 raise actions.Refused(refused)
         except actions.Refused as refused:
             draft.error = actions.TABLE["db.setup"].inputs[refused.field].label if refused.field in actions.TABLE["db.setup"].inputs else "the answers"
-            return show(session, draft, "review", 400)
+            return await show(request, session, draft, "review", 400)
         shown = None
         if draft.mode == "change":
             # Made with the read the form started from: the old values the confirm page names (the old data folders among them).
@@ -378,7 +378,7 @@ def install(api, ctx):
         now = ctx.clock()
         draft = draft_of(session.work, now, limits.pending_seconds)
         if draft is None:
-            return expired(session)
+            return await expired(request, session)
         if step not in steps(draft):
             return RedirectResponse("/databases/setup/databases", status_code=303)
         form = dict(request.scope.get("sdp.form", {}))
@@ -397,7 +397,7 @@ def install(api, ctx):
             inputs = actions.TABLE["db.setup"].inputs
             draft.error = f"{STEP_REFUSED} The field: {inputs[refused.field].label}." if refused.field in inputs else STEP_REFUSED
             draft.touched = now
-            return show(session, draft, step, 400)
+            return await show(request, session, draft, step, 400)
         draft.touched = now
         if go == "stay":
             for name in STEP_INPUTS[step]:
@@ -407,7 +407,7 @@ def install(api, ctx):
         if go == "next":
             if step == "databases" and not table.chosen(draft.fields):
                 draft.error = "Choose a database to set up."
-                return show(session, draft, step, 400)
+                return await show(request, session, draft, step, 400)
             label = step_refusal(draft, step)
             if label is not None:
                 # The passwords of a refused step are typed again, both copies: a copy kept would make the next try refused or half-checked.
@@ -417,7 +417,7 @@ def install(api, ctx):
                 if draft.mode == "change" and label == actions.TABLE["db.setup"].inputs["auth"].label:
                     # Authentication left on as it is: the step is drawn again with the read-only user as it is set up, not with what unticking it dropped.
                     draft.fields.update({name: value for name, value in table.prefill(draft.current).items() if name in table.AUTH_INPUTS})
-                return show(session, draft, step, 400)
+                return await show(request, session, draft, step, 400)
         ordered = steps(draft)
         position = ordered.index(step)
         target = ordered[position + 1] if go == "next" else ordered[max(position - 1, 0)]

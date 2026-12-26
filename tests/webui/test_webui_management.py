@@ -316,7 +316,7 @@ def test_the_rail_reads_the_sizes_after_the_page_and_a_failed_read_stays_in_its_
     assert re.search(f'<span class="sub" id="rs-{demo}" hx-swap-oob="true" title="[^"]*">1.4 GB</span>', part.text)
     assert f'<span class="sub" id="rs-{big}" hx-swap-oob="true">\u2013</span>' in part.text
     assert f'<span class="dot bad" id="rd-{demo}" hx-swap-oob="true" title="failed loads"></span>' in part.text and f'<span class="dot" id="rd-{big}" hx-swap-oob="true"></span>' in part.text
-    assert "big.one" not in part.text and [(request["verb"], request["fields"].get("name")) for request in broker.requests] == [("audit.list", None), ("run.list", None), ("source.status", "big.one"), ("source.size", "big.one")]
+    assert "big.one" not in part.text and [(request["verb"], request["fields"].get("name")) for request in broker.requests] == [("run.list", None), ("source.status", "big.one"), ("source.size", "big.one")]
 
 
 def marked(page):

@@ -1,4 +1,4 @@
-/* The Management window's own rules, on the kit's tokens of app.css: the Overview (services, notices, the table of sources, recent runs), the left column, the Sources tab (the execution graph), the Services page, the System tab, the Runs, and the confirm, outcome and refusal pages drawn as the mock-up's dialog (a card in the page: no height and no scroll box of its own, so an approval's whole statement stays on the page). The mock-up's inline styles are classes here. */
+/* The Management window's own rules, on the kit's tokens of app.css: the Overview (services, notices, the table of sources, recent runs), the left column, a source's page (its execution graph), the Services page, the System page, the Runs, and the confirm, outcome and refusal pages drawn as the mock-up's dialog (a card in the page: no height and no scroll box of its own, so an approval's whole statement stays on the page). The mock-up's inline styles are classes here. */
 
 [hidden] { display: none !important; }
 
@@ -23,7 +23,7 @@
   .side .srow { grid-template-columns: 8px auto auto; padding: 4px 10px; max-width: 100%; }
   .side .srow .sub { grid-column: auto; }
 }
-/* Beside the column in a window of less than about 1330px, a wide table (Runs) keeps its last cell in view: narrower cells, its buttons under each other. */
+/* Beside the column in a window of less than about 1330px, a wide table (`table.t`: the Queue's lists, a setup's list of changes) keeps its last cell in view: narrower cells, its buttons under each other. */
 @media (min-width: 1150px) and (max-width: 1330px) { .body .main table.t th, .body .main table.t td { padding-left: 7px; padding-right: 7px; } .body .main table.t td > .row { flex-wrap: wrap; } }
 .pane { padding: 18px 22px 40px; }
 .pane > h1 { margin-bottom: 0; }
@@ -56,12 +56,6 @@
 .gsvg .queued .gfill, .gsvg .queued .gicon { fill: var(--warn); }
 .gsvg .idle .gbox { stroke-dasharray: 4 3; }
 .gsvg a:focus-visible .gbox, .gsvg .sel .gbox { stroke: var(--accent); stroke-width: 1.5; }
-/* The Overview's smaller graph: the state colours the box and its lines; a GPU worker's name stands before the bar. */
-.gsvg.compact .gicon { text-anchor: start; }
-.gsvg.compact .gedge.hot, .gsvg.compact .run .gbox { stroke: var(--accent); }
-.gsvg.compact .gedge.ok, .gsvg.compact .done .gbox { stroke: color-mix(in srgb, var(--good) 55%, var(--line-2)); }
-.gsvg.compact .fail .gbox { stroke: var(--crit); }
-.gsvg .gwork { font-family: var(--mono); font-size: 9.5px; fill: var(--accent); }
 .legend2 { display: flex; gap: 10px; font-size: 12px; color: var(--ink-2); flex-wrap: wrap; align-items: center; }
 .gkey { font-size: 10.5px; padding: 1px 6px; border-radius: 4px; background: var(--surface-3); color: var(--ink-2); white-space: nowrap; }
 .gkey.db { background: var(--good-soft); color: color-mix(in srgb, var(--good) 50%, var(--ink)); }
@@ -94,7 +88,6 @@ details.att > p { margin: 8px 0 2px 18px; }
 .drawer > .db > * + * { margin-top: 12px; } .drawer > form.db { padding-top: 4px; }
 
 /* System and Runs */
-.tabs-h { margin-left: 10px; }
 .card > .row h2, .card > .row h3 { margin: 0; }
 .narrow { max-width: 820px; }
 .sys > .head > .st { margin-left: 6px; }
@@ -211,17 +204,18 @@ details.att { display: block; }
 .att .fold { color: var(--muted); font-size: 12px; white-space: nowrap; } .att .fold::after { content: " ▾"; } .att[open] .fold::after { content: " ▴"; }
 .att > p, .att > pre { margin: 8px 0 2px 18px; color: var(--ink-2); font-size: 12px; overflow-wrap: anywhere; }
 .ov-sec { display: flex; align-items: baseline; gap: 10px; margin: 26px 0 8px; }
-/* The sources: fixed columns and lines that never wrap, so that no text changes a row's height or a column's width. */
-.ovt { table-layout: fixed; min-width: 780px; }
+/* The sources: fixed columns and lines that never wrap, so that no text changes a row's height or a column's width. The Pipeline column gives each of its five stages room for the longest label. */
+.ovt { table-layout: fixed; min-width: 884px; }
 .tbl.ovt td { height: 58px; }
-.ovt .src { width: 20%; } .ovt .disk { width: 114px; } .ovt .pipe { width: 274px; } .ovt .prob { width: 140px; } .ovt th.act { width: 114px; }
+.ovt .src { width: 20%; } .ovt .disk { width: 114px; } .ovt .stages { width: 294px; } .ovt .prob { width: 140px; } .ovt th.act { width: 114px; }
 .ovt .tracklbl { letter-spacing: 0; }
 .ovt .l1, .ovt .l2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ovt .l2 { min-height: 17.4px; color: var(--muted); font-size: 12px; } .ovt .l2.in { padding-left: 15px; }
 .ovt .src .l1 { font-size: 13.5px; font-weight: 650; } .ovt .src .l1 a { color: var(--ink); }
 .ovt .l1.st { display: flex; padding-left: 3px; margin-left: -3px; } .ovt .l1.st > :not(i) { min-width: 0; overflow: hidden; text-overflow: ellipsis; } .ovt .l1.st > a { color: inherit; }
 .ovr .what { width: 32%; } .ovr td:first-child { width: 150px; } .ovr .what a { color: inherit; }
-@media (max-width: 1330px) { .tbl.ovt th, .tbl.ovt td { padding-left: 8px; padding-right: 8px; } .ovt .src { width: 18%; } .ovt .disk { width: 108px; } .ovt .pipe { width: 230px; } .ovt .prob { width: 134px; } .ovt th.act { width: 104px; } }
+@media (max-width: 1330px) { .tbl.ovt th, .tbl.ovt td { padding-left: 8px; padding-right: 8px; } .ovt .src { width: 17%; } .ovt .disk { width: 108px; } .ovt .stages { width: 284px; } .ovt .prob { width: 134px; } .ovt th.act { width: 104px; } }
+@media (max-width: 1240px) { .tbl.ovt th, .tbl.ovt td { padding-left: 6px; padding-right: 6px; } .tbl.ovt th { letter-spacing: .04em; } .ovt .src { width: 14.5%; } .ovt .disk { width: 104px; } .ovt .stages { width: 279px; } .ovt .prob { width: 130px; } .ovt th.act { width: 102px; } }
 
 /* ── The source page (source.html): the head row, the tabs, the graph beside the panel of the selected step (.insp: its details, its run's inputs folded, one button); Files & loads as two cards of tables. ── */
 /* A row of the left column's sources. */
@@ -248,7 +242,7 @@ details.att { display: block; }
 .insp .action-form { align-items: stretch; gap: 0; min-width: 0; margin-top: 0; padding: 0; border: 0; background: none; }
 .insp .action-form > p { margin-top: 14px; }
 .insp .action-form > button, .insp > .btn { width: 100%; margin-top: 16px; justify-content: center; }
-.insp .more > label, .insp .more > p, .insp .more > .cli { margin-top: 12px; }
+.insp .more > label, .insp .more > p, .insp .more > .cli { margin-top: 12px; } .insp .cli.wrap { flex-wrap: nowrap; }
 .insp .more input:not([type="checkbox"]), .insp .more select { width: 100%; }
 .insp .hint { color: var(--muted); font-size: 11.5px; }
 /* The ml form: no rebuild box while a GPU worker is chosen in "Run on" (the worker builds its GPU image itself; `run.start` refuses the two together). */
@@ -279,7 +273,7 @@ table.matrix td.bad b { color: var(--crit); }
 /* ── The Management window's kit: the pieces its pages are built from (the redesign's mock-up), beside app.css's buttons, tabs, pills, tags, dots and .kv. ── */
 /* A page's head row: the title left, its buttons and the stamp in a .right group; the stamp (_stamp.html). */
 .head { display: flex; align-items: center; gap: 12px; min-height: 32px; }
-.head > .right { display: flex; align-items: center; gap: 8px; }
+.head > .right:not(.fresh) { display: flex; align-items: center; gap: 8px; }
 .fresh { color: var(--muted); font-size: 12px; white-space: nowrap; }
 .fresh a { color: var(--ink-2); border-bottom: 1px dotted var(--muted); } .fresh a:hover { color: var(--ink); text-decoration: none; }
 
@@ -306,14 +300,12 @@ table.matrix td.bad b { color: var(--crit); }
 .tbl td.act { width: 1%; text-align: right; white-space: nowrap; }
 .tbl td.act > * { margin-left: 4px; vertical-align: middle; }
 
-/* A bar and its figure: `<div class="prog"><progress class="bar run" value="3" max="7"></progress><span class="f">3/7</span></div>` (the browser's own element: the content policy allows no width in a style attribute). */
+/* A bar: `<progress class="bar run" value="3" max="7"></progress>` (the browser's own element: the content policy allows no width in a style attribute). */
 progress.bar { display: block; width: 100%; border: 0; -webkit-appearance: none; appearance: none; color: var(--good); }
 progress.bar.run { color: var(--accent); } progress.bar.bad { color: var(--crit); } progress.bar.wait { color: var(--warn); }
 progress.bar::-webkit-progress-bar { background: var(--surface-3); }
 progress.bar::-webkit-progress-value { background: currentColor; border-radius: 2px; }
 progress.bar::-moz-progress-bar { background: currentColor; border-radius: 2px; }
-.prog { display: flex; align-items: center; gap: 10px; min-width: 150px; }
-.prog .bar { flex: 1; min-width: 0; } .prog .f { width: 62px; text-align: right; color: var(--ink-2); font-family: var(--mono); font-size: 11.5px; }
 /* The track of a source: always the same five stages, each a progress.bar, or `<span class="none"></span>` for one the source has not; under it their names. */
 .track, .tracklbl { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 3px; }
 .track > * { height: 6px; border-radius: 3px; }

@@ -666,7 +666,7 @@ var sdpTabStore = {
   });
 })();
 
-// A Copy button (`button[data-copy]`: the Workers tab's start lines, the outcome of Add a worker) copies the text of the element its value names to the clipboard (the page is served over HTTPS, so the clipboard API is there) and says "Copied" for 2 seconds.
+// A Copy button (`button[data-copy]`: the Services page's start lines, the outcome of Add a worker) copies the text of the element its value names to the clipboard (the page is served over HTTPS, so the clipboard API is there) and says "Copied" for 2 seconds.
 (function () {
   document.addEventListener("click", function (event) {
     var button = event.target.closest ? event.target.closest("button[data-copy]") : null;

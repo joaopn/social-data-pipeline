@@ -675,10 +675,10 @@ def install(api, ctx):
     def not_found():
         return PlainTextResponse("Not found.\n", status_code=404)
 
-    def frame(session, status=200, **model):
+    async def frame(request, session, status=200, **model):
         # The Origin page and a failed start are Add source's.
         model = {"mode": "add", "current": {}, "verb": "source.add", "source_name": None, **model}
-        return ctx.frame("source_add.html", ACTIVE if model["mode"] == "add" else "sources", session, status, title=title_of(model), steps=STEPS, origins=ORIGINS, **model)
+        return await ctx.asked_frame(request, "source_add.html", ACTIVE if model["mode"] == "add" else "sources", session, status, title=title_of(model), steps=STEPS, origins=ORIGINS, **model)
 
     def stepper(current, needed, mode="add"):
         index = STEP_KEYS.index(current)
@@ -686,7 +686,7 @@ def install(api, ctx):
         shown = [(key, label) for key, label in STEPS if mode != "classifiers" or key in needed]
         return [{"key": key, "label": f"{number} {label}", "state": "on" if key == current else "skip" if key not in needed else "done" if STEP_KEYS.index(key) < index else ""} for number, (key, label) in enumerate(shown, start=1)]
 
-    def show(session, wizard, step, status=200, line=None):
+    async def show(request, session, wizard, step, status=200, line=None):
         state = wizard.fields
         mode = state.get("mode", "add")
         answers, error = try_answers(state, step)
@@ -722,7 +722,7 @@ def install(api, ctx):
                 }
         elif error is not None and error.step != step and STEP_KEYS.index(error.step) < STEP_KEYS.index(step):
             model["line"] = model["line"] or error.line
-        return frame(session, status, **model)
+        return await frame(request, session, status, **model)
 
     def current(request):
         session_id, session = ctx.current(request)
@@ -749,7 +749,7 @@ def install(api, ctx):
         blocks = pages.build(answers, {"status": pages.databases_status_block, "list": overview.sources_block})
         if not blocks["status"]["ok"] or not blocks["list"]["ok"]:
             failed = blocks["status"] if not blocks["status"]["ok"] else blocks["list"]
-            return frame(session, 502, wizard_id=None, step="origin", platform=None, stepper=stepper("origin", list(STEP_KEYS)), line=None, failure=failed, raw={}, visited=False, cli=[("python sdp.py source add", "<name>")])
+            return await frame(request, session, 502, wizard_id=None, step="origin", platform=None, stepper=stepper("origin", list(STEP_KEYS)), line=None, failure=failed, raw={}, visited=False, cli=[("python sdp.py source add", "<name>")])
         databases = blocks["status"]["configured"]
         names = [row["name"] for row in blocks["list"]["rows"]]
         return databases, names, classifiers_read(answers["classifiers"])
@@ -764,19 +764,19 @@ def install(api, ctx):
         fields = {"dataset": dataset, **({"token": token} if isinstance(token, actions.Hidden) else {})}
         answer = await ctx.pages.run(lambda: call_broker(lambda: ctx.broker(token=session.token, timeout=limits.read_seconds), lambda made: actions.call(made, "source.hf_inspect", fields)))
         if answer is BUSY_GATE:
-            return show(session, wizard, "files", 503, "The web UI is busy with other requests: try again in a moment.")
+            return await show(request, session, wizard, "files", 503, "The web UI is busy with other requests: try again in a moment.")
         kind, value = answer
         if kind == "error":
             if session_ends(value):
                 ctx.sessions.forget(session_id)
                 return ctx.to_login(request, why(value), clear_cookie=True)
-            return show(session, wizard, "files", 400, "The dataset could not be read from the Hub: " + _refusal_text(value))
+            return await show(request, session, wizard, "files", 400, "The dataset could not be read from the Hub: " + _refusal_text(value))
         try:
             schema = checked_schema(value.get("data") if isinstance(value, dict) else None)
             if schema["dataset"] != dataset:
                 raise StepError("files", "hf_shape")
         except StepError as refused:
-            return show(session, wizard, "files", 400, refused.line)
+            return await show(request, session, wizard, "files", 400, refused.line)
         if kept is None or kept["dataset"] != dataset:
             state["raw"].pop("fields", None)
         state["hf"] = schema
@@ -790,7 +790,7 @@ def install(api, ctx):
         session_id, session = current(request)
         if session is None:
             return ctx.to_login(request, clear_cookie=bool(session_id))
-        return frame(session, wizard_id=None, step="origin", platform=None, stepper=stepper("origin", list(STEP_KEYS)), line=None, raw={}, visited=False, cli=[("python sdp.py source add", "<name>")])
+        return await frame(request, session, wizard_id=None, step="origin", platform=None, stepper=stepper("origin", list(STEP_KEYS)), line=None, raw={}, visited=False, cli=[("python sdp.py source add", "<name>")])
 
     @api.post("/add-source")
     async def start(request: Request):
@@ -800,7 +800,7 @@ def install(api, ctx):
         form = dict(request.scope.get("sdp.form", {}))
         platform = form.get("platform")
         if set(form) != {"platform"} or platform not in {key for key, _, _ in ORIGINS}:
-            return frame(session, 400, wizard_id=None, step="origin", platform=None, stepper=stepper("origin", list(STEP_KEYS)), line="Choose where the data comes from.", raw={}, visited=False, cli=[("python sdp.py source add", "<name>")])
+            return await frame(request, session, 400, wizard_id=None, step="origin", platform=None, stepper=stepper("origin", list(STEP_KEYS)), line="Choose where the data comes from.", raw={}, visited=False, cli=[("python sdp.py source add", "<name>")])
         made = await facts(request, session_id, session)
         if not isinstance(made, tuple):
             return made
@@ -823,10 +823,10 @@ def install(api, ctx):
         if session is None:
             return ctx.to_login(request, clear_cookie=bool(session_id))
         if wizard is None:
-            return ctx.frame("refused.html", ACTIVE, session, 404, title="Not kept", line=GONE, field=None, back=("/add-source", "Add source"))
+            return await ctx.asked_frame(request, "refused.html", ACTIVE, session, 404, title="Not kept", line=GONE, field=None, back=("/add-source", "Add source"))
         if step not in steps_of(wizard.fields):
             return not_found()
-        return show(session, wizard, step)
+        return await show(request, session, wizard, step)
 
     @api.post("/add-source/{wizard_id}/cancel")
     async def cancel(request: Request, wizard_id: str):
@@ -861,18 +861,18 @@ def install(api, ctx):
         if session is None:
             return ctx.to_login(request, clear_cookie=bool(session_id))
         if wizard is None:
-            return ctx.frame("refused.html", ACTIVE, session, 404, title="Not kept", line=GONE, field=None, back=("/add-source", "Add source"))
+            return await ctx.asked_frame(request, "refused.html", ACTIVE, session, 404, title="Not kept", line=GONE, field=None, back=("/add-source", "Add source"))
         state = wizard.fields
         if step not in steps_of(state):
             return not_found()
         form = dict(request.scope.get("sdp.form", {}))
         nav = form.pop("nav", None)
         if nav not in ("back", "next", "confirm") or (nav == "confirm") != (step == "review"):
-            return show(session, wizard, step, 400, "The step was posted without Back, Next or Confirm.")
+            return await show(request, session, wizard, step, 400, "The step was posted without Back, Next or Confirm.")
         if step == "origin":
             platform = form.get("platform", state["platform"])
             if platform not in {key for key, _, _ in ORIGINS}:
-                return show(session, wizard, step, 400, "Choose where the data comes from.")
+                return await show(request, session, wizard, step, 400, "Choose where the data comes from.")
             if platform != state["platform"]:
                 state["platform"] = platform
                 state["raw"] = {}
@@ -890,7 +890,7 @@ def install(api, ctx):
                     previous = None
                 if token:
                     if token != token.strip() or actions.has_control_character(token) or len(token) > actions.SECRET_MAX_CHARS:
-                        return show(session, wizard, step, 400, LINES["token"])
+                        return await show(request, session, wizard, step, 400, LINES["token"])
                     previous = actions.Hidden(token)
                 if previous is not None:
                     kept["dataset_token"] = previous
@@ -901,7 +901,7 @@ def install(api, ctx):
                     previous = None
                 if token:
                     if token != token.strip() or actions.has_control_character(token) or len(token) > actions.SECRET_MAX_CHARS:
-                        return show(session, wizard, step, 400, LINES["token"])
+                        return await show(request, session, wizard, step, 400, LINES["token"])
                     previous = actions.Hidden(token)
                 if previous is not None:
                     kept["hf_token"] = previous
@@ -912,7 +912,7 @@ def install(api, ctx):
                 new_names = _split(kept.get("ml_classifiers", ""))
                 if "ml" in answers.profiles and new_names and new_names != old_names and len(answers.data_types) > 1:
                     session.work.wizard(wizard_id, ctx.clock(), touch=True, weight=_weight(state))
-                    return show(session, wizard, step, 200, LINES["scope"])
+                    return await show(request, session, wizard, step, 200, LINES["scope"])
         session.work.wizard(wizard_id, ctx.clock(), touch=True, weight=_weight(state))
         answers, error = try_answers(state, step)
         if step == "files" and nav == "next" and state["platform"] == "hf" and error is None:
@@ -927,14 +927,14 @@ def install(api, ctx):
         if nav == "next":
             if error is not None:
                 if error.step == step:
-                    return show(session, wizard, step, 400, error.line)
+                    return await show(request, session, wizard, step, 400, error.line)
                 return RedirectResponse(f"/add-source/{wizard_id}/{error.step}", status_code=303)
             later = [key for key in needed if STEP_KEYS.index(key) > STEP_KEYS.index(step)]
             return RedirectResponse(f"/add-source/{wizard_id}/{later[0]}", status_code=303)
         try:
             fields = final_fields(state)
         except StepError as refused:
-            return show(session, wizard, refused.step if refused.step != "review" else "review", 400, refused.line)
+            return await show(request, session, wizard, refused.step if refused.step != "review" else "review", 400, refused.line)
         then = None
         if state.get("mode", "add") == "add" and "hf_dataset" in fields and Answers(state).download:
             # The download follows the add; the dataset token goes with it and is dropped with the pending action once it was sent.

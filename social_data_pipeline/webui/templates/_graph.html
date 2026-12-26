@@ -1,19 +1,15 @@
-{#- A source's execution graph (`management.graph_model`, or `setup_source.graph_model` for the Add source wizard): an SVG whose geometry is attributes computed in Python (`graph.layout`) and whose look is classes (manage.css): the column headings, the edges under the nodes, and each node a link to the source's page with it selected (a node whose state has no `href`, as in the wizard, is no link). A node is a box of one size: its state's icon and its name, a tag for where it runs and its figure, and its bar along the box's bottom edge; what it does and the GPU worker it runs on are in its tooltip and in the page's panel. Takes `graph` (with an optional `caption`) and `source_name`; with `legend_states` (the source page) the drawing and one line of legend alone, else (the wizard) a card with a heading and the legend of the tags; with `compact` (the Overview's graph of a source, laid out with `graph.COMPACT`) the SVG alone, without headings, each node one line (state, name, figure) over its bar, a GPU worker's name before that bar. -#}
-{%- set compact = compact | default(false) %}
+{#- A source's execution graph (`management.graph_model`, or `setup_source.graph_model` for the Add source wizard): an SVG whose geometry is attributes computed in Python (`graph.layout`) and whose look is classes (manage.css): the column headings, the edges under the nodes, and each node a link to the source's page with it selected (a node whose state has no `href`, as in the wizard, is no link). A node is a box of one size: its state's icon and its name, a tag for where it runs and its figure, and its bar along the box's bottom edge; what it does and the GPU worker it runs on are in its tooltip and in the page's panel. Takes `graph` (with an optional `caption`) and `source_name`; with `legend_states` (the source page) the drawing and one line of legend alone, else (the wizard) a card with a heading and the legend of the tags. -#}
 {%- set g = graph.layout %}
 {%- set states = graph.states %}
 {%- macro drawing() %}
-  <svg class="gsvg{{ ' compact' if compact }}" width="{{ g.width }}" height="{{ g.height }}" viewBox="0 0 {{ g.width }} {{ g.height }}" role="group" aria-label="Execution graph of {{ source_name }}">
-    {%- if not compact %}
+  <svg class="gsvg" width="{{ g.width }}" height="{{ g.height }}" viewBox="0 0 {{ g.width }} {{ g.height }}" role="group" aria-label="Execution graph of {{ source_name }}">
     {#- The bar's ends follow the box's lower corners: every node is drawn from its own corner (a transform), so one shape serves them all. #}
     {%- if g.nodes %}<clipPath id="gbar"><rect x="1" y="1" width="{{ g.nodes[0].width - 2 }}" height="{{ g.nodes[0].height - 2 }}" rx="7"/></clipPath>{% endif %}
     {%- for c in g.columns %}
     <text class="gch" x="{{ c.x }}" y="14">{{ c.label | upper }}</text>
     {%- endfor %}
-    {%- endif %}
     {%- for e in g.edges %}
-    {%- set a, b = states[e.source].state, states[e.target].state %}
-    <path class="gedge{{ ' dash' if e.dashed }}{{ '' if not compact else ' hot' if b == 'run' else ' ok' if a == 'done' and b == 'done' else '' }}" d="{{ e.d }}"/>
+    <path class="gedge{{ ' dash' if e.dashed }}" d="{{ e.d }}"/>
     {%- endfor %}
     {%- for n in g.nodes %}
     {%- set s = states[n.id] %}
@@ -25,7 +21,7 @@
     <g class="gn {{ s.state }} {{ n.kind }}">
     {%- endif %}
       <title>{{ n.label }}: {{ s.word }}{% if worker %} on the GPU worker {{ worker }}{% endif %}{% if s.figure %} · {{ s.figure }}{% endif %}{% if s.note %} · {{ s.note.text }}{% endif %}</title>
-      {%- if compact %}{{ line_node(n, s, worker) }}{% else %}{{ box_node(n, s, selected) }}{% endif %}
+      {{- box_node(n, s, selected) }}
     {%- if s.href %}</a>{% else %}</g>{% endif %}
     {%- endfor %}
   </svg>
@@ -49,29 +45,7 @@
         {%- endif %}
       </g>
 {%- endmacro %}
-{%- macro line_node(n, s, worker) %}
-      {#- The name is cut to the room the figure leaves; the worker's name takes the start of the bar's line. -#}
-      {%- set room = ((n.width - 40 - (s.figure | length) * 6.6) / 7.6) | int %}
-      {%- set shown = (worker if worker | length <= 10 else worker[:9] ~ "…") if worker else "" %}
-      {%- set taken = ((shown | length) * 5.7 + 4) | round(1) if worker else 0 %}
-      <rect class="gbox" x="{{ n.x + 0.5 }}" y="{{ n.y + 0.5 }}" width="{{ n.width - 1 }}" height="{{ n.height - 1 }}" rx="7"/>
-      <text class="gicon" x="{{ n.x + 9 }}" y="{{ n.y + 16 }}">{{ s.icon }}</text>
-      <text class="gname" x="{{ n.x + 25 }}" y="{{ n.y + 16 }}">{{ n.label if n.label | length <= room else n.label[:room - 1] ~ "…" }}</text>
-      {%- if s.figure %}
-      <text class="gfig" x="{{ n.x + n.width - 9 }}" y="{{ n.y + 16 }}">{{ s.figure }}</text>
-      {%- endif %}
-      {%- if worker %}
-      <text class="gwork" x="{{ n.x + 9 }}" y="{{ n.y + 31 }}">{{ shown }}</text>
-      {%- endif %}
-      {%- if s.fraction is not none %}
-      <rect class="gtrack" x="{{ n.x + 9 + taken }}" y="{{ n.y + 26 }}" width="{{ n.width - 18 - taken }}" height="4" rx="2"/>
-      <rect class="gfill" x="{{ n.x + 9 + taken }}" y="{{ n.y + 26 }}" width="{{ ((n.width - 18 - taken) * s.fraction) | round(1) }}" height="4" rx="2"/>
-      {%- endif %}
-{%- endmacro %}
-{%- if compact %}
-<div class="graph">{{ drawing() }}
-</div>
-{%- elif legend_states | default(false) %}
+{%- if legend_states | default(false) %}
 <div class="graph">{{ drawing() }}
 </div>
 <p class="glegend"><span class="g done">✓</span>done <span class="g run">▶</span>running <span class="g fail">✕</span>failed <span class="g queued">…</span>waiting <span class="g">○</span>not run · N/M: files done of those from the steps before · dashed: loads into that step's table</p>

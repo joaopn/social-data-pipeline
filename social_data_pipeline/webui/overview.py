@@ -127,7 +127,7 @@ def databases_block(result):
         ports = [_port(entry.get("port"))]
         if name == "starrocks":
             ports += [_port(entry.get("fe_http_port")), STARROCKS_BE_HTTP_PORT]
-        block["rows"].append({"name": text(name), "title": DATABASE_TITLES.get(name, text(name)), "href": link("/databases/", name), "running": entry["running"], "port": ports[0]})
+        block["rows"].append({"name": text(name), "title": DATABASE_TITLES.get(name, text(name)), "running": entry["running"], "port": ports[0]})
         if not auth["enabled"] or name not in with_admin:
             block["unauthenticated"].append(text(name))
         if entry["running"]:
@@ -185,7 +185,7 @@ def restart_block(result):
 
 
 def workers_block(result):
-    """The GPU workers, as the Workers tab reads them (`pages.workers_block`). Raises ShapeError."""
+    """The GPU workers, as the Services page reads them (`pages.workers_block`). Raises ShapeError."""
     from social_data_pipeline.webui import pages  # here, not at the top: `pages` imports this module
 
     return pages.workers_block(result)
@@ -307,10 +307,15 @@ def _figure(shown, finished, written, readable, writes):
     return {"text": shown, "finished": finished, "readable": readable, "title": title, "unfinished": unfinished}
 
 
+def platform_title(platform, hf_dataset):
+    """A source's platform as the pages name it, from its settings (`reddit`, `hf` or `custom`) or its status (as setup writes it: `reddit`, or `custom/<name>`, a Hugging Face source's too); any other text as it is."""
+    return PLATFORM_TITLES.get("hf" if hf_dataset and platform != "reddit" else platform.split("/")[0], platform)
+
+
 def origin_parts(settings):
     """A source's platform and what it holds, from its checked settings, for its row on the Overview: (the platform's title, its Hugging Face dataset or its data types joined, or None)."""
     detail = settings["hf_dataset"] if settings["platform"] == "hf" else " · ".join(settings["data_types"])
-    return PLATFORM_TITLES[settings["platform"]], text(detail) if detail else None
+    return platform_title(settings["platform"], settings["hf_dataset"]), text(detail) if detail else None
 
 
 def bytes_text(size):
@@ -504,7 +509,7 @@ def source_row(row, answers, runs):
     if settings:
         nodes = settings["graph"]["nodes"]
         try:
-            states = management.graph_model(name, {"ok": True, **settings}, {"ok": True, **status} if status else {"ok": False}, answers.get("progress"), answers.get("size"), alive, writing, [], None)["states"]
+            states = management.graph_model(name, {"ok": True, **settings}, {"ok": True, **status} if status else {"ok": False}, answers.get("progress"), answers.get("size"), alive, writing, None)["states"]
         except Exception:
             unread.append(f"The pipeline cannot be drawn: {SHAPE_SENTENCE}")
     # Only what the reads say: a step's state is known when its files were read (a load's, when those of the steps before were at least asked), or when a run of it is alive.
@@ -514,7 +519,8 @@ def source_row(row, answers, runs):
     failed = sum(pages._number(entry["failed_count"]) or 0 for view in status["ingestion"] for entry in view["entries"]) if status else 0
     if failed:
         line = f"{failed} failed load{'s' if failed != 1 else ''}"
-        problems.append({"text": line, "title": line, "look": "bad", "href": f"{row['href']}?tab=errors" if row["href"] else None})
+        loads = [profile for profile in pages.LOAD_VIEWS if (pages.load_figure(status, profile) or {}).get("failed")]
+        problems.append({"text": line, "title": line, "look": "bad", "href": f"{row['href']}?tab={management.failed_tab(loads)}" if row["href"] else None})
     for node in nodes:
         state = states.get(node["id"])
         # A step that failed without a failed load: its files or its state files cannot be read.

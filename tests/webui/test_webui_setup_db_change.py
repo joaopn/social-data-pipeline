@@ -145,7 +145,7 @@ def test_the_form_filled_in_and_posted_as_drawn_writes_what_the_terminals_enter_
 
     outcome = confirm(client, pending_path(client.post("/databases/setup/confirm", data={"form_token": token}, headers={"origin": ORIGIN})), token, PASSWORD).headers["location"]
     wait_until(lambda: "Nothing was restarted. The output's last line names the running services that must restart to apply this" in client.get(outcome).text)
-    assert '<a href="/overview">Needs attention on the Overview</a> restarts them' in client.get(outcome).text
+    assert '<a href="/overview">Restart… on the Overview</a> restarts them' in client.get(outcome).text
     harness._point(monkeypatch, browser)
     assert harness._tree(browser) == harness._tree(terminal)
     assert {name: path.read_bytes() for name, path in harness._credentials(browser).items()} == {name: path.read_bytes() for name, path in harness._credentials(terminal).items()}
@@ -190,7 +190,7 @@ CHANGED_LINES = [
     "The data path of PostgreSQL changes from ./data/database/postgres to /mnt/pg. Its existing data is NOT moved: PostgreSQL will start empty at the new path, and the old data stays in ./data/database/postgres.",
     "The admin password is not stored anywhere: you will give it when the database starts. It was typed twice to check it.",
     "The read-only password is kept: it is read from the .ro_credentials set up now and written again into .ro_credentials in each database's data folder; it is never shown.",
-    "Nothing is restarted: a running service keeps its old settings until it is restarted. Needs attention on the Overview names the services that must restart, with a Restart button.",
+    "Nothing is restarted: a running service keeps its old settings until it is restarted. The Overview names the services that must restart, with a Restart button.",
 ]
 
 

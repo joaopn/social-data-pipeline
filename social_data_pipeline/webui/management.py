@@ -7,7 +7,7 @@ Pages, each read in one worker of the pages' bound, each block failing on its ow
 - `GET /runs`: `run.list` (`runs_rows`). `GET /runs/<run id>` (either form of a run id, else not found; `?offset=` where a view starts): the run's facts, a cancel form while it is alive, and the output view.
 - `GET /system`: four tabs (`?tab=`, only the open one read and drawn): Health (whether each part of the deployment runs, `health_rows`, and in the head one sentence of it and the figures' age), Activity (the newest 200 lines of the audit log), Config files (`config_editor`) and Permissions (the table of actions by class).
 
-An action, the same for every state-changing one (the Queue's actions too when posted here, a change of auto-accept always: a job's buttons in the Queue window act at once instead, through `queue`'s `POST /queue/act` and the same thread; with what `queue` adds through its `Hooks`: how their pending action is made and shown, and the thread that runs them, which asks the broker whether the session lives before it asks the scheduler): `POST /pending` with the form (`action` names the table's entry) is checked against the table without asking the broker and kept as a pending action of the session (`work.SessionWork`), answered with a redirect to `GET /pending/<id>`, which shows the `sdp` command, every input (a secret as dots), what a destructive verb destroys, and for a step-up entry a field for the management password. `POST /pending/<id>/confirm` carries that password or nothing; the pending action is taken out of the session before anything is awaited, so two confirms at once start one call. The call runs in a thread of its own, not tied to the request, under a bound of its own (`Limits.action_workers`; a cancel under `Limits.cancel_workers`, so that it gets through while long actions run; "busy" when full), through a client WITHOUT a time limit, and writes its outcome; the confirm waits for it up to `Limits.action_wait_seconds`: a refusal that came at once is shown on the pending page (`step_up_failed` and `step_up_required` put the action back, `unauthorized` and `session_ended` end the session), anything else is a redirect to `GET /actions/<id>`, which shows "under way" (an htmx poll every 2 seconds) and then the outcome. A broker that cannot be reached is an outcome there, not a logout.
+An action, the same for every state-changing one (the Queue's actions too when posted here, a change of auto-accept always: a job's buttons in the Queue window act at once instead, through `queue`'s `POST /queue/act` and the same thread; with what `queue` adds through its `Hooks`: how their pending action is made and shown, and the thread that runs them, which asks the broker whether the session lives before it asks the scheduler): `POST /pending` with the form (`action` names the table's entry) is checked against the table without asking the broker and kept as a pending action of the session (`work.SessionWork`), answered with a redirect to `GET /pending/<id>`, which shows the `sdp` command, every input (a secret as dots), what a destructive verb destroys, and for a step-up entry a field for the management password. `POST /pending/<id>/confirm` carries that password or nothing; the pending action is taken out of the session before anything is awaited, so two confirms at once start one call. The call runs in a thread of its own, not tied to the request, under a bound of its own (`Limits.action_workers`; a cancel under `Limits.cancel_workers`, so that it gets through while long actions run; "busy" when full), through a client WITHOUT a time limit, and writes its outcome; the confirm waits for it up to `Limits.action_wait_seconds`: a refusal that came at once is shown on the pending page (`step_up_failed` and `step_up_required` put the action back, `unauthorized` and `session_ended` end the session), anything else is a redirect to `GET /actions/<id>`, which shows "under way" (an htmx poll every 2 seconds) and then the outcome. A broker that cannot be reached is an outcome there, not a logout: the pending and outcome pages ask it whether it still knows the session, as every page of the window does, and only its answer that it does not ends the session.
 
 The output view (`GET /runs/<run id>/output?offset=<n>&view=<id>`, an htmx partial; see `output`): each answer carries the next request itself. Pieces of log files go through a bound of their own (`Limits.piece_workers`) and tails of Docker through another (`Limits.tail_workers`), apart from the pages', and are answered "busy, trying again" when theirs is full. A request for an offset below what the view has shown appends nothing and stops the view; a view that stops on an error shows its unfinished line first. An htmx poll of an outcome that is no longer kept gets a part that says so and polls no more. A request of htmx whose session has ended gets an empty answer with `HX-Redirect` to the login page. Every route here answers GET only (a HEAD is 405): a GET of a run page makes an output view's state, and a HEAD must change nothing.
 """
@@ -257,7 +257,7 @@ def install(api, ctx, queue_hooks):
         return plan
 
     async def page(request, active, title, template, plan, build, keeps=None):
-        """A page read with `plan` in a worker of the pages' bound and drawn by `build`. `keeps`: it is drawn from the login's kept figures (`kept`), its head says how old they are, and `?fresh=1` reads again the page's own ("own") or, the store emptied, all of them ("all")."""
+        """A page read with `plan` in a worker of the pages' bound and drawn by `build`, once the broker, asked first, still knows the session (`queue.broker_session_error`): the page's figures and the left column's can all be kept ones. `keeps`: it is drawn from the login's kept figures (`kept`), its head says how old they are, and `?fresh=1` reads again the page's own ("own") or, the store emptied, all of them ("all")."""
         session_id, session = ctx.current(request)
         if session is None:
             return ctx.to_login(request, clear_cookie=bool(session_id))
@@ -265,6 +265,9 @@ def install(api, ctx, queue_hooks):
         ask = kept.Reader(session.kept, asker(session), fresh=fresh and keeps == "own")
 
         def read():
+            error = queue.broker_session_error(ctx, session)
+            if error is not None and session_ends(error):
+                return {"session": ("error", error)}
             if fresh and keeps == "all":
                 session.kept.empty()
             return plan(ask)
@@ -326,11 +329,11 @@ def install(api, ctx, queue_hooks):
             error_logs = [{"profile": profile, "block": blocks["errors:" + profile], "command": f"python sdp.py source error-logs {name} --profile={profile}"} for profile in profiles]
             failed = sum(len(state_file["failed"]) for entry in error_logs if entry["block"]["ok"] for state_file in entry["block"]["files"])
             run = request.query_params.get("run")
-            graph_view = graph_model(name, blocks["settings"], status, answers.get("progress"), answers.get("size"), alive, writing, profiles, request.query_params.get("step"), run)
+            graph_view = graph_model(name, blocks["settings"], status, answers.get("progress"), answers.get("size"), alive, writing, request.query_params.get("step"), run)
             model.update({
                 "source_name": name, "source_status": status, "progress": blocks["progress"], "error_logs": error_logs, "failed_files": failed,
                 "db_password_kept": session.work.db_password_kept, "workers": blocks["workers"],
-                "graph": graph_view, "platform_titles": overview.PLATFORM_TITLES,
+                "graph": graph_view, "platform_title": overview.platform_title(status["platform"], status["hf_dataset"]) if status["ok"] and status["found"] else None,
                 "stats": source_stats(name, status, answers.get("size"), alive),
                 "files": files_matrix(blocks["progress"]) if blocks["progress"]["ok"] else None,
                 "loads": loads_rows(status) if status["ok"] and status["found"] else {"views": [], "in_progress": []},
@@ -564,13 +567,13 @@ def install(api, ctx, queue_hooks):
 
     # ── actions ──
 
-    async def pending_page(session, pending, status=200, line=None, refusal=None):
+    async def pending_page(request, session, pending, status=200, line=None, refusal=None):
         """The pending page; a Queue action's is rendered in a worker (its statement can be a megabyte), from the model made once when it was kept."""
         if is_queue(pending.action):
             model = queue_hooks.pending_model(pending, ctx.clock(), limits.pending_seconds)
             return await queue_hooks.render_pending(lambda: ctx.frame("pending.html", active_of(pending.action), session, status, title=model["title"], pending=model, line=line, refusal=refusal))
         model = pending_model(pending, ctx.clock(), limits.pending_seconds)
-        return ctx.frame("pending.html", active_of(pending.action), session, status, title=model["title"], pending=model, line=line, refusal=refusal, source_name=source_of(pending.action, pending.fields))
+        return await ctx.asked_frame(request, "pending.html", active_of(pending.action), session, status, title=model["title"], pending=model, line=line, refusal=refusal, source_name=source_of(pending.action, pending.fields), ends=kept.code_ends)
 
     @api.post("/pending")
     async def make_pending(request: Request):
@@ -581,7 +584,7 @@ def install(api, ctx, queue_hooks):
         name = form.pop("action", None)
         action = actions.TABLE.get(name) if isinstance(name, str) else None
         if action is None or not action.state_changing or name == "session.check_password":
-            return ctx.frame("refused.html", "overview", session, 400, title="Not taken", line=FORM_REFUSED, field=None)
+            return await ctx.asked_frame(request, "refused.html", "overview", session, 400, title="Not taken", line=FORM_REFUSED, field=None)
         if action.door is not None:
             return await queue_hooks.make_pending(request, session, name, form)
         if name == "worker.add":
@@ -590,7 +593,7 @@ def install(api, ctx, queue_hooks):
             fields = actions.parse_form(action, form)
         except actions.Refused as refused:
             label = action.inputs[refused.field].label if refused.field in action.inputs else None
-            return ctx.frame("refused.html", ACTIVE.get(name, "services"), session, 400, title="Not taken", line=FORM_REFUSED, field=label, source_name=source_of(name, form))
+            return await ctx.asked_frame(request, "refused.html", ACTIVE.get(name, "services"), session, 400, title="Not taken", line=FORM_REFUSED, field=label, source_name=source_of(name, form))
         pending = session.work.add_pending(name, fields, ctx.clock())
         return RedirectResponse(f"/pending/{pending.id}", status_code=303)
 
@@ -609,7 +612,7 @@ def install(api, ctx, queue_hooks):
             stopped = await queue_hooks.guard(request, session_id, session)
             if stopped is not None:
                 return stopped
-        return await pending_page(session, pending)
+        return await pending_page(request, session, pending)
 
     def places_of(name):
         """The bound an action runs under: a cancel has its own, so that it gets through while long actions hold the others (as at the broker, where it takes no lock)."""
@@ -686,7 +689,7 @@ def install(api, ctx, queue_hooks):
                 stopped = await queue_hooks.guard(request, session_id, session)
                 if stopped is not None:
                     return stopped
-            return await pending_page(session, pending, 400, refused_line)
+            return await pending_page(request, session, pending, 400, refused_line)
         # Taken out in one step before anything is awaited: a second confirm finds nothing.
         taken = work.take_pending(pending_id, ctx.clock())
         if taken is None:
@@ -696,7 +699,7 @@ def install(api, ctx, queue_hooks):
             work.put_back(taken, ctx.clock())
             if queue_action:
                 return await queue_busy(request, session_id, session, taken, queue.QUEUE_BUSY)
-            return await pending_page(session, taken, 503, ACTIONS_BUSY)
+            return await pending_page(request, session, taken, 503, ACTIONS_BUSY)
         command = actions.TABLE[taken.action].command(taken.fields) if actions.TABLE[taken.action].command else None
         outcome = Outcome(new_id(), taken.action, command, ctx.clock())
         if taken.action == "db.setup" and isinstance(taken.shown, dict):
@@ -716,7 +719,7 @@ def install(api, ctx, queue_hooks):
             log.error("an action could not be started (%s)", type(error).__name__)
             if queue_action:
                 return await queue_busy(request, session_id, session, taken, ACTIONS_BUSY)
-            return await pending_page(session, taken, 503, ACTIONS_BUSY)
+            return await pending_page(request, session, taken, 503, ACTIONS_BUSY)
         password = None
         deadline = time.monotonic() + limits.action_wait_seconds
         while not outcome.done and time.monotonic() < deadline:
@@ -729,14 +732,14 @@ def install(api, ctx, queue_hooks):
             if outcome.code in RETRY_CODES and not outcome.from_door:
                 work.remove_outcome(outcome.id)
                 work.put_back(taken, ctx.clock())
-                return await pending_page(session, taken, 403, outcome.sentence)
+                return await pending_page(request, session, taken, 403, outcome.sentence)
             if queue_action and outcome.at_session_check:
                 # The broker did not confirm the session (unreachable, internal, stopping...): its sentence and the way back, never the job's record; the action is kept for a retry.
                 work.remove_outcome(outcome.id)
                 work.put_back(taken, ctx.clock())
                 work.broker_checked_at = None
                 return ctx.frame("refused.html", active_of(taken.action), session, 503, title="Not done", line=outcome.sentence, field=None, back=(f"/pending/{taken.id}", "Back to the pending action"))
-            response = await pending_page(session, taken, 200, None, outcome_model(outcome))
+            response = await pending_page(request, session, taken, 200, None, outcome_model(outcome))
             taken.fields = None
             taken.shown = None
             taken.then = None
@@ -768,7 +771,7 @@ def install(api, ctx, queue_hooks):
             return ctx.render("_outcome.html", headers={"HX-Refresh": "true"}, outcome=model)
         if _is_htmx(request):
             return ctx.render("_outcome.html", outcome=model)
-        return ctx.frame("outcome.html", active_of(outcome.action), session, title=model["title"], outcome=model, source_name=outcome.source)
+        return await ctx.asked_frame(request, "outcome.html", active_of(outcome.action), session, title=model["title"], outcome=model, source_name=outcome.source, ends=kept.code_ends)
 
 
 def run_chain(ask, outcome, chain, password, text_max_bytes):
@@ -1121,9 +1124,14 @@ def chosen_step(nodes, states, step, run, downloadable):
     return of_run[0] if of_run else None
 
 
-def graph_model(name, block, status, progress_answer, size_answer, alive, writing, error_profiles, step, asked=None, compact=False):
-    """The graph of a source's Pipeline tab, or with `compact` the Overview's smaller graph of it (`graph.COMPACT`): `block` (its settings' block: drawn only when it is ok and usable), `layout` (`graph.layout`, None when not drawn), `states` (per node id: `state`, a key of STEP_STATES; `icon`, `word`, `count` and `total` (its files, and those of the steps feeding it; None: not known), `figure` (the short figure drawn at the node's right), `fraction` (of the bar, None for none), `line` (the figures in words), `failed` (how many files a load failed), `note` (None or {"text", "warn", "count"}: the stage's unfinished files), `title`, `href` (the page with the node selected), `worker` (the GPU worker a running classifier step is on, else None)), `workers` (the names of those workers) and `selected` (the details of the step whose panel is shown, `chosen_step` of `step` and the profile `asked`, or None; None with `compact`) and `feeds` (per node id, the ids of the steps whose files it reads: its solid edges). The states come from the page's reads (the Overview's from its live figures, `overview.read_live`): a run of the profile on this source alive is `run`; failed files, a folder that could not be read or state files of another shape are `fail`; fewer files than the steps feeding it hold is `queued`; some files is `done`; none is `idle`. A step's files are the finished files of `source.progress` (one figure per classifier), a load's the files its state files say were loaded (`pages.load_figure`), the source's files the files in its dumps folder (`source.size`); the steps feeding a node are its solid edges, and their files summed are its total. A run of `ml` marks the step of the classifier it was started for (its `classifier` flag), or every classifier's step when it names none; a run sent to a GPU worker (its `worker` flag) names that worker on those steps."""
-    model = {"block": block, "layout": None, "states": {}, "selected": None, "workers": [], "feeds": {}}
+def failed_tab(profiles):
+    """The tab of a source's page (`?tab=`) that shows the failed loads of these database profiles: Errors when each of them has an error log, else Files & loads."""
+    return "errors" if all(profile in actions.ERROR_LOG_PROFILES for profile in profiles) else "files"
+
+
+def graph_model(name, block, status, progress_answer, size_answer, alive, writing, step, asked=None):
+    """The graph of a source's Pipeline tab, of which the Overview draws the steps' states as its stages: `block` (its settings' block: drawn only when it is ok and usable), `layout` (`graph.layout`, None when not drawn), `states` (per node id: `state`, a key of STEP_STATES; `icon`, `word`, `count` and `total` (its files, and those of the steps feeding it; None: not known), `figure` (the short figure drawn at the node's right), `fraction` (of the bar, None for none), `line` (the figures in words), `failed` (how many files a load failed), `note` (None or {"text", "warn", "count"}: the stage's unfinished files), `title`, `href` (the page with the node selected), `worker` (the GPU worker a running classifier step is on, else None)), `selected` (the details of the step whose panel is shown, `chosen_step` of `step` and the profile `asked`, or None) and `feeds` (per node id, the ids of the steps whose files it reads: its solid edges). The states come from the page's reads (the Overview's from its live figures, `overview.read_live`): a run of the profile on this source alive is `run`; failed files, a folder that could not be read or state files of another shape are `fail`; fewer files than the steps feeding it hold is `queued`; some files is `done`; none is `idle`. A step's files are the finished files of `source.progress` (one figure per classifier), a load's the files its state files say were loaded (`pages.load_figure`), the source's files the files in its dumps folder (`source.size`); the steps feeding a node are its solid edges, and their files summed are its total. A run of `ml` marks the step of the classifier it was started for (its `classifier` flag), or every classifier's step when it names none; a run sent to a GPU worker (its `worker` flag) names that worker on those steps."""
+    model = {"block": block, "layout": None, "states": {}, "selected": None, "feeds": {}}
     if not block["ok"] or "unusable" in block:
         return model
     built = block["graph"]
@@ -1193,9 +1201,9 @@ def graph_model(name, block, status, progress_answer, size_answer, alive, writin
             "worker": worker,
             "href": f"/sources/{name}?tab=graph&step={node['id']}",
         }
-    model.update(layout=graph.layout(built, **(graph.COMPACT if compact else {})), states=states, workers=sorted({state["worker"] for state in states.values() if state["worker"]}), feeds=feeds)
+    model.update(layout=graph.layout(built), states=states, feeds=feeds)
     downloadable = found and status["hf_dataset"] is not None and not status["hf_downloaded"]
-    chosen = None if compact else chosen_step(built["nodes"], states, step, asked, downloadable)
+    chosen = chosen_step(built["nodes"], states, step, asked, downloadable)
     if chosen is not None:
         profile = chosen["profile"]
         reads = [paths.get("extracted")] if profile == "mongo_ingest" else [folders.get(source) for source in feeds[chosen["id"]]]
@@ -1205,7 +1213,7 @@ def graph_model(name, block, status, progress_answer, size_answer, alive, writin
             "reads": [folder for folder in reads if folder],
             "loads_into": next((title for load, _, results, title in graph.LOADS if profile in (load, results)), None) if profile else None,
             "download": status["hf_dataset"] if downloadable and not profile else None,
-            "errors": profile in error_profiles,
+            "failed_tab": failed_tab([profile]),
         }
     return model
 

@@ -154,7 +154,7 @@ def install(api, ctx):
             return ctx.to_login(request, clear_cookie=bool(session_id))
         back = (f"/sources/{name}", "Back to the source")
         if dict(request.scope.get("sdp.form", {})):
-            return ctx.frame("refused.html", "sources", session, 400, title="Not taken", line="The form carried a field it does not take.", field=None, back=back, source_name=name)
+            return await ctx.asked_frame(request, "refused.html", "sources", session, 400, title="Not taken", line="The form carried a field it does not take.", field=None, back=back, source_name=name)
 
         def plan():
             answers = {}

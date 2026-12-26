@@ -27,7 +27,7 @@ from webui_helpers import ORIGIN, a_job, a_run, a_worker, choose, confirm, db_st
 from social_data_pipeline.control import client as broker_client
 from social_data_pipeline.control import verbs
 from social_data_pipeline.webui import app as webapp
-from social_data_pipeline.webui import overview, words
+from social_data_pipeline.webui import overview, queue, words
 
 PACKAGE = Path(webapp.__file__).resolve().parent
 HOSTILE = "<script>alert('x')</script>\"&"
@@ -263,7 +263,7 @@ def test_a_slow_broker_stalls_neither_the_login_page_nor_the_health_check(make_a
         broker.gate.set()
         slow.join(10)
     assert results == [200]
-    assert broker.verbs_called() == list(overview.READ_VERBS)
+    assert broker.verbs_called() == ["audit.list", *overview.READ_VERBS]
 
 
 # ── j. the Overview's live figures (GET /overview/live) ─────────────────────
@@ -271,7 +271,7 @@ def test_a_slow_broker_stalls_neither_the_login_page_nor_the_health_check(make_a
 HX = {"hx-request": "true"}
 
 
-def test_the_live_figures_need_a_session_the_broker_still_knows(client, app, broker, door, make_client):
+def test_the_live_figures_need_a_session_the_broker_still_knows(client, app, broker, door, make_client, clock):
     """Bug class: the queue's number or a source's files shown to a browser without a session, or to one the broker has ended (the login page swapped into the Overview instead of a redirect); the Overview itself waiting for the scheduler."""
     door.add("pending", a_job())
     page = client.get("/overview").text
@@ -279,6 +279,7 @@ def test_the_live_figures_need_a_session_the_broker_still_knows(client, app, bro
     stranger = make_client(app)
     assert stranger.get("/overview/live").status_code == 303 and stranger.get("/overview/live", headers=HX).headers["hx-redirect"] == "/login"
     broker.answers["audit.list"] = broker_client.BrokerError("session_ended", "x")
+    clock.now += queue.SESSION_CHECK_SECONDS + 1
     ended = client.get("/overview/live", headers=HX)
     assert ended.status_code == 204 and ended.headers["hx-redirect"] == "/login?why=ended" and door.requests == []
     assert client.get("/overview", headers=HX).status_code in (204, 303)
@@ -321,7 +322,7 @@ def test_the_live_figures_fill_the_queue_line_and_each_sources_graph_from_table_
     assert stages == {"Parse": "done 7/1", "Language": "running 7/7 · 1 being written", "Classify": "waiting 8/14", "Load": "failed 7/14"}
     assert text.startswith("Custom · submissions | ≥ 1.4 GB 1 dump file | lingua · 7/7 started ") and text.endswith(" | 2 failed loads 3 unfinished files, left by a run that ended")
     assert f'title="{overview.SIZE_AT_LEAST}">≥ 1.4 GB</div>' in part.text and '<span id="ov-total" hx-swap-oob="true"> · <span title="at least: a folder of the source could not be read whole">≥ 1.4 GB</span> on disk</span>' in part.text
-    assert 'href="/sources/demo?tab=errors">2 failed loads</a>' in part.text
+    assert 'href="/sources/demo?tab=files">2 failed loads</a>' in part.text
     stages, text = live_row(part.text, other)
     # Its finished files were not read, so its parse stage claims nothing.
     assert stages == {"Parse": "not read", "Load": "done 8"}
@@ -330,10 +331,11 @@ def test_the_live_figures_fill_the_queue_line_and_each_sources_graph_from_table_
     asked = [(call[2], call[3]) for call in broker.calls if call[0] == "call"]
     per_source = ["source.settings", "source.progress", "source.status", "source.size"]
     # The workers are pinged in a thread of their own, alongside the rest, with a time limit above the ping's 10 s.
-    assert asked.count(("worker.list", {"ping": True})) == 1 and {timeout for kind, verb, timeout in broker.timeouts[-11:] if verb == "worker.list"} == {overview.LIVE_WORKERS_SECONDS}
+    assert asked.count(("worker.list", {"ping": True})) == 1 and {timeout for kind, verb, timeout in broker.timeouts[-10:] if verb == "worker.list"} == {overview.LIVE_WORKERS_SECONDS}
     asked.remove(("worker.list", {"ping": True}))
-    assert asked == [("audit.list", {"limit": 1}), ("run.list", {})] + [(verb, {"name": name}) for name in ("demo", "b.2") for verb in per_source]
-    assert {timeout for kind, verb, timeout in broker.timeouts[-11:] if verb != "worker.list"} == {overview.LIVE_SECONDS}
+    # The page asked, a moment ago, whether the session lives.
+    assert asked == [("run.list", {})] + [(verb, {"name": name}) for name in ("demo", "b.2") for verb in per_source]
+    assert {timeout for kind, verb, timeout in broker.timeouts[-10:] if verb != "worker.list"} == {overview.LIVE_SECONDS}
     assert door.ops() == ["counts"] and door.timeouts == [("counts", overview.LIVE_SECONDS)]
 
     door.jobs.clear()
@@ -436,6 +438,24 @@ def test_an_ended_session_goes_to_the_login_and_drops_what_was_kept(client, app,
     assert ended.status_code == 303 and ended.headers["location"] == "/login?why=ended"
     assert app.sessions.get(session_id) is None and len(app.sessions) == 0
     assert client.get("/overview").status_code == 303
+
+
+def test_every_management_page_asks_whether_the_session_lives_before_it_draws_kept_figures(app, make_client, broker, clock):
+    """Bug class: a page whose figures are all kept, drawn without asking the broker anything, so that a login the broker has ended (a password change) still sees them."""
+    paths = ("/services", "/system?tab=permissions", "/overview", "/add-source")
+    clients = [make_client(app) for _ in paths]
+    for one in clients:
+        log_in(one)
+        assert "PostgreSQL" in one.get("/services").text and ">demo</b>" in one.get("/overview").text
+    broker.calls.clear()
+    assert "PostgreSQL" in clients[0].get("/services").text and broker.verbs_called() == []
+    # The broker ends every session: each page is the first one its login asks for after that.
+    clock.now += queue.SESSION_CHECK_SECONDS + 1
+    broker.answers = {verb: broker_client.BrokerError("session_ended", "x") for verb in broker.answers}
+    for one, path in zip(clients, paths):
+        ended = one.get(path)
+        assert (ended.status_code, ended.headers.get("location")) == (303, "/login?why=ended"), path
+        assert "demo" not in ended.text and "PostgreSQL" not in ended.text
 
 
 SIZES = [(0, "0 B"), (999, "999 B"), (1000, "1.0 kB"), (999_949, "999.9 kB"), (999_950, "1.0 MB"), (12_345_678, "12.3 MB"), (1_449_999_999, "1.4 GB"), (1_450_000_000, "1.5 GB"), (2 * 10 ** 12, "2.0 TB"), (999_950 * 10 ** 12, "1000.0 PB"), (10 ** 27 - 1, "1000000000000.0 PB"), (10 ** 27, "more than 1000000000000 PB"), (10 ** 5000, "more than 1000000000000 PB")]

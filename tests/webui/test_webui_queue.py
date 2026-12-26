@@ -1559,7 +1559,7 @@ def pills(part):
     return {name: (dot, html.unescape(title)) for title, dot, name in re.findall(r'<span class="pill" title="([^"]*)"><span class="dot ?([a-z]*)"></span>(\w+)</span>', part)}
 
 
-def test_the_frame_draws_the_indicators_grey_and_status_needs_a_live_session(client, app, broker, door, make_client):
+def test_the_frame_draws_the_indicators_grey_and_status_needs_a_live_session(client, app, broker, door, make_client, clock):
     """Bug class: a page whose top bar waits for the scheduler or the sandbox (a slow service slows every page), or indicators shown to a browser without a session, or to a session the broker has ended (the login page swapped into the top bar instead of a redirect)."""
     door.add("pending", a_job())
     page = client.get("/overview").text
@@ -1568,6 +1568,7 @@ def test_the_frame_draws_the_indicators_grey_and_status_needs_a_live_session(cli
     stranger = make_client(app)
     assert stranger.get("/status").status_code == 303 and stranger.get("/status", headers=HX).headers["hx-redirect"] == "/login"
     broker.answers["audit.list"] = broker_client.BrokerError("session_ended", "x")
+    clock.now += queue.SESSION_CHECK_SECONDS + 1
     ended = client.get("/status", headers=HX)
     assert ended.status_code == 204 and ended.headers["hx-redirect"] == "/login?why=ended" and the_session(app, client) is None and door.requests == []
 

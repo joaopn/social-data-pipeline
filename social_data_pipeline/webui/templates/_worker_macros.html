@@ -1,4 +1,4 @@
-{#- The pieces of the Services page, of the Overview and of the outcome of Add a worker: the Overview's lines of the GPU workers in its right column (`workers_line`: "checking…" when drawn from the page's read, which pings nothing, and each one's state when the live figures send it out of band); a line with its Copy button (`app.js` copies the text of the element the button's `data-copy` names), and a worker's state and details in its row of the Services page (`pages.workers_block`'s row: "checking…" until the state part, `/workers/state`, answers both out of band). -#}
+{#- The pieces of the Services page and of the outcome of Add a worker: a line with its Copy button (`app.js` copies the text of the element the button's `data-copy` names), and a worker's state and details in its row of the Services page (`pages.workers_block`'s row: "checking…" until the state part, `/workers/state`, answers both out of band). -#}
 {%- macro copyable(id, line) %}
 <div class="row copyline"><pre class="cli wrap grow"><code id="{{ id }}">{{ line }}</code></pre><button type="button" class="btn sm" data-copy="{{ id }}">Copy</button></div>
 {%- endmacro %}
@@ -16,18 +16,4 @@
   <span class="mono">{{ row.shared_folder }}</span>{% if not row.folder_present %} <span class="unfinished">(the worker's folder is missing here: is the shared folder mounted?)</span>{% endif %}
   {%- if row.run is not none %} · runs {% if row.recorded %}<a href="/runs/{{ row.run_id }}" title="{{ row.run }}: {{ row.recorded.state }}">{{ row.recorded.profile }} on {{ row.recorded.source }}</a>{% else %}<span class="mono">{{ row.run }}</span> (followed in a terminal, not recorded here){% endif %}{% endif -%}
 </span>
-{%- endmacro %}
-
-{%- macro workers_line(workers, oob=False) %}
-<div id="ov-workers" class="ov-workers"{% if oob %} hx-swap-oob="true"{% endif %}>
-{%- if workers and workers.ok and workers.rows %}
-{%- for worker in workers.rows %}
-<div class="ov-line"><span class="dot {{ 'bad' if worker.state == 'silent' else 'warn' if worker.version_differs else '' if worker.state == 'unasked' else 'ok' }}"></span><span class="grow"><b>{{ worker.name }}</b>{% if worker.run %}<span class="sub">run <span class="mono">{{ worker.run }}</span> in hand</span>{% elif worker.gpus %}<span class="sub">GPUs {{ worker.gpus }}</span>{% endif %}</span><span class="right">{% if worker.state == "unasked" %}checking…{% elif worker.state == "silent" %}not responding{% else %}responding{% endif %}</span></div>
-{%- endfor %}
-{%- elif workers and workers.ok %}
-<div class="ov-line"><span class="dot"></span><span class="grow muted">No GPU worker is added.</span></div>
-{%- else %}
-<div class="ov-line"><span class="dot bad"></span><span class="grow muted">The workers could not be read.</span></div>
-{%- endif -%}
-</div>
 {%- endmacro %}

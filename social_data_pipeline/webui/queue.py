@@ -432,7 +432,7 @@ class _BrokerRefused:
 
 
 def broker_session_error(ctx, session, cached=True, timeout=None):
-    """None when the broker still knows the session (asked with `audit.list` and a limit of 1, through the table, with the reads' time limit or `timeout`; its yes believed for SESSION_CHECK_SECONDS unless `cached` is false), else the broker's error. Runs in a worker. The Queue's and the Chat's routes ask it before every page, part, download and change, the top bar's indicators (`status`) before they ask anything."""
+    """None when the broker still knows the session (asked with `audit.list` and a limit of 1, through the table, with the reads' time limit or `timeout`; its yes believed for SESSION_CHECK_SECONDS unless `cached` is false), else the broker's error. Runs in a worker. The Queue's and the Chat's routes ask it before every page, part, download and change, the Management window's before every page, the top bar's indicators (`status`) before they ask anything."""
     work = session.work
     now = ctx.clock()
     checked = getattr(work, "broker_checked_at", None)

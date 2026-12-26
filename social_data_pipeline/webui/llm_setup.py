@@ -123,8 +123,8 @@ def restart_services(text):
 def install(api, ctx):
     """Add the routes of this module to `api`, with what `ctx` (an `app.Context`) gives."""
 
-    def refused(session, field_label=None, back=None):
-        return ctx.frame("refused.html", "services", session, 400, title="Not taken", line=FORM_REFUSED, field=field_label, back=back)
+    async def refused(request, session, field_label=None, back=None):
+        return await ctx.asked_frame(request, "refused.html", "services", session, 400, title="Not taken", line=FORM_REFUSED, field=field_label, back=back)
 
     async def settings_page(request, template, title, back):
         session_id, session = ctx.current(request)
@@ -156,7 +156,7 @@ def install(api, ctx):
             fields = build(form)
         except actions.Refused as error:
             inputs = actions.TABLE[name].inputs
-            return refused(session, inputs[error.field].label if error.field in inputs else None, (back, "Back to the form"))
+            return await refused(request, session, inputs[error.field].label if error.field in inputs else None, (back, "Back to the form"))
         pending = session.work.add_pending(name, fields, ctx.clock())
         return RedirectResponse(f"/pending/{pending.id}", status_code=303)
 
@@ -183,8 +183,8 @@ def install(api, ctx):
             return ctx.to_login(request, clear_cookie=bool(session_id))
         services = restart_services(request.query_params.get("services"))
         if services is None:
-            return refused(session)
-        return ctx.frame("restart.html", "overview", session, title="Restart to apply", services=services, joined=",".join(services), db_password_kept=session.work.db_password_kept)
+            return await refused(request, session)
+        return await ctx.asked_frame(request, "restart.html", "overview", session, title="Restart to apply", services=services, joined=",".join(services), db_password_kept=session.work.db_password_kept)
 
     @api.post("/restart")
     async def restart_post(request: Request):
@@ -195,7 +195,7 @@ def install(api, ctx):
         services = restart_services(form.pop("services", None))
         password = form.pop("admin_password", "")
         if services is None or form:
-            return refused(session)
+            return await refused(request, session)
         steps = []
         try:
             for service in services:
@@ -203,7 +203,7 @@ def install(api, ctx):
                 start = {"service": service, **({"admin_password": actions.Hidden(password)} if password else {})}
                 steps.append(("db.start", actions.check_fields(actions.TABLE["db.start"], start)))
         except actions.Refused:
-            return refused(session, "Database admin password")
+            return await refused(request, session, "Database admin password")
         (first, first_fields), then = steps[0], steps[1:]
         pending = session.work.add_pending(first, first_fields, ctx.clock(), step_up=True, then=then)
         return RedirectResponse(f"/pending/{pending.id}", status_code=303)

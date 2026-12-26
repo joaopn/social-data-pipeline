@@ -167,7 +167,7 @@ MCP_SENTENCE = (
     "Writes config/db/mcp.yaml with the MCP servers switched on here (PostgreSQL, StarRocks), after copying the file it replaces to config/db/mcp.yaml.bak; a server switched off is left out of it, and db start no longer starts it. "
     "Sets in .env: POSTGRES_MCP_PORT and POSTGRES_MCP_ACCESS_MODE; STARROCKS_MCP_PORT; and POSTGRES_MCP_USER, STARROCKS_MCP_USER (the read-only user) for each of these databases that has authentication on with a read-only user. The .env keys of a server switched off stay as they are. "
     "Refused when a database with authentication has no read-only user or no read-only credentials file, and when a port is one another service of this deployment uses. "
-    "Nothing is restarted: a running service keeps its old settings until it is restarted. Needs attention on the Overview names the services that must restart, with a Restart button."
+    "Nothing is restarted: a running service keeps its old settings until it is restarted. The Overview names the services that must restart, with a Restart button."
 )
 WRITE_WARNING = "Write access for the PostgreSQL MCP server: it takes statements that change data. Any agent that reaches port 8100 can change data in PostgreSQL, unless PostgreSQL has authentication on with a read-only user: the server then logs in as that user, who cannot write."
 JOBS_SENTENCE = (
@@ -176,7 +176,7 @@ JOBS_SENTENCE = (
     "The mounts that change at each service's next start: the scheduler's /data/jobs/results and StarRocks's /jobs_export (docker-compose.yml mounts JOBS_RESULT_ROOT at both), the /jobs_export mounts of the override, and the web UI's results folder at its next python sdp.py webui start. "
     "The scheduler's own page asks for the database admin password; switching that off again is done in a terminal with python sdp.py db setup-jobs. "
     "Refused when a port is one another service of this deployment uses, and when the results folder is data/jobs or holds it (the scheduler would keep its control socket closed). "
-    "Nothing is restarted: a running service keeps its old settings until it is restarted. Needs attention on the Overview names the services that must restart, with a Restart button."
+    "Nothing is restarted: a running service keeps its old settings until it is restarted. The Overview names the services that must restart, with a Restart button."
 )
 
 

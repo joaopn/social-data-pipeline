@@ -14,7 +14,7 @@
 <div class="head shead">
   <h1>{{ source_name }}</h1>
   {%- if known %}
-  <span class="tag">{{ platform_titles.get(status.platform, status.platform) }}</span>
+  <span class="tag">{{ platform_title }}</span>
   <span class="muted">{{ status.data_types | join(" · ") or "no data types" }}</span>
   {%- endif %}
   {%- if stats.size or stats.dumps is not none %}
@@ -95,7 +95,7 @@
       {%- endif %}
     </dl>
     {%- if d.failed %}
-    <div class="att bad"><span>{{ d.failed }} file{{ "s" if d.failed != 1 }} failed</span>{% if d.errors %}<a class="right" href="/sources/{{ source_name }}?tab=errors">Errors</a>{% else %}<a class="right" href="/sources/{{ source_name }}?tab=files">Files &amp; loads</a>{% endif %}</div>
+    <div class="att bad"><span>{{ d.failed }} file{{ "s" if d.failed != 1 }} failed</span><a class="right" href="/sources/{{ source_name }}?tab={{ d.failed_tab }}">{{ {"errors": "Errors", "files": "Files & loads"}[d.failed_tab] }}</a></div>
     {%- endif %}
   {%- elif run_form %}
     <div class="row"><h2 class="mono" id="step-title">{{ run_form.profile }}</h2></div>
@@ -111,7 +111,7 @@
     <p class="small">The Hugging Face dataset <code>{{ d.download }}</code> is not downloaded yet.</p>
     <details class="more"><summary>Options</summary>
       <label class="f">Access token<input type="password" name="token" autocomplete="off" maxlength="1024" placeholder="optional"><span class="hint">Private datasets only; used for this download, never stored.</span></label>
-      <div class="cli"><span>python sdp.py source download <b>{{ source_name }}</b></span></div>
+      <div class="cli wrap"><span>python sdp.py source download <b>{{ source_name }}</b></span></div>
     </details>
     {%- endcall %}
   {%- elif run_form %}
@@ -165,7 +165,7 @@
       {%- if "build" in form.inputs %}
       <label class="build-box"><input type="checkbox" name="build" value="yes"> <span>Rebuild the image first{% if offer_workers %} <span class="muted small">(this machine only)</span>{% endif %}</span></label>
       {%- endif %}
-      <div class="cli"><span>python sdp.py run <b>{{ form.profile }}</b> --source {{ source_name }}{% if form.preset %} --classifier {{ form.preset }}{% endif %}</span></div>
+      <div class="cli wrap"><span>python sdp.py run <b>{{ form.profile }}</b> --source {{ source_name }}{% if form.preset %} --classifier {{ form.preset }}{% endif %}</span></div>
     </details>
     {%- endcall %}
   {%- elif run_profiles is none %}

@@ -11,9 +11,9 @@
 {%- endif %}
 {%- for worker in troubled %}
 {%- if worker.state == "silent" %}
-{{ ov.notice("GPU worker " ~ worker.name, "not responding.", more=worker.problem, bad=true, href="/workers", button="Open workers") }}
+{{ ov.notice("GPU worker " ~ worker.name, "not responding.", more=worker.problem, bad=true, href="/services", button="Services") }}
 {%- else %}
-{{ ov.notice("GPU worker " ~ worker.name, "it runs SDP " ~ worker.version ~ ", this deployment SDP " ~ live.workers.sdp_version ~ ": run the same version on both.", href="/workers", button="Open workers") }}
+{{ ov.notice("GPU worker " ~ worker.name, "it runs SDP " ~ worker.version ~ ", this deployment SDP " ~ live.workers.sdp_version ~ ": run the same version on both.", href="/services", button="Services") }}
 {%- endif %}
 {%- endfor %}
 {%- if live.workers and not live.workers.ok %}

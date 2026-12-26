@@ -54,7 +54,7 @@ def run_list(*runs, docker_available=True):
 
 
 def source_status(name="demo", profiles=("parse", "lingua"), **entry):
-    data = {"name": name, "found": True, "warnings": [], "platform": "reddit", "data_types": ["submissions"], "profiles": list(profiles), "paths": {"dumps": f"./data/dumps/{name}", "parsed": f"./data/parsed/{name}"}, "ingestion": []}
+    data = {"name": name, "found": True, "warnings": [], "platform": "reddit" if name == "reddit" else f"custom/{name}", "data_types": ["submissions"], "profiles": list(profiles), "paths": {"dumps": f"./data/dumps/{name}", "parsed": f"./data/parsed/{name}"}, "ingestion": []}
     data.update(entry)
     return {"data": {"sources": [data]}}
 

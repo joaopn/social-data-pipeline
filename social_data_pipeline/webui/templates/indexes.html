@@ -53,7 +53,7 @@
   {%- endif %}
   <h4 class="mt-l">What this will do</h4>
   <div class="col mt narrow"><div class="cli">sdp db create-indexes --source <b>{{ picked.name if picked else "<name>" }}</b></div></div>
-  <div class="row mt narrow"><span class="tag step">step-up · db.create_indexes</span><span class="right row"><a class="btn" href="/databases">Cancel</a>{% if not picked %}<button type="submit" class="btn primary">Next: database</button>{% elif offered %}<button type="submit" class="btn primary">Next: columns</button>{% endif %}</span></div>
+  <div class="row mt narrow"><span class="tag step">step-up · db.create_indexes</span><span class="right row"><a class="btn" href="/services">Cancel</a>{% if not picked %}<button type="submit" class="btn primary">Next: database</button>{% elif offered %}<button type="submit" class="btn primary">Next: columns</button>{% endif %}</span></div>
 </form>
 {%- endif %}
 {%- else %}
@@ -113,7 +113,7 @@
   <p class="muted small">Tick at most {{ pick_max }} boxes in one build. The next page shows the statements it will run and asks for the management password.</p>
   <h4 class="mt-l">What this will do</h4>
   <div class="col mt narrow"><div class="cli">sdp db create-indexes --source <b>{{ source }}</b></div></div>
-  <div class="row mt narrow"><span class="tag step">step-up · db.create_indexes</span><span class="right row"><a class="btn" href="/databases">Cancel</a><a class="btn" href="/indexes?source={{ source }}&amp;database={{ database }}">Back</a><button type="submit" class="btn primary">Next: confirm</button></span></div>
+  <div class="row mt narrow"><span class="tag step">step-up · db.create_indexes</span><span class="right row"><a class="btn" href="/services">Cancel</a><a class="btn" href="/indexes?source={{ source }}&amp;database={{ database }}">Back</a><button type="submit" class="btn primary">Next: confirm</button></span></div>
 </form>
 {%- endif %}
 {%- endif %}

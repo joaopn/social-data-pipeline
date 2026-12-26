@@ -284,7 +284,7 @@ def install(api, ctx):
         source, database = form.get("source"), form.get("database")
         back = (f"/indexes?source={source}&database={database}&step=columns", "Back to the columns") if actions.is_plain_name(source) and database in actions.DATABASES else ("/indexes", "Back")
         if not actions.is_plain_name(source) or database not in actions.DATABASES:
-            return ctx.frame("refused.html", "services", session, 400, title="Not taken", line=PICK_REFUSED, field=None, back=back)
+            return await ctx.asked_frame(request, "refused.html", "services", session, 400, title="Not taken", line=PICK_REFUSED, field=None, back=back)
 
         session, answers = await read(request, lambda current: {"targets": ask(current, "db.index_targets", {"source": source, "db": database})})
         if answers is None:

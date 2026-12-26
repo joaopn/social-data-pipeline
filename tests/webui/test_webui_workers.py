@@ -127,7 +127,7 @@ def test_the_result_page_of_a_worker_added_or_removed_shows_only_its_heading_the
         assert '<code id="start-line">python sdp.py worker start gpu-01 --shared-folder &#39;/mnt/gpu share/sdp&#39;</code></pre><button type="button" class="btn sm" data-copy="start-line">Copy</button>' in card
     else:
         assert texts == ["Worker gpu-01 removed", "Done"]
-    assert '<a class="btn primary right" href="/workers">Done</a>' in card
+    assert '<a class="btn primary right" href="/services">Done</a>' in card
 
 
 def test_a_classifier_step_names_the_worker_its_running_run_is_on(client, broker):

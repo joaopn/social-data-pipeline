@@ -348,7 +348,7 @@ def _start_also(fields):
 # ── db setup-mcp and db setup-jobs (`sdp.py` `do_db_setup_mcp`, `do_db_setup_jobs`) ──
 
 _ASKS_QUESTIONS = "In a terminal this command asks these questions one by one, with the current values as defaults, then whether to write the files; the answers and the confirmation here take their place."
-_NOTHING_RESTARTS = "Nothing is restarted: a running service keeps its old settings until it is restarted. Needs attention on the Overview names the services that must restart, with a Restart button."
+_NOTHING_RESTARTS = "Nothing is restarted: a running service keeps its old settings until it is restarted. The Overview names the services that must restart, with a Restart button."
 _MCP_KEYS = {"postgres": "POSTGRES_MCP_PORT and POSTGRES_MCP_ACCESS_MODE", "mongo": "MONGO_MCP_PORT and MONGO_MCP_READ_ONLY", "starrocks": "STARROCKS_MCP_PORT"}
 _MCP_ORDER = ("postgres", "mongo", "starrocks")
 
@@ -357,7 +357,7 @@ def _setup_mcp_sentence(fields):
     """What `do_db_setup_mcp` writes for these fields."""
     on = [name for name in _MCP_ORDER if name in fields]
     if not on:
-        return "Every MCP server is off here, so the command writes nothing and says so. To remove the MCP servers' configuration, use Remove… on the MCP servers tab."
+        return "Every MCP server is off here, so the command writes nothing and says so. To remove the MCP servers' configuration, use Remove the MCP configuration… on the Services page."
     names = ", ".join(_DATABASE_NAMES[name] for name in on)
     keys = "; ".join(_MCP_KEYS[name] for name in on)
     users = ", ".join(f"{name.upper()}_MCP_USER" for name in on)

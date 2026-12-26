@@ -68,7 +68,7 @@
   <p class="muted">No source is configured. Add one with <a href="/add-source">Add source</a>, or in a terminal with <code>python sdp.py source add &lt;name&gt;</code>.</p>
   {%- else %}
   <table class="tbl ovt">
-    <thead><tr><th scope="col" class="src">Source</th><th scope="col" class="disk">On disk</th><th scope="col" class="pipe">Pipeline</th><th scope="col">Now and last run</th><th scope="col" class="prob">Problems</th><th scope="col" class="act"></th></tr></thead>
+    <thead><tr><th scope="col" class="src">Source</th><th scope="col" class="disk">On disk</th><th scope="col" class="stages">Pipeline</th><th scope="col">Now and last run</th><th scope="col" class="prob">Problems</th><th scope="col" class="act"></th></tr></thead>
     <tbody>
       {%- for r in rows %}
       <tr>

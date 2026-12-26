@@ -64,7 +64,7 @@ Once a run is started, the outcome links to its run page, which follows the run'
 
 The **Overview** is the first page of the Management window. On top, one line says whether the databases, the MCP servers, the scheduler and the GPU workers run. Below it comes one line per thing that wants you, such as ports open beyond this machine, services to restart and queries waiting for your approval. Then a table has one row per source: its platform and data types, its size on disk and dump files, a bar for each of its five stages (Parse, Language, Classify, Load, Results), what runs now or ran last, and its problems. **Run…** opens the source's page to run a step. The newest runs are at the bottom.
 
-The figures are kept between views, and the head of the page says how old they are. They are read again after an action in the web UI and when a run has ended; click **Refresh** after any other change, such as dumps you copied in (see [The pages](webui.md#the-pages)).
+The figures are kept between views and between logins, and the head of the page says how old they are. They are read again after an action in the web UI that can change them and when a run has ended; click **Refresh** after any other change, such as dumps you copied in (see [The pages](webui.md#the-pages)).
 
 ![The Overview: the services on one line, notices for open ports and three queries waiting, the table of sources with sr_ingest running on reddit, and the four newest runs](../assets/webui/overview.png)
 

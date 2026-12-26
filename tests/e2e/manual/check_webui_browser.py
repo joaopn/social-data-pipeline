@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""A check of the web UI in a real browser, run by hand against a running page: `PYTHON tests/e2e/manual/check_webui_browser.py https://127.0.0.1:<port>/` with the management password on standard input, where PYTHON has Playwright and its Chromium, and `PLAYWRIGHT_BROWSERS_PATH` is set in the environment to the folder of its browsers (it has no default). `check_webui.py --browser PYTHON` runs it against the page it starts, whose deployment has a source `demo` whose profile `parse` runs a program that prints a line every second.
+"""A check of the web UI in a real browser, run by hand against a running page: `PYTHON tests/e2e/manual/check_webui_browser.py https://127.0.0.1:<port>/` with the management password on standard input, where PYTHON has Playwright and its Chromium, and `PLAYWRIGHT_BROWSERS_PATH` is set in the environment to the folder of its browsers (it has no default). `check_webui.py --browser PYTHON` runs it against the page it starts, whose deployment has a source `demo` whose profile `parse` runs a program that prints a line every second, a MongoDB and a query scheduler that is set up.
 
-It is not collected by pytest. In headless Chromium (the self-signed certificate accepted for this one context), by clicking: it loads the login page, logs in through the form (which lands on the Chat window), opens the Overview by the Management tab and the Sources page; starts a run of `parse` from the source's page (a box of its form ticked, its button, then Confirm on the pending page, which shows the command with the flag), opens the run from its outcome, sees the output view grow by itself, cancels the run from a second tab (its pending page, Confirm) and sees the first tab's output view stop with the program's last line; confirms `db.stop` of every configured service from the Databases page; confirms a step-up action (removing the scheduler's configuration, from the Databases page's Queue setup tab) with a wrong management password first, which is refused, then with the right one; starts a second run, ends the session behind the page's back (a logout sent by a second client with the browser's cookie) and sees the page load the login page by itself at its next poll; logs in again, cancels that run and logs out through the button. It fails on any Content-Security-Policy violation (the `securitypolicyviolation` event, collected by a script Playwright adds to every page before the page's own), any console error (but the one Chromium writes for the 403 of the wrong management password, which is listed apart), any failed request of the page's own origin (a poll that a navigation of the page itself cuts short, `net::ERR_ABORTED`, is listed apart and not counted), and on a page that is not the one expected after each step. It prints what it saw. Standard library and Playwright only.
+It is not collected by pytest. In headless Chromium (the self-signed certificate accepted for this one context), by clicking: it loads the login page, logs in through the form (which lands on the Chat window), opens the Overview by the Management tab and then every page of the left column by its link (Services, Runs, System, the source's page), each of which must have the column with its own link marked; starts a run of `parse` from the source's page (a click on the step before it and on the step itself, each of which shows its panel; its Options unfolded and a box in them ticked, its button, then Confirm on the pending page, which shows the command with the flag), opens the run from its outcome, sees the output view grow by itself, cancels the run from a second tab (its pending page, Confirm) and sees the first tab's output view stop with the program's last line; on the Services page opens the ⋯ menu of MongoDB's row and closes it with a click beside it, and opens the side panel of the admin password by its button (the focus goes to its field) and closes it with Escape; confirms `db.stop` of every service from the page's ⋯ menu; confirms a step-up action (removing the scheduler's configuration, from the ⋯ menu of the scheduler's row) with a wrong management password first, which is refused, then with the right one; starts a second run, ends the session behind the page's back (a logout sent by a second client with the browser's cookie) and sees the page load the login page by itself at its next poll; logs in again, cancels that run and logs out through the button. It fails on any Content-Security-Policy violation (the `securitypolicyviolation` event, collected by a script Playwright adds to every page before the page's own), any console error (but the one Chromium writes for the 403 of the wrong management password, which is listed apart), any failed request of the page's own origin (a poll that a navigation of the page itself cuts short, `net::ERR_ABORTED`, is listed apart and not counted), and on a page that is not the one expected after each step. It prints what it saw. Standard library and Playwright only.
 """
 
 import os
@@ -94,15 +94,34 @@ def main():
 
         def confirm(on, management=None):
             """Click Confirm on a pending page (with the management password when given) and wait for the next page."""
+            violations(on)
             if management is not None:
                 on.fill("input[name=management_password]", management)
             on.click("form[action$='/confirm'] button[type=submit]")
             on.wait_for_load_state("networkidle")
 
+        def follow(selector):
+            """Click a link or a button that leads to another page, after a look at what the policy blocked on this one."""
+            violations()
+            page.click(selector)
+            page.wait_for_load_state("networkidle")
+
+        def marked():
+            """The addresses the left column marks as the open page (none without the column)."""
+            return page.locator("nav.side a[aria-current=page]").evaluate_all("links => links.map(link => link.getAttribute('href'))")
+
         def run_parse():
-            page.goto(base + "sources/demo")
-            form = "form.action-form:has(input[name=profile][value=parse])"
-            page.check(form + " input[name=reparse_lingua_files]")
+            follow("nav.side a[href='/sources/demo']")
+            for step in ("dumps", "parse"):
+                follow(f"svg.gsvg a.gn[href$='step={step}']")
+                shown = page.inner_text("#run #step-title")
+                expect(shown == step, f"a click on the step {step} shows the panel of {shown!r}")
+            form = "#run form.action-form:has(input[name=profile][value=parse])"
+            box = page.locator(form + " input[name=reparse_lingua_files]")
+            folded = not box.is_visible()
+            page.click(form + " details.more > summary")
+            expect(folded and box.is_visible(), "Options of the step parse did not unfold")
+            box.check()
             page.click(form + " button[type=submit]")
             page.wait_for_load_state("networkidle")
             expect(path_of(page).startswith("/pending/") and "python sdp.py run parse --source=demo --no-skip-lingua-files" in page.inner_text("section.dialog pre.cli"), f"the run's pending page is not shown with its command: {page.url}")
@@ -120,16 +139,18 @@ def main():
             problems.append(f"after the login the page is {page.url} ({page.title()!r}), not the Chat window")
         print(f"  after the login: {page.url}, title {page.title()!r}")
         violations()
-        page.click("a.win[href='/overview']")
-        page.wait_for_load_state("networkidle")
+        follow("a.win[href='/overview']")
         if path_of(page) != "/overview" or "Overview" not in page.title():
             problems.append(f"the Management tab opened {page.url} ({page.title()!r})")
-        print(f"  the Management tab: {page.url}, title {page.title()!r}, the source demo listed: {page.locator('a[href=\"/sources/demo\"]:text-is(\"demo\")').count() == 1}")
+        listed = page.locator("table.ovt td.src a[href='/sources/demo']").count() == 1
+        expect(listed and marked() == ["/overview"], f"the Overview does not list the source demo, or the left column marks {marked()}")
+        print(f"  the Management tab: {page.url}, title {page.title()!r}, the source demo listed: {listed}")
         violations()
-        page.click("a[href='/sources']")
-        page.wait_for_load_state("networkidle")
-        print(f"  Sources: {page.title()!r}, the source demo linked: {page.locator('a[href=\"/sources/demo\"]').count() == 1}")
-        violations()
+        for address in ("/services", "/runs", "/system", "/sources/demo"):
+            follow(f"nav.side a[href='{address}']")
+            expect(path_of(page) == address and marked() == [address], f"the left column's link {address} opened {page.url}, on which it marks {marked()}")
+            print(f"  the left column: {path_of(page)}, title {page.title()!r}, marked {marked()}")
+            violations()
 
         run_url = run_parse()
         print(f"  the run started by clicking: {path_of(page)}")
@@ -157,18 +178,33 @@ def main():
         expect("has ended" in end and "interrupted" in page.inner_text(".output-view"), "the output view did not stop with the program's last line after the cancel")
         violations()
 
-        page.goto(base + "databases")
-        page.click("form.action-form:has(input[name=action][value='db.stop']):has(select[name=service]) button[type=submit]")
-        page.wait_for_load_state("networkidle")
+        follow("nav.side a[href='/services']")
+        menu = page.locator("tr:has(span.nm:text-is('MongoDB')) details.menu")
+        menu.locator("summary").click()
+        opened = menu.locator(".pop").is_visible()
+        page.click("main.services h1")
+        closed = not menu.locator(".pop").is_visible()
+        expect(opened and closed, f"the menu of MongoDB's row: opened {opened}, closed by a click beside it {closed}")
+        panel = page.locator("#panel-password")
+        before = panel.is_visible()
+        page.click("button[data-open='panel-password']")
+        shown = panel.is_visible() and page.evaluate("document.activeElement.closest('#panel-password') !== null && document.activeElement.name === 'password'")
+        page.keyboard.press("Escape")
+        wait_for(page, "getComputedStyle(document.getElementById('panel-password')).visibility === 'hidden'", "the side panel to close", 5)
+        expect(shown and not before, f"the admin password's side panel: shown before its button {before}, opened by it with the focus in its field {shown}")
+        print(f"  Services: the menu of a row opens and closes: {opened and closed}, the admin password's side panel opens and closes with Escape: {shown}")
+        page.click("main.services .head details.menu > summary")
+        follow("main.services .head details.menu form:has(input[name=action][value='db.stop']):has(input[name=service][value='']) button")
         expect(page.inner_text("section.dialog pre.cli").strip() == "python sdp.py db stop", "db.stop's pending page does not show `python sdp.py db stop`")
         confirm(page)
         wait_for(page, "!document.body.innerText.includes('under way')", "the outcome")
         print(f"  db.stop confirmed: {page.inner_text('section.outcome').strip().splitlines()[0]!r}")
         violations()
 
-        page.goto(base + "databases?tab=queue")
-        page.click("form.action-form:has(input[name=action][value='db.unsetup_jobs']) button[type=submit]")
-        page.wait_for_load_state("networkidle")
+        follow("nav.side a[href='/services']")
+        scheduler = "tr:has(span.nm:text-is('Query scheduler')) details.menu"
+        page.click(scheduler + " > summary")
+        follow(scheduler + " form:has(input[name=action][value='db.unsetup_jobs']) button")
         pending = page.url
         state["expecting_refusal"] = True
         confirm(page, "a-wrong-made-up-password")

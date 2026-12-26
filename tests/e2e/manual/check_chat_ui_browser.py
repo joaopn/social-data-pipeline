@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A check of the web UI's settings box, themes and Chat window keys and columns in a real browser, run by hand against a running page: `PYTHON tests/e2e/manual/check_chat_ui_browser.py https://127.0.0.1:<port>/ [<folder for screenshots>]` with the management password on standard input, where PYTHON has Playwright and its Chromium, and `PLAYWRIGHT_BROWSERS_PATH` is set to the folder of its browsers. The page must have at least one source and a database with an action form; the chat's backend must answer a question (any answer that ends its turn), and generated chat titles must be on: a new chat's first question gets a generated title while its first turn runs.
+"""A check of the web UI's settings box, themes and Chat window keys and columns in a real browser, run by hand against a running page: `PYTHON tests/e2e/manual/check_chat_ui_browser.py https://127.0.0.1:<port>/ [<folder for screenshots>]` with the management password on standard input, where PYTHON has Playwright and its Chromium, and `PLAYWRIGHT_BROWSERS_PATH` is set to the folder of its browsers. The page must have at least one source; the chat's backend must answer a question (any answer that ends its turn), and generated chat titles must be on: a new chat's first question gets a generated title while its first turn runs.
 
 It is not collected by pytest (no test can run the page's script). In headless Chromium at 1440 x 900 (the self-signed certificate accepted for this one context), by clicking and typing:
 
@@ -132,11 +132,12 @@ def main():
         # ── every page in both themes ──
         page.goto(base + "sources")
         source = page.get_attribute("a[href^='/sources/']", "href")
-        page.goto(base + "databases")
-        page.click("form[action='/pending'] button[type=submit] >> nth=0")
+        page.goto(base + "services")
+        page.click("main.services .head details.menu > summary")
+        page.click("main.services .head details.menu form[action='/pending'] button[type=submit]")
         page.wait_for_load_state("networkidle")
         pending = urllib.parse.urlsplit(page.url).path
-        expect(pending.startswith("/pending/"), f"a database's action leads to its confirm page ({pending})")
+        expect(pending.startswith("/pending/"), f"an action of the Services page leads to its confirm page ({pending})")
         page.goto(base + "chat")
         page.wait_for_load_state("networkidle")
         with page.expect_request(lambda request: request.method == "POST" and request.url.endswith("/chat/new")) as made:

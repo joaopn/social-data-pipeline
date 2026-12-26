@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """A check of the web UI against a real Docker, run by hand: `python tests/e2e/manual/check_webui.py [--browser PYTHON]` (an interpreter with PyYAML; a Docker without user-id mapping that can pull `python:3.13-slim` and reach PyPI, unpkg.com and cdn.jsdelivr.net, with a `bridge` network whose gateway address this machine has, and the image `python:3.13-alpine`, which the runs use and which is not pulled). With `--browser`, PYTHON is an interpreter with Playwright and `PLAYWRIGHT_BROWSERS_PATH` must be set in the environment to the folder of its browsers. Linux only: it reads `/proc`.
 
-It is not collected by pytest. It builds a throwaway deployment in a temp folder: a copy of the CLI, the package, `Dockerfile.webui` and `requirements-webui.txt`, and one source `demo`. The image, the container and the network get throwaway names (`sdp-webui-check-<hex>`), set on the host module before it is used. What it shows:
+It is not collected by pytest. It builds a throwaway deployment in a temp folder: a copy of the CLI, the package, `Dockerfile.webui` and `requirements-webui.txt`, one source `demo`, a MongoDB set up by its settings file whose service in the compose file is a program that only sleeps (the web UI and the CLI see a real container of the service `mongo`, running or not; no database is in it), and the settings file of a query scheduler that is never started. The image, the container and the network get throwaway names (`sdp-webui-check-<hex>`), set on the host module before it is used. What it shows:
 
 1. `sdp.py broker passwd` and `sdp.py broker start` through the CLI; then the host module's setup with scripted answers (a free port, the gateway address of Docker's default `bridge` network and one name as the one answer of addresses and names, a generated certificate): the image is built, the files of `.sdp/webui` are private, the certificate's fingerprint is the SHA-256 of the certificate.
-2. The host module's start: the container is created and started and the broker answers from inside it.
-3. Over HTTPS, with the generated certificate as the only trust root: `/healthz`; a foreign `Host` refused; the login page's headers; a wrong and a right login (a form post with the right `Origin`); the Overview lists the source `demo`; a POST with a foreign `Origin` refused. Then the actions, through the pages as a browser's forms send them: a run of the profile `parse` of `demo` (the deployment's compose file runs a program that prints a line every second and exits with code 3 on an interrupt) chosen, shown on its pending page with its command, confirmed and linked from its outcome; its output followed through the output view until it holds the program's lines; the run cancelled through its pending page, and its output view then stopping with the line of the interrupt; `db.stop` confirmed; a database admin password kept for the session; `db.unsetup_jobs` (a step-up verb) refused with a wrong management password, the pending action kept, and run with the right one; the audit view listing those calls; and no password and no token of 43 characters but the page's own form token in any page. With `--browser PYTHON`, `check_webui_browser.py` is run with that interpreter (one with Playwright) against the running page. Then the logout (the old cookie no longer works).
+2. The host module's start: the container is created and started and the broker answers from inside it. The stand-in of MongoDB is started with `docker compose`.
+3. Over HTTPS, with the generated certificate as the only trust root: `/healthz`; a foreign `Host` refused; the login page's headers; a wrong and a right login (a form post with the right `Origin`); the Overview lists the source `demo`; a POST with a foreign `Origin` refused. The addresses `/databases`, `/workers` and `/config` lead (303) to the pages that replaced them, and System opens on Health with its rows Broker and Docker. The figures kept per login: a second Overview and a second Services page say how old their figures are, and the broker's audit log, which counts a session's reads without naming them, counts one read for five more openings of Services and one of the Overview (so none for Services and one for the Overview: the list of runs, the only read of that page that is never kept). The log is written about once a minute, so this step takes two to three minutes. Then the actions, sent as the pages' forms send them: a run of the profile `parse` of `demo` (the deployment's compose file runs a program that prints a line every second and exits with code 3 on an interrupt) chosen, shown on its pending page with its command, confirmed and linked from its outcome; its output followed through the output view until it holds the program's lines; the run cancelled through its pending page, and its output view then stopping with the line of the interrupt; `db.stop` confirmed, after which Services, which said that MongoDB runs, says that it is stopped without being told to read again; a database admin password kept for the session; `db.unsetup_jobs` (a step-up verb) refused with a wrong management password, the pending action kept, and run with the right one; System's tab Activity listing those calls; and no password and no token of 43 characters but the page's own form token in any page. With `--browser PYTHON`, the scheduler's settings file is written again and `check_webui_browser.py` is run with that interpreter (one with Playwright) against the running page. Then the logout (the old cookie no longer works).
 4. The channel of a login needs both signs of the machine itself (the local port, and the gateway's address, as which Docker shows a client on 127.0.0.1): wrong logins through 127.0.0.1 until the web UI's own limit refuses them, after which the broker's `local` budget is empty (a login sent straight to the broker's socket on `local` is `throttled`, on `remote` it is not), and a right login through the bridge address (the other port, which Docker reaches through its proxy) still succeeds: it was sent as `remote`.
 5. `docker inspect`: the user, the read-only root, the dropped capabilities, the security options, the two read-only mounts and no other (no Docker socket), the network, the published ports (127.0.0.1 to 8444, the bridge address to 8443).
 6. From inside the container: the broker's socket answers `hello`; a name on the internet does not resolve and an address on it cannot be reached; nothing can be written to `/run/sdp`, `/tls` or the root.
@@ -13,7 +13,7 @@ It is not collected by pytest. It builds a throwaway deployment in a temp folder
 8. The host module's stop; the container is gone. Then a key that cannot be read: start says the server ended, prints its last log lines (which hold nothing of the key file), removes the container and returns 1.
 9. Every address: setup again on a new free port with `all` typed alone, and start. The page answers at `https://127.0.0.1:<port>/` and, with that address as `Host` and an unlisted name as `Host`, at the bridge address, which nothing listed (the certificate's name not checked there, its chain still is); a login through the bridge address succeeds. `docker port` shows the one publication on every address, and neither the next port nor the local port. The stop.
 
-Clean-up, also when the check is interrupted: the container, the network and the image of the throwaway names are removed, so are the containers and the network of the deployment's compose project, the broker and every process of the deployment are killed, and the temp folder is deleted. What stays: the base image `python:3.13-slim` and Docker's build cache.
+Clean-up, also when the check is interrupted: the container, the network and the image of the throwaway names are removed, so are the containers (the stand-in of MongoDB too) and the network of the deployment's compose project, the broker and every process of the deployment are killed, and the temp folder is deleted. What stays: the base image `python:3.13-slim` and Docker's build cache.
 """
 
 import argparse
@@ -81,9 +81,14 @@ class Deployment:
         source.mkdir(parents=True)
         (source / "platform.yaml").write_text("data_types: [posts]\n")
         (source / "parse.yaml").write_text("{}\n")
+        (self.root / "config" / "db").mkdir()
+        (self.root / "config" / "db" / "mongo.yaml").write_text("port: 27017\n")
+        self.write_scheduler_settings()
         # The pipeline service of the profile parse: a program that prints a line every second, from an image that must be there already (it is never pulled).
         service = {"image": RUN_IMAGE, "pull_policy": "never", "profiles": ["parse"], "environment": {"SOURCE": "${SOURCE:-}"}, "command": ["python", "-u", "-c", PROGRAM]}
-        (self.root / "docker-compose.yml").write_text(json.dumps({"name": self.name, "services": {"parse": service}}, indent=2))
+        # MongoDB's stand-in: a container of the service `mongo`, which is all that the state of a database is read from.
+        mongo = {"image": RUN_IMAGE, "pull_policy": "never", "profiles": ["mongo"], "init": True, "command": ["sleep", "infinity"]}
+        (self.root / "docker-compose.yml").write_text(json.dumps({"name": self.name, "services": {"parse": service, "mongo": mongo}}, indent=2))
         self.env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
         self.port = free_port()
         gateway = json.loads(self.docker("network", "inspect", "bridge", "--format", "{{json .IPAM.Config}}").stdout or "[]")
@@ -92,6 +97,12 @@ class Deployment:
             raise SystemExit("Docker's bridge network has no IPv4 gateway: this check needs one as its second listen address")
         # The throwaway names, used by every function of the host module from here on.
         host.IMAGE = host.CONTAINER = host.NETWORK = self.name
+
+    def write_scheduler_settings(self):
+        """A query scheduler that is set up and does not run: the Services page then has its row, whose menu holds the step-up action of the check."""
+        folder = self.root / "config" / "jobs"
+        folder.mkdir(exist_ok=True)
+        (folder / "config.local.yaml").write_text("port: 8050\ntargets:\n  mongo:\n    backend: mongodb\n")
 
     def cli(self, *argv, stdin=None):
         result = subprocess.run([sys.executable, str(self.root / "sdp.py"), *argv], env=self.env, capture_output=True, text=True, timeout=180, input=stdin, start_new_session=True)
@@ -217,6 +228,14 @@ def check_start(deployment):
                 break
         time.sleep(0.25)
     time.sleep(1)
+    result = subprocess.run(["docker", "compose", "--profile", "mongo", "up", "-d"], cwd=deployment.root, capture_output=True, text=True, timeout=120)
+    check(result.returncode == 0, "the stand-in of MongoDB runs" + ("" if result.returncode == 0 else ": " + result.stderr.strip()[-500:]))
+
+
+def state_of(services_page, name):
+    """The state the row of the service `name` says on the Services page, or None."""
+    found = re.search(r'<td><span class="st[^"]*"><i></i>([^<]*)</span></td>\s*<td><span class="nm[^"]*">' + re.escape(name) + "</span>", services_page)
+    return found.group(1) if found else None
 
 
 def check_https(deployment, cafile, browser):
@@ -243,8 +262,11 @@ def check_https(deployment, cafile, browser):
     token = re.search(r'name="form_token" value="([^"]+)"', text).group(1)
     status, _, text, _ = page.request("POST", "/logout", headers={"Origin": "https://evil.example"}, form={"form_token": token})
     check(status == 403, "a POST with a foreign Origin is refused")
+    check_pages(deployment, page)
     check_actions(deployment, page, token)
     if browser:
+        # Removed by the step-up action above; the browser check removes it again, by clicking.
+        deployment.write_scheduler_settings()
         result = subprocess.run([browser, str(Path(__file__).with_name("check_webui_browser.py")), f"https://127.0.0.1:{deployment.port}/"], input=MANAGEMENT + "\n", capture_output=True, text=True, timeout=300)
         print(result.stdout, end="")
         check(result.returncode == 0, "the browser check passed" + ("" if result.returncode == 0 else ": " + result.stderr.strip()[-2000:]))
@@ -252,6 +274,48 @@ def check_https(deployment, cafile, browser):
     check(status == 303 and cookies and "Max-Age=0" in cookies[0], "the logout clears the cookie")
     status, headers, _, _ = page.request("GET", "/overview")
     check(status == 303 and headers.get("location") == "/login", "the old cookie no longer opens the Overview")
+
+
+def reads_counted(deployment, session):
+    """The reads the broker's audit log counted for a session, one number per line of counts that names it."""
+    lines = [json.loads(line) for line in (deployment.root / ".sdp" / "broker" / "audit.jsonl").read_text().splitlines()]
+    return [line["reads"][str(session)] for line in lines if line["event"] == "counts" and str(session) in line["reads"]]
+
+
+def next_reads_counted(deployment, session, known, seconds=150):
+    """Wait for the next line of counts that names the session (`known`: how many there were before) and return its number: the broker writes one at most every 60 seconds and looks every 30."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        counted = reads_counted(deployment, session)
+        if len(counted) > known:
+            return counted[known]
+        time.sleep(1)
+    raise AssertionError("the audit log has no new line of counts for the session")
+
+
+def check_pages(deployment, page):
+    print("3a. the addresses that moved, Health, and the figures kept per login")
+    for path, target in (("/databases", "/services"), ("/workers", "/services"), ("/config", "/system?tab=config")):
+        status, headers, _, _ = page.request("GET", path)
+        check(status == 303 and headers.get("location") == target, f"{path} answers 303 to {target}")
+    _, _, text, _ = page.request("GET", "/system")
+    rows = {name: state for state, name in re.findall(r'<tr><td><span class="st[^"]*"><i></i>([^<]*)</span></td><td><b>([^<]*)</b></td>', text)}
+    check(rows.get("Broker") == "answering" and rows.get("Docker") == "can be asked", f"System opens on Health, which lists the broker and Docker: {rows}")
+    audit_lines = [json.loads(line) for line in (deployment.root / ".sdp" / "broker" / "audit.jsonl").read_text().splitlines()]
+    session = [line["session"] for line in audit_lines if line["event"] == "login"][-1]
+    status, _, text, _ = page.request("GET", "/services")
+    check(status == 200 and state_of(text, "MongoDB") == "running", "Services says that MongoDB runs")
+    known = len(reads_counted(deployment, session))
+    # The runs are read at every view, so a line of counts comes; it closes what was read so far.
+    page.request("GET", "/runs")
+    next_reads_counted(deployment, session, known)
+    for path in ("/overview", "/services"):
+        status, _, text, _ = page.request("GET", path)
+        check(status == 200 and "figures from" in text, f"a second GET {path} succeeds and says how old its figures are")
+    for _ in range(4):
+        page.request("GET", "/services")
+    counted = next_reads_counted(deployment, session, known + 1)
+    check(counted == 1, f"the audit log counts one read for five openings of Services and one of the Overview: none for Services, one (the runs) for the Overview (counted: {counted})")
 
 
 def pending_and_confirm(page, token, action, fields, password=None, seen=None):
@@ -285,7 +349,7 @@ def follow_output(page, run_id, until, seen, seconds=90):
     """Follow a run's output view as htmx would (each answer carries the next request) until `until(shown, end line)` holds or the view stops: (what it shows, the end line or None)."""
     _, _, text, _ = page.request("GET", f"/runs/{run_id}")
     seen.append(text)
-    href = html.unescape(re.search(r'hx-get="([^"]+)" hx-trigger="load"', text).group(1))
+    href = html.unescape(re.search(r'<div class="output-next" hx-get="([^"]+)" hx-trigger="load"', text).group(1))
     shown, end = "", None
     deadline = time.monotonic() + seconds
     while href and time.monotonic() < deadline:
@@ -332,16 +396,22 @@ def check_actions(deployment, page, token):
     check(end is not None and "has ended" in end and "interrupted\n" in shown, f"the output view stops after the cancel, with the program's last line ({[line for line in shown.splitlines() if line.strip()][-1]!r}): {end}")
     _, _, text, _ = page.request("GET", f"/runs/{run_id}")
     check("<dd>cancelled</dd>" in text and "<dd>3</dd>" in text, "the run page says cancelled, exit code 3")
+    _, _, text, _ = page.request("GET", "/services")
+    seen.append(text)
+    offered = {name for name in ("db.stop", "session.set_db_password", "db.unsetup_jobs") if f'name="action" value="{name}"' in text}
+    check(state_of(text, "MongoDB") == "running" and len(offered) == 3, f"Services says that MongoDB runs and holds the forms of {sorted(offered)}")
     _, pending_text, status, headers, _ = pending_and_confirm(page, token, "db.stop", {"service": ""}, seen=seen)
     check("python sdp.py db stop</code>" in pending_text and status == 303, "db.stop: the pending page shows `python sdp.py db stop`, the confirmation leads to its outcome")
     outcome = outcome_of(page, headers["location"], seen)
-    found = re.search(r"exit code (-?[0-9]+)\.", outcome)
-    check(found is not None, f"db.stop ran and its outcome shows its exit code ({found.group(1) if found else None})")
+    check("exit code 0." in outcome, "db.stop ended with exit code 0")
+    _, _, text, _ = page.request("GET", "/services")
+    seen.append(text)
+    check(state_of(text, "MongoDB") == "stopped", "Services says that MongoDB is stopped, without ?fresh=1: the action emptied the kept figures")
     _, _, status, headers, text = pending_and_confirm(page, token, "session.set_db_password", {"password": DB_PASSWORD}, MANAGEMENT, seen=seen)
     check(status == 303 and "Done." in outcome_of(page, headers["location"], seen), "a database admin password is kept for the session (with the management password)")
-    _, _, text, _ = page.request("GET", "/databases")
+    _, _, text, _ = page.request("GET", "/services")
     seen.append(text)
-    check("A database admin password is kept for this session" in text, "the Databases page says one is kept")
+    check("A database admin password is kept for this session" in text and "Admin password: kept" in text, "the Services page says one is kept")
     path, pending_text, status, _, text = pending_and_confirm(page, token, "db.unsetup_jobs", {}, "a-wrong-made-up-password", seen=seen)
     check("python sdp.py db unsetup-jobs" in pending_text and 'name="management_password"' in pending_text, "the step-up action's pending page shows its command and asks for the management password")
     check(status == 403 and "The management password given again was wrong." in text, "a wrong management password is refused")
@@ -350,12 +420,12 @@ def check_actions(deployment, page, token):
     status, headers, _, _ = page.request("POST", path + "/confirm", headers=page.origin, form={"form_token": token, "management_password": MANAGEMENT})
     outcome = outcome_of(page, headers["location"], seen)
     check(status == 303 and "exit code 0." in outcome, "the right one runs it: exit code 0")
-    _, _, text, _ = page.request("GET", "/system")
+    _, _, text, _ = page.request("GET", "/system?tab=activity")
     seen.append(text)
-    rows = re.findall(r"<tr><td>[^<]*</td><td>[^<]*</td><td>([^<]*)</td><td>([^<]*)</td><td>([^<]*)</td></tr>", text)
-    for event, verb in (("call_ended", "run.start"), ("call_ended", "run.cancel"), ("call_ended", "db.stop"), ("call_refused", "db.unsetup_jobs"), ("call_ended", "db.unsetup_jobs")):
-        check(any(row[0] == event and row[1] == verb for row in rows), f"the audit view lists {event} {verb}")
-    check(any(row[0] == "step_up_failed" for row in rows), "the audit view lists the failed step-up")
+    rows = [(verb, re.sub(r"<[^>]*>", "", outcome)) for verb, outcome in re.findall(r'<td class="mono muted">([^<]*)</td><td>(.*?)</td></tr>', text)]
+    for row in (("run.start", "started"), ("run.cancel", "done"), ("db.stop", "done"), ("db.unsetup_jobs", "refused \u00b7 step_up_failed"), ("db.unsetup_jobs", "done")):
+        check(row in rows, f"Activity lists {row[0]}: {row[1]}")
+    check(any(verb == "step_up_failed" for verb, _ in rows), "Activity lists the failed step-up")
     secrets_found = [secret for secret in (MANAGEMENT, DB_PASSWORD, "a-wrong-made-up-password") if any(secret in page_text for page_text in seen)]
     check(secrets_found == [], f"no password in any of the {len(seen)} pages and parts seen")
     tokens = {found for page_text in seen for found in TOKEN_LIKE.findall(page_text)}

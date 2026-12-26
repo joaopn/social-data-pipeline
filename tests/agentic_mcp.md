@@ -242,7 +242,7 @@ SELECT
   sum(score) AS total_score,
   min(score) AS min_score,
   max(score) AS max_score,
-  sum(CASE WHEN is_deleted THEN 1 ELSE 0 END) AS n_deleted,
+  sum(CASE WHEN NOT is_available THEN 1 ELSE 0 END) AS n_not_available,
   sum(CASE WHEN stickied THEN 1 ELSE 0 END) AS n_stickied,
   sum(lang_chars) AS sum_lang_chars
 FROM <schema_or_db>.comments

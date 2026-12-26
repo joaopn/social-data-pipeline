@@ -34,7 +34,7 @@ field_types:
   author: text
   body: text
   subreddit: text
-  is_deleted: boolean
+  is_available: boolean
   removal_type: text
   id10: bigint
   link_id: text
@@ -56,7 +56,7 @@ fields:
     - score
     - link_id
     - parent_id
-    - is_deleted
+    - is_available
     - removal_type
     - id10
   submissions:

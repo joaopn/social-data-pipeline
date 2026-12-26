@@ -80,7 +80,8 @@ Before it reads any file, parse checks the source's `platform.yaml` and refuses 
 
 - a type in `field_types` is not one of the seven forms in the table below;
 - a column it would write has no type: the data type's `mandatory_fields` plus its `fields`, each looked up by the last segment of a dotted name (`user.name` takes the type of `name`);
-- `file_format` is missing, or is not `csv` or `parquet`.
+- `file_format` is missing, or is not `csv` or `parquet`;
+- for the Reddit platform, `field_types` or a `fields` list still names `is_deleted`, which `is_available` replaced (see [Data parsed with is_deleted](reddit.md#data-parsed-with-is_deleted)).
 
 The run stops (with exit code 1; in watch mode it prints the error and tries again at the next check) with an error that names every problem and what to set, for example:
 

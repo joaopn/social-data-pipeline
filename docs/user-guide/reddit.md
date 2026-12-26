@@ -16,7 +16,7 @@ The Reddit platform (`PLATFORM=reddit`) is the default and the only built-in pla
 | `submissions` | `RS_YYYY-MM.*` | Reddit posts (submissions) |
 | `comments` | `RC_YYYY-MM.*` | Reddit comments |
 
-The parser adds Reddit-specific work on top of plain field extraction: it detects deleted and removed content and names the removal, reads the retrieval time from whichever field each era of dumps carries, splits the dump's `edited` field in two, marks advertising submissions, stores the advertising rating of each submission's subreddit, converts the base-36 ids to numbers, and applies four named conversions to values that some dumps hold in another form. Every other value is written as the dump gives it, and must be exactly of its column's type: a file with a value that does not fit is not written (see [Parsing](parsing.md#how-parse-checks-every-row)).
+The parser adds Reddit-specific work on top of plain field extraction: it works out whether each record was available when it was retrieved, names the removal of deleted and removed content, marks records that were removed at first and then restored, reads the retrieval time from whichever field each era of dumps carries, splits the dump's `edited` field in two, marks advertising submissions, stores the advertising rating of each submission's subreddit, converts the base-36 ids to numbers, and applies four named conversions to values that some dumps hold in another form. Every other value is written as the dump gives it, and must be exactly of its column's type: a file with a value that does not fit is not written (see [Parsing](parsing.md#how-parse-checks-every-row)).
 
 ## Where to put the dumps
 
@@ -62,7 +62,7 @@ A record without an `id` (missing, null or empty text) gives no row: it is count
 
 ## Fields
 
-The template extracts 34 fields for submissions and 21 for comments, after `dataset` and `id`, in this order within each data type:
+The template extracts 35 fields for submissions and 22 for comments, after `dataset` and `id`, in this order within each data type:
 
 | Group | Field | Type | Data types | How it is filled |
 |-------|-------|------|------------|------------------|
@@ -87,8 +87,9 @@ The template extracts 34 fields for submissions and 21 for comments, after `data
 | Status | `distinguished` | text | both | The dump's value |
 | Status | `locked`, `quarantine`, `over_18` | boolean | submissions | The dump's values |
 | Status | `spoiler` | boolean | submissions | The dump's value (see [Subreddit type, spoiler and post hint](#subreddit-type-spoiler-and-post-hint)) |
-| Status | `is_deleted` | boolean | both | Whether the record was deleted or removed (see [Deleted and removed content](#deleted-and-removed-content)) |
-| Status | `removal_type` | text | both | The name of the removal; empty when the record is not removed (see [Deleted and removed content](#deleted-and-removed-content)) |
+| Status | `is_available` | boolean | both | Whether the record was available at the stored retrieval time (see [Deleted and removed content](#deleted-and-removed-content)) |
+| Status | `removal_type` | text | both | The name of the removal seen at either retrieval, also one that was undone; empty when none was seen (see [Deleted and removed content](#deleted-and-removed-content)) |
+| Status | `was_initially_deleted` | boolean | both | Whether the dump marks the record as removed at the first retrieval and available again at the second; empty when it was not retrieved twice (see [Deleted and removed content](#deleted-and-removed-content)) |
 | Status | `is_ad` | boolean | submissions | Whether the submission is an advertisement (see [Edits and advertisements](#edits-and-advertisements)) |
 | Status | `is_edited` | boolean | both | Whether the record was edited (see [Edits and advertisements](#edits-and-advertisements)) |
 | Status | `edited_on` | integer | both | When it was edited, as a Unix time (see [Edits and advertisements](#edits-and-advertisements)) |
@@ -102,7 +103,7 @@ The template extracts 34 fields for submissions and 21 for comments, after `data
 
 The `field_types` section of `config/sources/reddit/platform.yaml` also types fields that are not in the default lists: `comment_karma` and `link_karma` (integer), `profile_over_18` and `active` (boolean), and the language columns that lingua adds, `lang` and `lang2` (`['varchar', 2]`), `lang_prob` and `lang2_prob` (float), `lang_chars` (integer). What each type accepts (an `integer` is a whole number within 32 bits, a `float` a 32-bit float) is under [How parse checks every row](parsing.md#how-parse-checks-every-row).
 
-**A field the dump does not have is stored empty.** When a record lacks a field, or holds null for it, the column is empty (NULL): a missing boolean such as `is_submitter` is not stored as false, a missing `subreddit` or `author` is not stored as empty text, and `removal_type` is empty for a record that is not removed. `subreddit` and `author` are lowercased only when they are text.
+**A field the dump does not have is stored empty.** When a record lacks a field, or holds null for it, the column is empty (NULL): a missing boolean such as `is_submitter` is not stored as false, a missing `subreddit` or `author` is not stored as empty text, and `removal_type` is empty for a record on which no removal was seen. `subreddit` and `author` are lowercased only when they are text.
 
 Edit the `fields` section in `config/sources/reddit/platform.yaml` to choose which fields are extracted, or run `python sdp.py source configure reddit` to reconfigure interactively (or **Reconfigure…** on the source's page in the [web UI](webui.md#reconfiguring-a-source-and-its-classifiers)). A field you add needs an entry in `field_types` too: parse refuses a source whose written columns are not all typed, before it reads any file.
 
@@ -227,7 +228,38 @@ In dumps from 2023-11 on, Arctic Shift retrieves each record a second time about
 
 ## Deleted and removed content
 
-`is_deleted` is true when the record was deleted or removed, false otherwise. `removal_type` names the removal, in the source's own words, lowercased; it is empty when the record is not removed.
+In the dumps from 2023-11 on, Arctic Shift retrieves records twice, the second time about 36 hours after the first, and merges the two into one record. A record can therefore be deleted or removed at the first retrieval and back at the second (a **restored** record), or the other way round. Three columns keep these cases apart:
+
+| Column | Question it answers | Empty when |
+|--------|---------------------|------------|
+| `is_available` | Was the record available at the stored retrieval time, `retrieved_utc`? | Never |
+| `removal_type` | Which removal was seen, at either retrieval? | No removal was seen |
+| `was_initially_deleted` | Does the dump mark the record as deleted or removed at the first retrieval and available again at the second? | The record was not retrieved a second time |
+
+### The cases side by side
+
+| Case | `is_available` | `was_initially_deleted` | `removal_type` |
+|------|----------------|-------------------------|----------------|
+| Never removed, retrieved twice | true | false | empty |
+| Never removed, retrieved once or from a dump older than 2023-11 | true | empty | empty |
+| Deleted or removed at the stored retrieval | false | false, or empty when retrieved once or from a dump older than 2023-11 | The removal's name |
+| Restored: removed at the first retrieval, available at the second | true | true | The name of the removal that was undone |
+| Marked as restored, but the text is still `[removed]` or `[deleted]` | false | true | The removal's name |
+| Restored, and marked as deleted again | false | true | The removal's name |
+
+### is_available
+
+`is_available` says whether the record was available at the stored retrieval time, which is the time in `retrieved_utc`. The first of these rules that applies decides:
+
+1. **Restored: true.** `_meta.was_initially_deleted` is true, `_meta.was_deleted_later` is not true, and the text (`body` or `selftext`) is not exactly `[removed]` or `[deleted]`. The mark says that the record came back, and the text says whether it is there: some records carry the mark while their text is still `[removed]`, and those go on to the next rule. The other fields that mark a removal are not read for this decision, because they hold what the first retrieval saw.
+2. **Marked as deleted or removed: false.** Any of the fields that give `removal_type` its name marks the record (see [removal_type](#removal_type)).
+3. **Everything else: true.** This includes a record with no mark at all. The dumps have no field that says "available", so true here means that nothing in the record says it was deleted or removed.
+
+For a record retrieved once, `is_available` is the state at that one retrieval. If the record was deleted later, the dump does not know it. This is not limited to the older dumps: in the 2026-11 comments dump, 24.5 % of the records have no `_meta` and so no second retrieval.
+
+### removal_type
+
+`removal_type` names the removal that was seen at either retrieval, in the source's own words, lowercased. On a restored record it names the removal that was undone, so a value in `removal_type` does not by itself mean that the record was not available: use `is_available` for that.
 
 | `removal_type` | What it means | Where it comes from |
 |----------------|---------------|---------------------|
@@ -244,9 +276,54 @@ In dumps from 2023-11 on, Arctic Shift retrieves each record a second time about
 | `copyright_takedown` | A copyright takedown | `_meta.removal_type` or `removed_by_category` |
 | `trademark_takedown` | A trademark takedown | `_meta.removal_type` or `removed_by_category` |
 | Any other text | The category as the source gives it, lowercased | `_meta.removal_type` or `removed_by_category` |
-| empty | Not removed | |
+| empty | No removal was seen | |
 
-The fields are read in a fixed order, and the first one that marks the record decides its name: `_meta.removal_type`, `_meta.was_deleted_later`, `removed_by_category`, `spam`, `removed`, `banned_by`, the text of `body` or `selftext`, then `author`. A record marked only by `_meta.was_deleted_later` takes its name from a later field when one marks it, else `deleted`. At every step a missing field, null and empty text say nothing; a value of another kind (a number in `removed_by_category`, for example) fails the file. The order and the eras of each field are in [Platforms](../architecture/platforms.md#is_deleted-and-removal_type-waterfall-algorithm).
+The fields are read in a fixed order, and the first one that marks the record decides its name: `_meta.removal_type`, `_meta.was_deleted_later`, `removed_by_category`, `spam`, `removed`, `banned_by`, the text of `body` or `selftext`, then `author`. A record marked only by `_meta.was_deleted_later` takes its name from a later field when one marks it, else `deleted`. At every step a missing field, null and empty text say nothing; a value of another kind (a number in `removed_by_category`, for example) fails the file. The order and the eras of each field are in [Platforms](../architecture/platforms.md#is_available-removal_type-and-was_initially_deleted-waterfall-algorithms).
+
+### was_initially_deleted
+
+The first of these rules that applies decides:
+
+1. `_meta.was_initially_deleted` is true: **true**.
+2. `_meta.was_initially_deleted` is false: **false**.
+3. The record has a second retrieval, that is, a `_meta.retrieved_2nd_on` that is not missing, null or 0 (the same reading as for [`retrieved_utc`](#retrieval-time)): **false**. The dumps write the mark only when it is true, so its absence on a record retrieved twice is an answer.
+4. Otherwise: **empty**.
+
+False and empty say different things. False means that the second retrieval looked at the record again and did not mark it as restored. Empty means that nobody looked again: the record was retrieved once, or its dump is older than 2023-11. In a query, `was_initially_deleted = false` leaves out the empty rows too.
+
+The column is the dump's mark and nothing more: it is also true on a record whose text is still `[removed]`, so it does not say that the text is there. `is_available` does take the text into account.
+
+A `_meta.was_initially_deleted` that is neither a boolean nor null fails the file.
+
+### What a record marked as restored holds
+
+Over the dumps of 2023-11 to 2026-11, 58,469,934 comments and 27,010,873 submissions carry `_meta.was_initially_deleted`. Most of them are available records, but not all their columns are comparable with those of other records:
+
+- **The text is restored on nearly all of them.** `body` or `selftext` then holds what the second retrieval found. On a few it is still `[removed]` (see the counts below), and `is_available` is false.
+- **`is_edited` is true when the text was restored.** The dump marks the restoration as a change of text (`_meta.is_edited`), so on these records `is_edited` does not say that the author edited anything. A few records whose text was not restored lack that mark, and their `is_edited` depends on the dump's `edited` alone.
+- **Only some fields are refreshed.** The second retrieval replaces the values of `archived`, `controversiality`, `downs`, `hide_score`, `locked`, `num_comments`, `num_crossposts`, `over_18`, `score`, `score_hidden`, `spoiler`, `stickied`, `ups` and `upvote_ratio`. Every other field, apart from the restored text, keeps the value of the first retrieval, taken while the record was removed. Among the stored columns, `author_flair_text` and `distinguished` are therefore almost always empty on restored comments.
+
+These figures come from the first 3,000,000 comments of the 2026-10 dump:
+
+| | Restored comments (15,597) | Other comments retrieved twice (2,981,380) |
+|---|---|---|
+| `is_edited` is true | All | 4.6 % |
+| `author_flair_text` has a value | 0.1 % | 16.3 % |
+| `distinguished` has a value | 0.2 % | 3.4 % |
+
+All 15,597 have a second retrieval time, a `body` that is not `[deleted]` or `[removed]` and an `author` that is not `[deleted]`. Of these, 196 are also marked as deleted later, so their `is_available` is false although their text is there; the other 15,401 are available.
+
+The whole 2026-10 comments dump also holds records with the mark and no restored text. 766,776 comments carry the mark. On 2,700 of them that are not marked as deleted later, the `body` is still `[removed]`; all of these have `_meta.removal_type` `removed by reddit` (stored as `reddit`) and the dump's `removal_reason` `legal`, and the first was created on 2026-10-06. 892 more have the `body` `[removed]` and are also marked as deleted later. `is_available` is false on all of these. 2,684 of the 766,776 have no `_meta.is_edited`, and the `body` of each of those is `[removed]`.
+
+No restored submission was examined: what this section says about submissions rests on Arctic Shift's description of the merge.
+
+To leave restored records out of an analysis of flairs, distinguished comments or edits, drop the rows where `was_initially_deleted` is true and keep both the false and the empty ones.
+
+### Data parsed with is_deleted
+
+Earlier versions stored `is_deleted` instead of `is_available`. It was true when the record was seen deleted or removed at either of the two retrievals. `is_available` is its opposite on every record except those marked as restored, not marked as deleted again, and with a text that is not `[removed]` or `[deleted]`: those had `is_deleted` true and have `is_available` true. `removal_type` named the removal seen at either retrieval then, and still does.
+
+The column has a new name because it says something else, and `is_deleted` is no longer written. Parse refuses a source whose `platform.yaml` still names `is_deleted` in `field_types` or in a `fields` list, before it reads or decompresses any file. To update the file, run `python sdp.py source add reddit` and answer yes to "Reconfigure?", which writes it again from the template, or edit it: put `is_available` in place of `is_deleted` in `field_types` and in both `fields` lists.
 
 ## Database indexes
 

@@ -683,12 +683,12 @@ fields:
     - created_utc
     - id10
     - score
-    # ... 34 fields total ...
+    # ... 35 fields total ...
   comments:
     - retrieved_utc
     - created_utc
     - link_id
-    # ... 21 fields total ...
+    # ... 22 fields total ...
 ```
 
 ### Custom platforms: `config/sources/<name>/platform.yaml`

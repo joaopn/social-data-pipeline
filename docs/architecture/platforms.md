@@ -43,7 +43,7 @@ The parse profile delegates to a platform-specific parser based on the `PLATFORM
 
 | Platform | Parser | What it does |
 |----------|--------|--------------|
-| `reddit` (default) | `social_data_pipeline/platforms/reddit/parser.py` | Deletion detection and removal names, base-36 id conversion, retrieval-time format compatibility, the split of `edited`, the advertising mark, the subreddit's advertising rating, four named conversions, lowercased `author` and `subreddit` (below) |
+| `reddit` (default) | `social_data_pipeline/platforms/reddit/parser.py` | Availability at the stored retrieval time, removal names, the mark of restored records, base-36 id conversion, retrieval-time format compatibility, the split of `edited`, the advertising mark, the subreddit's advertising rating, four named conversions, lowercased `author` and `subreddit` (below) |
 | `custom/<name>` | `social_data_pipeline/platforms/custom/parser.py` | JSON, CSV and Parquet parsing with configurable field extraction, the row type check for JSON input and a strict cast for CSV and Parquet input; Parquet input is used for Hugging Face datasets |
 
 | | Reddit | Custom | Hugging Face |
@@ -52,7 +52,7 @@ The parse profile delegates to a platform-specific parser based on the `PLATFORM
 | Parser | `platforms/reddit/parser.py` | `platforms/custom/parser.py` | The custom parser with `input_format: parquet` |
 | Input | NDJSON dumps `RS_YYYY-MM.*` and `RC_YYYY-MM.*` in `submissions/` and `comments/` | NDJSON, CSV or Parquet, names matching the patterns set at setup | Parquet files fetched by `python sdp.py source download` |
 | `dataset` column | The month from the file name (`RC_2024-01` gives `2024-01`) | The file's name without extension | The file's name without extension |
-| Computed fields | `is_deleted`, `removal_type`, `id10`, `is_edited`, `edited_on`, `is_ad`, `subreddit_ad_status`; `retrieved_utc` from older or newer field names | None | None |
+| Computed fields | `is_available`, `removal_type`, `was_initially_deleted`, `id10`, `is_edited`, `edited_on`, `is_ad`, `subreddit_ad_status`; `retrieved_utc` from older or newer field names | None | None |
 | File patterns | From the template | Built from a glob you type at setup | Generated from the dataset's configs |
 
 Every output starts with the `dataset` column (Reddit puts `id` right after it), followed by the fields configured for that data type.
@@ -86,9 +86,11 @@ The database column is nullable because pre-2010 dumps genuinely lack retrieval 
 
 Reddit ids are base-36 (digits 0-9 and letters a-z). The `id10` field holds the base-10 equivalent as a `bigint`, for applications that need numeric ids or sorting. It is computed only when `id10` is listed in the platform config `fields`, and only from an id made of digits and lowercase letters: any other id is refused by the rule and fails the file, and so does a value beyond 64 bits. `id` itself is `text` and stored whole, whatever its length.
 
-### is_deleted and removal_type (waterfall algorithm)
+### is_available, removal_type and was_initially_deleted (waterfall algorithms)
 
-The parser detects deleted and removed content with a waterfall: it checks several data sources in priority order, and the first match wins. At each level a missing key, null and (for text fields) empty text count as absent; a value of another kind is refused and fails the file. A record that is not removed gets `is_deleted` false and an empty `removal_type`.
+From 2023-11 on, the dumps merge two retrievals of a record, the second about 36 hours after the first, and most fields keep the value of the first. A mark of removal can therefore describe a removal that was undone by the second retrieval. The parser keeps the two questions apart, which removal was seen and whether the record was available at the stored retrieval time, and answers each with a waterfall: it checks several data sources in priority order, and the first match wins. At each level a missing key, null and (for text fields) empty text count as absent; a value of another kind is refused and fails the file.
+
+**The removal** (`determine_removal_status`) runs once per record. It gives `removal_type`, and whether any level matched is an input of `is_available`. A record that matches no level gets an empty `removal_type`.
 
 | Priority | Source field | Era | `removal_type` |
 |----------|--------------|-----|----------------|
@@ -101,7 +103,26 @@ The parser detects deleted and removed content with a waterfall: it checks sever
 | 7 | `body` or `selftext` | All | Exactly `[removed]`: `removed`; exactly `[deleted]`: `deleted` |
 | 8 | `author` | All | Exactly `[deleted]`: `deleted` |
 
-The names stored are the source's own words: `deleted`, `author`, `moderator`, `reddit`, `anti_evil_ops`, `admin`, `automod_filtered`, `community_ops`, `content_takedown`, `copyright_takedown`, `trademark_takedown` and `removed`, plus any other category of levels 1 and 3 as it comes, lowercased. No category is folded into another, and none is guessed.
+The names stored are the source's own words: `deleted`, `author`, `moderator`, `reddit`, `anti_evil_ops`, `admin`, `automod_filtered`, `community_ops`, `content_takedown`, `copyright_takedown`, `trademark_takedown` and `removed`, plus any other category of levels 1 and 3 as it comes, lowercased. No category is folded into another, and none is guessed. On a restored record the name is that of the removal that was undone.
+
+**The availability** (`determine_availability`) gives `is_available`, whether the record was available at the time stored in `retrieved_utc`. It is never empty:
+
+| Priority | Condition | `is_available` |
+|----------|-----------|----------------|
+| 1 | `_meta.was_initially_deleted` is true, `_meta.was_deleted_later` is not true, and the text (`body` or `selftext`) is not exactly `[removed]` or `[deleted]`: the record was restored and not deleted again. The mark says that the record came back, the text says whether it is there; a marked record whose text is still `[removed]` or `[deleted]` goes on to level 2. The other fields that the removal levels read do not count here, because they hold the first retrieval | true |
+| 2 | Any level of the removal waterfall matches | false |
+| 3 | Anything else, a record with no mark at all included | true |
+
+**The mark of restored records** (`determine_was_initially_deleted`) gives `was_initially_deleted`, the dump's mark whatever the text holds, computed only when it is listed in the data type's `fields`:
+
+| Priority | Condition | `was_initially_deleted` |
+|----------|-----------|-------------------------|
+| 1 | `_meta.was_initially_deleted` is true | true |
+| 2 | `_meta.was_initially_deleted` is false | false |
+| 3 | The record has a second retrieval, read as for `retrieved_utc`: `_meta.retrieved_2nd_on` is present, not null and not 0. The dumps write the mark only as true, so its absence here means that the second retrieval did not set it | false |
+| 4 | Anything else: nobody looked at the record a second time | Empty |
+
+The parser does not write `is_deleted`, the column that `is_available` replaced. A `platform.yaml` that still names it in `field_types` or in any `fields` list is refused (`refuse_is_deleted`), because the column would be empty in every row. The parse orchestrator checks this before it looks for files, so before any decompression, and `parse_to_csv` and `parse_files_parallel` check it again for every other caller. What the columns hold on each kind of record is on [Reddit dumps](../user-guide/reddit.md#deleted-and-removed-content).
 
 ### Named conversions
 

@@ -85,8 +85,9 @@ field_types:
   link_karma: integer
   profile_over_18: boolean
   active: boolean
-  is_deleted: boolean
+  is_available: boolean
   removal_type: text
+  was_initially_deleted: boolean
   is_edited: boolean
   edited_on: integer
   is_ad: boolean
@@ -135,8 +136,9 @@ fields:
     - quarantine
     - over_18
     - spoiler
-    - is_deleted
+    - is_available
     - removal_type
+    - was_initially_deleted
     - is_ad
     - is_edited
     - edited_on
@@ -163,8 +165,9 @@ fields:
     - stickied
     - gilded
     - distinguished
-    - is_deleted
+    - is_available
     - removal_type
+    - was_initially_deleted
     - is_edited
     - edited_on
     - author

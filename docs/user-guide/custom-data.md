@@ -202,7 +202,7 @@ PostgreSQL and StarRocks get the configured field subset through parse. MongoDB 
 
 | Limitation | Detail |
 |------------|--------|
-| No computed fields | Unlike Reddit's `id10`, `is_deleted` and `removal_type` |
+| No computed fields | Unlike Reddit's `id10`, `is_available` and `removal_type` |
 | No automatic file detection | File patterns must be configured: glob patterns are converted to regex during setup, and generated automatically for HF sources |
 | CSV needs headers | The header must be the first row; headerless CSV is not supported |
 | Nested access is NDJSON only | Dot-notation and array indexing work only for NDJSON input; CSV and Parquet fields are flat column names |

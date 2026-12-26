@@ -124,8 +124,9 @@ field_types:
   link_karma: integer
   profile_over_18: boolean
   active: boolean
-  is_deleted: boolean
+  is_available: boolean
   removal_type: text
+  was_initially_deleted: boolean
   is_edited: boolean
   edited_on: integer
   is_ad: boolean
@@ -168,8 +169,9 @@ field_types:
 #   - retrieved_utc: the first present of _meta.retrieved_2nd_on (0 counts as absent), retrieved_utc, retrieved_on; null when none is present
 #
 # Special fields with automatic handling:
-#   - is_deleted: computed via waterfall algorithm (see platforms/reddit/parser.py)
-#   - removal_type: the removal's name (deleted, removed, moderator, reddit, automod_filtered, etc.); null when not removed
+#   - is_available: whether the record was available at retrieved_utc: true when _meta.was_initially_deleted is true, _meta.was_deleted_later is not and the text (body or selftext) is not exactly [removed] or [deleted]; else false when the record is marked deleted or removed; else true (see platforms/reddit/parser.py)
+#   - removal_type: the name of the removal seen at either of the dump's two fetches (deleted, removed, moderator, reddit, automod_filtered, etc.), also one that was undone; null when none was seen
+#   - was_initially_deleted: the dump's mark, whatever the text holds: true when _meta.was_initially_deleted is true (removed at the first fetch, available again at the second); false when it is false or absent on a record fetched twice; null when the record was not fetched twice
 #   - id10: Reddit ID converted from base 36 to base 10 (bigint)
 #   - is_edited: true when edited is true or a time, or _meta.is_edited is true; false when edited is false; null otherwise
 #   - edited_on: the time of edited when it is a time in whole seconds; null otherwise (a time with a fraction fails the file)
@@ -202,8 +204,9 @@ fields:
     - quarantine
     - over_18
     - spoiler
-    - is_deleted
+    - is_available
     - removal_type
+    - was_initially_deleted
     - is_ad
     - is_edited
     - edited_on
@@ -235,8 +238,9 @@ fields:
     - stickied
     - gilded
     - distinguished
-    - is_deleted
+    - is_available
     - removal_type
+    - was_initially_deleted
     - is_edited
     - edited_on
   # author

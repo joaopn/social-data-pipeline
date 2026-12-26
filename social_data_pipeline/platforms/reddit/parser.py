@@ -160,9 +160,18 @@ def _flag_is_set(field: str, value) -> bool:
 _META_REMOVAL_ALIASES = {'removed by reddit': 'reddit'}
 
 
+def _text_marker(data: Dict) -> Optional[str]:
+    """'[removed]' when body (comments) or selftext (submissions) is exactly that, else '[deleted]' when one of them is exactly that, else None. Raises WrongKind for a body or selftext that is not a text or null."""
+    texts = (_text_or_absent('body', data.get('body')), _text_or_absent('selftext', data.get('selftext')))
+    for marker in ('[removed]', '[deleted]'):
+        if marker in texts:
+            return marker
+    return None
+
+
 def determine_removal_status(data: Dict) -> Tuple[bool, Optional[str]]:
     """
-    Determine whether a record is deleted or removed, and the name of that removal.
+    Determine whether a record was seen deleted or removed at either of the dump's two fetches, and the name of that removal.
 
     A waterfall: the levels are read in order and the first match wins. At each level a missing key, null and (for text fields) empty text count as absent; a value of another kind raises WrongKind naming the field and the value.
 
@@ -179,7 +188,7 @@ def determine_removal_status(data: Dict) -> Tuple[bool, Optional[str]]:
     Names stored: 'deleted', 'author', 'moderator', 'reddit', 'anti_evil_ops', 'admin', 'automod_filtered', 'community_ops', 'content_takedown', 'copyright_takedown', 'trademark_takedown' and 'removed', or any other text from levels 1 and 3 as it comes, lowercased.
 
     Returns:
-        (is_deleted, removal name), the name None for a record that is not removed.
+        (is_removed, removal name). is_removed is True when any level matches, also on a record that was removed at the first fetch and available again at the second (determine_availability tells those apart); the name is None when no level matches.
     """
     meta = _get_meta(data)
 
@@ -224,13 +233,10 @@ def determine_removal_status(data: Dict) -> Tuple[bool, Optional[str]]:
             return True, 'moderator'
 
     # Level 7: text markers (body for comments, selftext for submissions)
-    body = _text_or_absent('body', data.get('body'))
-    selftext = _text_or_absent('selftext', data.get('selftext'))
-
-    if body == '[removed]' or selftext == '[removed]':
+    marker = _text_marker(data)
+    if marker == '[removed]':
         return True, 'removed'
-
-    if body == '[deleted]' or selftext == '[deleted]':
+    if marker == '[deleted]':
         return True, 'deleted'
 
     # Level 8: author
@@ -244,20 +250,59 @@ def determine_removal_status(data: Dict) -> Tuple[bool, Optional[str]]:
     return False, None
 
 
+def determine_availability(data: Dict, is_removed: bool) -> bool:
+    """
+    Whether the record was available at its stored retrieval time (determine_retrieved_utc), first match wins.
+
+    Levels:
+        1. _meta.was_initially_deleted is True, _meta.was_deleted_later is not, and the text (body or selftext) is not exactly '[removed]' or '[deleted]' (_text_marker): True. The mark says that the record came back at the second fetch, the text says whether it is there: some records with the mark still hold '[removed]', and they go on to level 2. The other fields that the removal waterfall reads hold the first fetch, so they do not decide here.
+        2. is_removed, the first value of determine_removal_status for the same record: False.
+        3. Otherwise True, also for a record that carries no mark at all.
+
+    Null and False count as absent for both _meta marks. Raises WrongKind for a _meta.was_initially_deleted that is not a boolean or null, and, on a record whose _meta.was_initially_deleted is True, for such a _meta.was_deleted_later or a body or selftext that is not a text or null.
+    """
+    meta = _get_meta(data)
+    if meta is not None and _flag_is_set('_meta.was_initially_deleted', meta.get('was_initially_deleted')):
+        if not _flag_is_set('_meta.was_deleted_later', meta.get('was_deleted_later')) and _text_marker(data) is None:
+            return True
+    return not is_removed
+
+
+def _second_retrieval(data: Dict, counter: Optional[Counter] = None):
+    """The time of the record's second retrieval, _meta.retrieved_2nd_on, or None when it has none: no _meta, or the key missing, null or 0. A 0 is counted under 'retrieved_2nd_on_zero' in counter when one is given."""
+    meta = _get_meta(data)
+    second = meta.get('retrieved_2nd_on') if meta is not None else None
+    if _is_plain_int(second) and second == 0:
+        if counter is not None:
+            counter['retrieved_2nd_on_zero'] += 1
+        return None
+    return second
+
+
+def determine_was_initially_deleted(data: Dict) -> Optional[bool]:
+    """
+    Whether the dump marks the record as deleted or removed at the first of its two fetches and available again at the second (the mark only: determine_availability also reads the text), first match wins: _meta.was_initially_deleted as it comes when it is True or False; False when the record has a second retrieval (_second_retrieval), because the dumps write the mark only as true; otherwise None, because nobody looked at the record again.
+
+    Raises WrongKind for a _meta.was_initially_deleted that is not a boolean or null.
+    """
+    meta = _get_meta(data)
+    mark = meta.get('was_initially_deleted') if meta is not None else None
+    if mark is not None:
+        return _flag_is_set('_meta.was_initially_deleted', mark)
+    if _second_retrieval(data) is not None:
+        return False
+    return None
+
+
 def determine_retrieved_utc(data: Dict, counter: Optional[Counter] = None):
     """
     The record's retrieval time: _meta.retrieved_2nd_on, then retrieved_utc, then retrieved_on, else None; the first present one wins.
 
     A missing key and null count as absent at every level. A _meta.retrieved_2nd_on of 0 counts as absent too, and is counted under 'retrieved_2nd_on_zero' in counter when one is given.
     """
-    meta = _get_meta(data)
-    if meta is not None:
-        second = meta.get('retrieved_2nd_on')
-        if _is_plain_int(second) and second == 0:
-            if counter is not None:
-                counter['retrieved_2nd_on_zero'] += 1
-        elif second is not None:
-            return second
+    second = _second_retrieval(data, counter)
+    if second is not None:
+        return second
     for key in ('retrieved_utc', 'retrieved_on'):
         value = data.get(key)
         if value is not None:
@@ -330,6 +375,19 @@ def determine_ad_status(data: Dict) -> Optional[str]:
     return None
 
 
+def refuse_is_deleted(platform_config: Dict) -> None:
+    """Raise ConfigurationError when the platform config still names is_deleted, in field_types or in the fields of any data type: the parser no longer computes it, so the column would be empty in every row."""
+    named_in = [platform_config.get('field_types')]
+    fields = platform_config.get('fields')
+    if fields:
+        named_in.extend(fields.values())
+    if any(names and 'is_deleted' in names for names in named_in):
+        raise ConfigurationError(
+            "The column is_deleted was replaced by is_available, which has the opposite sense: true when the record was available at the stored retrieval time. "
+            "Update the source's platform.yaml: run 'python sdp.py source add reddit' and answer yes to \"Reconfigure?\", or edit the file and put is_available in place of is_deleted in field_types and fields."
+        )
+
+
 def get_all_columns(data_type: str, fields_to_extract: List[str]) -> List[str]:
     """
     Get the full column list for CSV header.
@@ -348,7 +406,8 @@ def transform_json(data: Dict, dataset: str, fields_to_extract: List[str], file_
     Values are not cast: each one is the source's value, or the result of one of the rules below, and RowTypeCheck decides whether it fits its column. A named rule that meets a value of a kind it does not accept raises WrongKind.
 
     - retrieved_utc comes from determine_retrieved_utc; a _meta.retrieved_2nd_on of 0 is counted in counter when one is given
-    - is_deleted and removal_type come from the removal waterfall (determine_removal_status)
+    - removal_type comes from the removal waterfall (determine_removal_status) and is_available from determine_availability, which uses that waterfall's result
+    - was_initially_deleted comes from determine_was_initially_deleted, only when requested
     - is_edited and edited_on come from determine_edited, is_ad from determine_is_ad, each only when requested
     - subreddit_ad_status comes from determine_ad_status, only when requested
     - the extracted fields named in NAMED_CONVERSIONS go through their conversion
@@ -356,14 +415,14 @@ def transform_json(data: Dict, dataset: str, fields_to_extract: List[str], file_
     """
     data['retrieved_utc'] = determine_retrieved_utc(data, counter)
 
-    # Determine deletion status and removal type
-    is_deleted, removal_type = determine_removal_status(data)
-
-    # Add deletion status to data
-    data['is_deleted'] = is_deleted
+    is_removed, removal_type = determine_removal_status(data)
+    data['is_available'] = determine_availability(data, is_removed)
     data['removal_type'] = removal_type
 
-    # is_edited, edited_on, is_ad and subreddit_ad_status only when requested in field list
+    # was_initially_deleted, is_edited, edited_on, is_ad and subreddit_ad_status only when requested in field list
+    if 'was_initially_deleted' in fields_to_extract:
+        data['was_initially_deleted'] = determine_was_initially_deleted(data)
+
     if 'is_edited' in fields_to_extract or 'edited_on' in fields_to_extract:
         is_edited, edited_on = determine_edited(data)
         if 'is_edited' in fields_to_extract:
@@ -559,8 +618,10 @@ def parse_to_csv(
         Path to the output file
 
     Raises:
-        ConfigurationError: If config is missing required keys
+        ConfigurationError: If config is missing required keys or still names is_deleted
     """
+    refuse_is_deleted(platform_config)
+
     output_dir = Path(output_dir)
     if use_type_subdir:
         output_dir = output_dir / data_type
@@ -646,7 +707,12 @@ def parse_files_parallel(
 
     Returns:
         List of tuples (output_path, data_type) in the same order as input
+
+    Raises:
+        ConfigurationError: If the config still names is_deleted
     """
+    refuse_is_deleted(platform_config)
+
     if not files:
         return []
 

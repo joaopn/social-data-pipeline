@@ -9,12 +9,14 @@ from collections import Counter
 import pytest
 import yaml
 
+from social_data_pipeline.core.config import ConfigurationError
 from social_data_pipeline.core.parser import RowTypeError, WrongKind
 from social_data_pipeline.platforms.reddit.parser import (
     base36_to_int,
     determine_removal_status,
     get_all_columns,
     transform_json,
+    parse_files_parallel,
     parse_to_csv,
     process_single_file,
 )
@@ -331,7 +333,7 @@ class TestTransformJson:
         # id10 = base36_to_int("1a") = 46
         assert result[2] == 46
 
-    def test_is_deleted_and_removal_type(self):
+    def test_is_available_and_removal_type(self):
         data = {
             "id": "abc",
             "author": "user",
@@ -339,9 +341,9 @@ class TestTransformJson:
             "retrieved_utc": 1000,
             "spam": True,
         }
-        result = transform_json(data, "2024-01", ["is_deleted", "removal_type"])
-        # [dataset, id, is_deleted, removal_type] — spam=True -> (True, 'reddit').
-        assert result[2] is True
+        result = transform_json(data, "2024-01", ["is_available", "removal_type"])
+        # [dataset, id, is_available, removal_type] — spam=True -> (False, 'reddit').
+        assert result[2] is False
         assert result[3] == "reddit"
 
 
@@ -455,6 +457,56 @@ class TestEditedAdAndCrosspost:
     @pytest.mark.parametrize("record, expected", [({"crosspost_parent": "t3_abc"}, "t3_abc"), ({}, None)])
     def test_crosspost_parent_passes_through(self, record, expected):
         assert transform_json({"id": "abc", **record}, "2024-01", ["crosspost_parent"])[2] == expected
+
+
+class TestAvailability:
+    """Bug classes: a restored record stored as not available because a field of the first fetch still names its removal, a record deleted again, or marked as restored with its text still a marker, stored as available, "nobody looked again" stored as false, a replaced column written empty in every row."""
+
+    @pytest.mark.parametrize("record, expected", [
+        ({"_meta": {"was_initially_deleted": True, "removal_type": "moderator"}, "removed_by_category": "reddit"}, [True, "moderator"]),
+        ({"_meta": {"was_initially_deleted": True}, "removed_by_category": "reddit"}, [True, "reddit"]),
+        ({"_meta": {"was_initially_deleted": True, "was_deleted_later": True, "removal_type": "deleted"}}, [False, "deleted"]),
+        ({"_meta": {"was_initially_deleted": True, "removal_type": "removed by reddit"}, "body": "[removed]"}, [False, "reddit"]),
+        ({"_meta": {"was_initially_deleted": True}, "selftext": "[deleted]"}, [False, "deleted"]),
+        ({"_meta": {"was_deleted_later": True}}, [False, "deleted"]),
+        ({"_meta": {"was_initially_deleted": False}, "removed_by_category": "moderator"}, [False, "moderator"]),
+        ({"_meta": {"retrieved_2nd_on": 22222}}, [True, None]),
+        ({}, [True, None]),
+    ], ids=["restored", "restored_named_by_a_later_level", "restored_and_deleted_again", "restored_but_body_removed", "restored_but_selftext_deleted", "deleted_later", "removed", "fetched_twice", "no_mark"])
+    def test_is_available_levels(self, record, expected):
+        assert transform_json({"id": "abc", **record}, "2024-01", ["is_available", "removal_type"])[2:] == expected
+
+    @pytest.mark.parametrize("record, expected", [
+        ({"_meta": {"was_initially_deleted": True, "retrieved_2nd_on": 22222}}, True),
+        ({"_meta": {"was_initially_deleted": False}}, False),
+        ({"_meta": {"was_initially_deleted": None, "retrieved_2nd_on": 22222}}, False),
+        ({"_meta": {"retrieved_2nd_on": 22222}}, False),
+        ({"_meta": {"retrieved_2nd_on": 0}}, None),
+        ({"_meta": {"retrieved_2nd_on": None}}, None),
+        ({"retrieved_utc": 11111}, None),
+    ], ids=["true", "false", "null_fetched_twice", "missing_fetched_twice", "second_retrieval_0", "second_retrieval_null", "no_meta"])
+    def test_was_initially_deleted_levels(self, record, expected):
+        asked, not_asked = {"id": "abc", **record}, {"id": "abc", **record}
+        assert transform_json(asked, "2024-01", ["was_initially_deleted"])[2] is expected
+        transform_json(not_asked, "2024-01", ["is_available"])
+        assert "was_initially_deleted" not in not_asked
+
+    @pytest.mark.parametrize("value", [1, "true"])
+    def test_was_initially_deleted_of_another_kind_is_refused(self, value):
+        with pytest.raises(WrongKind, match="_meta.was_initially_deleted"):
+            transform_json({"id": "abc", "_meta": {"was_initially_deleted": value}}, "2024-01", ["was_initially_deleted"])
+
+    @pytest.mark.parametrize("named_in", [
+        {"fields": {"comments": ["is_deleted"], "submissions": ["score"]}},
+        {"fields": {"comments": ["score"], "submissions": ["is_deleted"]}},
+        {"field_types": {"score": "integer", "is_deleted": "boolean"}},
+    ], ids=["fields", "fields_of_the_other_type", "field_types"])
+    def test_config_that_names_is_deleted_is_refused(self, named_in, tmp_path):
+        config = {"file_format": "csv", "field_types": {"score": "integer"}, "fields": {"comments": ["score"]}, **named_in}
+        with pytest.raises(ConfigurationError, match="is_available"):
+            parse_to_csv(str(tmp_path / "RC_2024-01"), str(tmp_path / "out"), "comments", config)
+        with pytest.raises(ConfigurationError, match="is_available"):
+            parse_files_parallel([(str(tmp_path / "RC_2024-01"), "comments")], str(tmp_path / "out"), config, workers=1)
 
 
 # ============================================================================

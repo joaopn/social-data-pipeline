@@ -294,6 +294,8 @@ def run_pipeline(config_dir: str = "/app/config"):
 
     # Refuse a config whose written columns cannot be typed before any file is touched
     validate_platform_types(platform_config, data_types, SOURCE)
+    if PLATFORM == 'reddit':
+        parser.refuse_is_deleted(platform_config)
 
     # Get file patterns from platform config
     file_patterns = platform_config.get('file_patterns', {})

@@ -17,7 +17,9 @@
   <span class="tag">{{ platform_title }}</span>
   <span class="muted">{{ status.data_types | join(" · ") or "no data types" }}</span>
   {%- endif %}
-  {%- if stats.size or stats.dumps is not none %}
+  {%- if stats.size_failure %}
+  <span class="muted sfacts" title="{{ stats.size_failure }}">size not read</span>
+  {%- elif stats.size or stats.dumps is not none %}
   <span class="ink2 sfacts">{% if stats.size %}<span title="{{ stats.size.title }}">{{ stats.size.text }}</span>{% endif %}{% if stats.size and stats.dumps is not none %} · {% endif %}{% if stats.dumps is not none %}{{ stats.dumps }} dump file{{ "s" if stats.dumps != 1 }}{% endif %}</span>
   {%- endif %}
   {%- if stats.running %}<span class="st run"><i></i>{{ stats.running }} running</span>{% endif %}

@@ -224,7 +224,8 @@ def service_rows(status, checks):
 
 
 def _first_ending(answers):
-    return next((value for kind, value in answers.values() if kind == "error" and session_ends(value)), None)
+    """The first error of a page's answers that ends the session, or None. A source's size (`size`) has a short time limit of its own, so for it only the broker's word does (`kept.code_ends`)."""
+    return next((value for key, (kind, value) in answers.items() if kind == "error" and (kept.code_ends if key == "size" else session_ends)(value)), None)
 
 
 def install(api, ctx, queue_hooks):
@@ -284,7 +285,7 @@ def install(api, ctx, queue_hooks):
     # ── sources ──
 
     def source_plan(chosen):
-        """The reads of a Sources page: the list, then for the source `chosen(list answer)` names (None: none) the runs (before the source's figures: they say which kept ones are out of date), its state, finished files, its settings, its folders' files (in the Overview's time limit: a huge tree costs a missing count, never a slow page), the GPU workers (the `ml` form's "Run on") and its error logs, stopping once the session has ended."""
+        """The reads of a Sources page: the list, then for the source `chosen(list answer)` names (None: none) the runs (before the source's figures: they say which kept ones are out of date), its state, finished files, its settings, its folders' files (in the Overview's time limit: a huge tree costs a missing size and count, never a slow page or the session), the GPU workers (the `ml` form's "Run on") and its error logs, stopping once the session has ended."""
 
         def plan(ask):
             answers = {"list": ask("source.list", {})}
@@ -296,7 +297,7 @@ def install(api, ctx, queue_hooks):
             answers["name"] = ("ok", name)
             for key, verb, fields, timeout in (("runs", "run.list", {}, None), ("status", "source.status", {"name": name}, None), ("progress", "source.progress", {"name": name}, None), ("settings", "source.settings", {"name": name}, None), ("size", "source.size", {"name": name}, overview.LIVE_SECONDS), ("workers", "worker.list", {"ping": False}, None)):
                 answers[key] = ask(verb, fields, timeout)
-                if answers[key][0] == "error" and session_ends(answers[key][1]):
+                if _first_ending({key: answers[key]}) is not None:
                     return answers
             for profile in _error_log_profiles(answers["status"]):
                 answers["errors:" + profile] = ask("source.error_logs", {"name": name, "profile": profile})
@@ -854,9 +855,12 @@ def _has_failed_loads(status_answer):
 
 
 def source_stats(name, status, size_answer, alive):
-    """The figures and states of a source's head row: `size` (`overview.size_figure` of its `source.size` answer, or None), `dumps` (the files in its dumps folder, or None), `running` (the profiles of its runs alive, joined, or None) and `failed` (`failed_loads`, or None)."""
+    """The figures and states of a source's head row: `size` (`overview.size_figure` of its `source.size` answer, or None), `dumps` (the files in its dumps folder, or None), `size_failure` (why that read failed, in words, or None), `running` (the profiles of its runs alive, joined, or None) and `failed` (`failed_loads`, or None)."""
     running = sorted({row["profile"] for row in alive["rows"] if row["source"] == name})
-    return {"size": _size_text(size_answer), "dumps": _dumps_files(size_answer), "running": ", ".join(running) or None, "failed": failed_loads(status) if status["ok"] and status["found"] else None}
+    error = size_answer[1] if size_answer and size_answer[0] == "error" else None
+    # The sentence of a read without a reply speaks of a closed connection: here the time ran out.
+    failure = None if error is None else "No answer came in time." if getattr(error, "reason", None) == "no_reply" else words.sentence(error)
+    return {"size": _size_text(size_answer), "dumps": _dumps_files(size_answer), "size_failure": failure, "running": ", ".join(running) or None, "failed": failed_loads(status) if status["ok"] and status["found"] else None}
 
 
 def files_matrix(progress):

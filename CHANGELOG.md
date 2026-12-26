@@ -48,6 +48,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `lang_chars` is written as a 32-bit integer, the width its declared type `integer` has in the databases.
 - Web UI: the page of a run that ended with another exit code than 0 says "failed · exit N", as the Runs table does; it said "finished".
+- Web UI: a source whose size takes longer than 5 seconds to read no longer ends the login when its page is opened; the page says "size not read".
 
 ### Upgrade notes
 

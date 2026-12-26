@@ -21,7 +21,7 @@ PROGRESS_SECONDS = 60
 
 
 def code_ends(error):
-    """Whether the broker said that the session has ended: the rule of the parts a page asks once it has loaded, which show a read without a reply in its row or line, where a page ends the session on it (`calls.session_ends`)."""
+    """Whether the broker said that the session has ended: the rule of the parts a page asks once it has loaded and of a page's read with a time limit of its own (a source's size), which show a read without a reply in its place, where a page's other reads end the session on it (`calls.session_ends`)."""
     return getattr(error, "code", None) in SESSION_ENDING_CODES
 
 
@@ -100,7 +100,7 @@ class Kept:
 
 
 class Reader:
-    """One request's way to ask: called as `ask(verb, fields=None, *limit)`, the function it wraps, and answering as it does. `fresh` asks every kept verb again; `ends(error)` says whether an error ends the session where this request reads: such an answer is neither kept nor taken from the store. `times` are the times of the kept verbs' answers it gave."""
+    """One request's way to ask: called as `ask(verb, fields=None, *limit)`, the function it wraps, and answering as it does. `fresh` asks every kept verb again; `ends(error)` says whether an error ends the session where this request reads (`code_ends` for a call with a time limit of its own): such an answer is neither kept nor taken from the store. `times` are the times of the kept verbs' answers it gave."""
 
     def __init__(self, kept, ask, *, fresh=False, ends=session_ends):
         self._kept, self._ask, self._fresh, self._ends = kept, ask, fresh, ends
@@ -113,20 +113,22 @@ class Reader:
             if verb == "run.list":
                 self._kept.see_runs(answer)
             return answer
+        ends = code_ends if any(limit) else self._ends
         key = (verb, *sorted(fields.items()))
         found, changes = self._kept.find(key)
-        if found is not None and not self._fresh and not self._is_ending(found[0]):
+        if found is not None and not self._fresh and not _is_ending(found[0], ends):
             self.times.append(found[1])
             return found[0]
         at = time.time()
         answer = self._ask(verb, fields, *limit)
         self.times.append(at)
-        if not self._is_ending(answer) and not (answer[0] == "error" and getattr(answer[1], "code", None) == "busy"):
+        if not _is_ending(answer, ends) and not (answer[0] == "error" and getattr(answer[1], "code", None) == "busy"):
             self._kept.keep(key, answer, at, changes)
         return answer
 
-    def _is_ending(self, answer):
-        return answer[0] == "error" and self._ends(answer[1])
+
+def _is_ending(answer, ends):
+    return answer[0] == "error" and ends(answer[1])
 
 
 def _seconds(value):

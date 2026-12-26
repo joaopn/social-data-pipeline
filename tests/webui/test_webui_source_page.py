@@ -11,6 +11,7 @@ pytest.importorskip("starlette.testclient")
 
 from webui_helpers import ORIGIN, a_run, a_worker, confirm, form_token, log_in, pending_path, run_list, source_progress, source_settings, source_size, source_status, worker_list
 
+from social_data_pipeline.control import client as broker_client
 from social_data_pipeline.webui import graph
 
 EVERY_PROFILE = ["parse", "lingua", "ml", "postgres_ingest", "postgres_ml", "mongo_ingest", "sr_ingest", "sr_ml"]
@@ -97,6 +98,16 @@ def test_the_panel_opens_on_the_step_that_needs_attention(client, broker):
     assert shown() == ["mongo_ingest"], "the first that is not done"
     loaded = 3
     assert shown() == [] and "Click a step for its details and to run it." in client.get("/sources/demo").text
+
+
+def test_a_size_read_without_a_reply_leaves_the_page_and_the_session(client, broker):
+    """Bug class: the size's own short time limit counted as the end of the session, so a source with many files logs the operator out."""
+    broker.answers["source.size"] = broker_client.BrokerUnreachable(broker_client.NO_REPLY)
+    for _ in range(2):
+        page = client.get("/sources/reddit")
+        assert page.status_code == 200 and "size not read" in page.text
+    assert broker.verbs_called().count("source.size") == 1
+    assert client.get("/runs").status_code == 200
 
 
 @pytest.mark.parametrize("prefers_lingua", [True, False])

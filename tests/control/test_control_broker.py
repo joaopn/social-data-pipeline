@@ -1078,6 +1078,29 @@ class TestChildren:
         wait_for("the child and its grandchild to be gone", lambda: not alive(note["pid"]) and not alive(note["grandchild"]))
         assert not rig.done(note["pid"])
 
+    def test_a_read_whose_client_left_is_ended_and_gives_its_place_back(self, rig):
+        """Bug class: a read nobody waits for any more running on to its time limit and keeping its place, so that a few abandoned page views make every other read busy."""
+        rig.start(read_children_max=1)
+        rig.behave("db.verify", grandchild=True, wait_for=str(rig.out / "never"), wait_seconds=30)
+        session = rig.login()
+        document = json.dumps({"op": "call", "token": session.token, "verb": "db.verify", "fields": {}})
+        connection = raw_exchange(rig.socket_path, frame(document), read=False)
+        note = wait_for("the child", lambda: rig.calls("db.verify"))[0]
+        connection.close()
+
+        wait_for("the child and its grandchild to be gone", lambda: not alive(note["pid"]) and not alive(note["grandchild"]), seconds=5)
+        assert not rig.done(note["pid"])
+
+        def answered():
+            # The place is given back a moment after the processes are gone.
+            try:
+                return session.call("source.list")
+            except client.BrokerError as error:
+                assert error.code == "busy"
+                return None
+
+        assert wait_for("the next read to be answered", answered, seconds=5)["data"]["verb"] == "source.list"
+
     def test_more_read_children_than_allowed_is_busy(self, rig):
         """Bug class: no bound on read children, so that a client that sends many reads starts as many processes as it likes."""
         rig.start(read_children_max=2)

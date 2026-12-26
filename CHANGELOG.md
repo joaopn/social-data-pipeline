@@ -49,6 +49,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `lang_chars` is written as a 32-bit integer, the width its declared type `integer` has in the databases.
 - Web UI: the page of a run that ended with another exit code than 0 says "failed · exit N", as the Runs table does; it said "finished".
 - Web UI: a source whose size takes longer than 5 seconds to read no longer ends the login when its page is opened; the page says "size not read".
+- Broker: a read whose client stopped waiting is ended at once and gives its place back; it ran on for up to 60 seconds, so a few page views of a slow source ended in "busy". Restart the broker (`python sdp.py broker stop`, `python sdp.py broker start`) to pick it up.
 
 ### Upgrade notes
 

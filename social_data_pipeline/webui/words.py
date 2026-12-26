@@ -44,6 +44,7 @@ CODE_SENTENCES = {
     "broker_folder_not_usable": "The broker's folder is gone or cannot be used, so it takes no action that changes something.",
     "busy": "The broker is busy with another request of this kind: try again in a moment.",
     "timeout": "The command took longer than a read may take and was ended.",
+    "client_gone": "The page stopped waiting, so the read was ended.",
     "failed": "The command failed.",
     "start_failed": "The command could not be started.",
     # No reply at all, when the reason is not known.

@@ -6,9 +6,9 @@ Files: `<root>/.sdp/socket/broker.sock` (folder 0700), and `<root>/.sdp/broker/`
 
 One connection carries one request and one reply (`framing`). A reply is `{"ok": true, "result": ...}` or `{"ok": false, "error": {"code": ..., "message": <constant text>, "field": <name, when one field is at fault>}}`; a `failed` error also has `exit_code` and `errors` (the end of the command's standard error, overwritten like everything else that leaves). No reply holds a value of the request, a password or a traceback; the token is in the reply of `login` only. Every result that leaves passes `redact.redact_data` with the database passwords the sessions hold or held, the secret variables of the broker's environment and the secrets of the request; a result that cannot be overwritten in full is answered `too_large`, never sent as it is.
 
-Every verb other than `run.start` (started through `control.runs.start_run`), a task of `control.tasks.TASKS` (started through `control.runs.start_task`, with the write lock shared as for `run.start` and every secret of its fields kept for redaction of its log), `audit.list` (read from the audit log here) and `run.logs` of a recorded run whose output is in its log file (read here, so that a secret cut by the end of a piece is still overwritten) runs in a process of its own, `control.child`, started in the deployment folder in a session of its own, with the request on standard input and an environment of the allowed names only. A read child's standard output and standard error are pipes, read by two threads, each bounded; a read verb has at most 8 such processes at a time and 60 seconds. A state-changing child writes its standard output and standard error to its two files in `calls/`, not to the broker, so that it runs to its end even when the broker crashed; the broker reads the last 256 KiB of each when it ends. A state-changing verb other than `run.start` and `run.cancel` runs one at a time under `write.lock`, without a time limit, and to its end even when the client has gone.
+Every verb other than `run.start` (started through `control.runs.start_run`), a task of `control.tasks.TASKS` (started through `control.runs.start_task`, with the write lock shared as for `run.start` and every secret of its fields kept for redaction of its log), `audit.list` (read from the audit log here) and `run.logs` of a recorded run whose output is in its log file (read here, so that a secret cut by the end of a piece is still overwritten) runs in a process of its own, `control.child`, started in the deployment folder in a session of its own, with the request on standard input and an environment of the allowed names only. A read child's standard output and standard error are pipes, read by two threads, each bounded; a read verb has at most 8 such processes at a time and 60 seconds, and its process is ended when the client closes its connection. A state-changing child writes its standard output and standard error to its two files in `calls/`, not to the broker, so that it runs to its end even when the broker crashed; the broker reads the last 256 KiB of each when it ends. A state-changing verb other than `run.start` and `run.cancel` runs one at a time under `write.lock`, without a time limit, and to its end even when the client has gone.
 
-What is not bounded or not done, on purpose: the output files of a state-changing action have no size limit (the CLI's actions print little); a process that an action leaves behind after the action ended (outside the group the broker ends on a timeout or a forced stop) is not ended by the broker; whether a group is the operator's private one (see `check_deployment`) is best effort where accounts come from a directory service that is not enumerated.
+What is not bounded or not done, on purpose: the output files of a state-changing action have no size limit (the CLI's actions print little); a process that an action leaves behind after the action ended (outside the group the broker ends on a timeout, a client that left or a forced stop) is not ended by the broker; whether a group is the operator's private one (see `check_deployment`) is best effort where accounts come from a directory service that is not enumerated.
 
 Linux only: `SO_PEERCRED`, `flock`, process groups, `pidfd_open` and `eventfd`.
 """
@@ -119,6 +119,7 @@ MESSAGES = {
     "audit_not_writable": "the audit log cannot be written, so no state-changing call is accepted",
     "busy": "the broker is busy with another call of this kind: try again later",
     "timeout": "the command took longer than a read may take and was ended",
+    "client_gone": "the client closed its connection before the command ended, and the command was ended",
     "too_large": "the answer is too large to send",
     "failed": "the command failed",
     "start_failed": "the command could not be started",
@@ -477,8 +478,8 @@ class _Child:
         self._signal_group(signal.SIGKILL)
         self._wait_exit(limits.kill_grace_seconds)
 
-    def run(self, seconds):
-        """Start the child, feed it the request, wait until it ends (at most `seconds`; None: no limit) or is asked to end, and collect it. Returns (outcome, exit code): `exited`, `timeout`, `too_large` or `forced`. Raises OSError when the child could not be started, and whatever else fails on the way (a thread that cannot be started); in every case the child's group is ended, every descriptor is closed and the child is collected before this returns or raises."""
+    def run(self, seconds, connection=None):
+        """Start the child, feed it the request, wait until it ends (at most `seconds`; None: no limit), is asked to end or, with `connection` (the client's), the client has closed that connection, and collect it. Returns (outcome, exit code): `exited`, `timeout`, `client_gone`, `too_large` or `forced`. Raises OSError when the child could not be started, and whatever else fails on the way (a thread that cannot be started); in every case the child's group is ended, every descriptor is closed and the child is collected before this returns or raises."""
         limits = self.broker.limits
         # The descriptors this call still has to close: each pipe end is handed to the child or to the thread that uses it, and is then no longer this call's.
         open_here = []
@@ -513,6 +514,9 @@ class _Child:
             poller = select.poll()
             poller.register(self.pidfd, select.POLLIN)
             poller.register(wake, select.POLLIN)
+            if connection is not None:
+                # No event is asked for, so only POLLHUP and POLLERR, which are always reported, wake the poll: bytes the client still sends do not.
+                poller.register(connection, 0)
             clock = self.broker.clock
             deadline = None if seconds is None else clock() + seconds
             outcome = "exited"
@@ -528,6 +532,10 @@ class _Child:
                         outcome = self.reason
                         self._end_group()
                         break
+                if connection is not None and connection.fileno() in ready:
+                    outcome = "client_gone"
+                    self._end_group()
+                    break
                 if deadline is not None and clock() >= deadline:
                     outcome = "timeout"
                     self._end_group()
@@ -957,7 +965,7 @@ class Broker:
             self.audit.count_unauthenticated()
             return _error("bad_request")
         try:
-            return self._answer(request)
+            return self._answer(request, connection)
         except _Refusal as refusal:
             return refusal.reply
 
@@ -973,7 +981,7 @@ class Broker:
             connection.settimeout(self.limits.send_seconds)
             connection.sendall(frame)
         except OSError as error:
-            # The client is gone, or does not read: the call itself has run as it would have.
+            # The client is gone, or does not read: a call that changes something has run as it would have.
             self.log(f"a reply could not be sent ({type(error).__name__})")
 
     # ── the password file and the session ───────────────────────────────────
@@ -1016,7 +1024,7 @@ class Broker:
 
     # ── requests ────────────────────────────────────────────────────────────
 
-    def _answer(self, request):
+    def _answer(self, request, connection):
         op = request.get("op")
         if not isinstance(op, str) or op not in OPS:
             self.audit.count_unauthenticated()
@@ -1061,7 +1069,7 @@ class Broker:
             self._step_up(token, info, request["step_up"], password_file)
             self.audit.password_checked(info.number)
             return _ok({})
-        return self._call(token, info, request, password_file)
+        return self._call(token, info, request, password_file, connection)
 
     def _login(self, candidate, channel):
         try:
@@ -1113,7 +1121,7 @@ class Broker:
         self.audit.call_refused(number, verb_name, code, field)
         return _Refusal(code, message, field, **extra)
 
-    def _call(self, token, info, request, password_file):
+    def _call(self, token, info, request, password_file, connection):
         verb_name, fields = request["verb"], request["fields"]
         number = info.number
         try:
@@ -1159,7 +1167,7 @@ class Broker:
         context = {"number": number, "verb": verb, "validated": validated, "plain": plain, "db_password_from": db_password_from, "secrets": request_secrets, "redacted": False}
         if verb.cls == "read":
             self.audit.count_read(number)
-            result = self._read_verb(context)
+            result = self._read_verb(context, connection)
         else:
             result = self._state_changing_verb(context)
         # A piece of a log read from its file is overwritten as a stretch of the whole log already; a second pass would take its first byte for the start of a line.
@@ -1213,7 +1221,7 @@ class Broker:
 
     # ── read verbs ──────────────────────────────────────────────────────────
 
-    def _read_verb(self, context):
+    def _read_verb(self, context, connection):
         verb = context["verb"]
         if verb.name == "audit.list":
             limit = context["validated"].get("limit", AUDIT_LIST_DEFAULT_LIMIT)
@@ -1231,7 +1239,7 @@ class Broker:
         if not self._read_children.acquire(blocking=False):
             return _error("busy")
         try:
-            return self._getter_reply(*self._run_child(context, seconds=self.limits.read_seconds, keep_whole_stdout=True))
+            return self._getter_reply(*self._run_child(context, seconds=self.limits.read_seconds, keep_whole_stdout=True, connection=connection))
         finally:
             self._read_children.release()
 
@@ -1280,7 +1288,7 @@ class Broker:
         return _ok({"data": {"id": run_id, "kind": entry["kind"], "state": state, "text": text, "next_offset": next_offset, "complete": final}})
 
     def _getter_reply(self, outcome, exit_code, child):
-        if outcome in ("timeout", "too_large"):
+        if outcome in ("timeout", "client_gone", "too_large"):
             return _error(outcome)
         if outcome == "exited" and exit_code == 0:
             try:
@@ -1449,8 +1457,8 @@ class Broker:
                     with contextlib.suppress(FileNotFoundError):
                         os.unlink(name + suffix, dir_fd=calls_fd)
 
-    def _run_child(self, context, *, seconds, keep_whole_stdout, pass_fds=(), output_files=None):
-        """Run the generic child for the call: (outcome, exit code, the child). Its output goes into pipes, or with `output_files` (two descriptors) into those files. Raises _Refusal `start_failed` when it could not be started."""
+    def _run_child(self, context, *, seconds, keep_whole_stdout, pass_fds=(), output_files=None, connection=None):
+        """Run the generic child for the call: (outcome, exit code, the child). Its output goes into pipes, or with `output_files` (two descriptors) into those files. With `connection`, which only a read passes, the child is ended when the client closes it. Raises _Refusal `start_failed` when it could not be started."""
         request = json.dumps({"verb": context["verb"].name, "fields": context["plain"]}).encode("utf-8")
         child = _Child(self, self.child_argv, request, pass_fds=pass_fds, keep_whole_stdout=keep_whole_stdout, output_files=output_files)
         with self._state_lock:
@@ -1459,7 +1467,7 @@ class Broker:
                 child.end_soon("forced")
         try:
             try:
-                outcome, exit_code = child.run(seconds)
+                outcome, exit_code = child.run(seconds, connection)
             except OSError as error:
                 self.log(f"a child could not be started ({errno.errorcode.get(error.errno, type(error).__name__)})")
                 raise _Refusal("start_failed") from None

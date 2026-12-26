@@ -51,7 +51,7 @@ Every action is a verb of the registry (`social_data_pipeline/control/verbs.py`)
 
 ### How an action runs
 
-Each action runs in a process of its own, started in the deployment folder with the request on its standard input and an environment cut down to a short list of names. A read action has at most 60 seconds and 8 run at a time; an action that changes something runs to its end even when the client has gone.
+Each action runs in a process of its own, started in the deployment folder with the request on its standard input and an environment cut down to a short list of names. A read action has at most 60 seconds and 8 run at a time, and is ended when its client has gone; an action that changes something runs to its end even when the client has gone.
 
 A long action that is not a pipeline profile runs as a **task**: a recorded run of kind `task`, under the same supervisor as a pipeline run, with the verb and a label in its record instead of a profile and its secrets passed on standard input only. Only the verbs on the allow-list of `social_data_pipeline/control/tasks.py` run this way, one live task per key. `runs list` and the web UI show a task by its label; a cancel ends the action's process group and says what it does not undo; a task whose supervisor is gone reads `lost` without Docker being asked.
 

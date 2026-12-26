@@ -1,4 +1,4 @@
-{#- The sources' rows of the left column (`column.rows`, `management.source_rows`), the open page's marked (`column.source_name`), and the request for their figures and the number of runs alive. `column.rows` none: the list could not be read. -#}
+{#- The sources' rows of the left column (`column.rows`, `management.source_rows`), the open page's marked (`column.source_name`), and the request for their figures and the number of runs alive (`?stamp=1` on a page whose head has a stamp). `column.rows` none: the list could not be read. -#}
 {% import "_side_macros.html" as side %}
 {%- if not column.rows %}
 <p class="muted small">{{ "The sources could not be read." if column.rows is none else "No source is configured." }}</p>
@@ -12,5 +12,5 @@
 {%- endif %}
 {%- endfor %}
 {%- if column.rows is not none %}
-<span hx-get="/sources/_rail" hx-trigger="load" hx-swap="outerHTML" hidden></span>
+<span hx-get="/sources/_rail{% if stamp is defined %}?stamp=1{% endif %}" hx-trigger="load" hx-swap="outerHTML" hidden></span>
 {%- endif %}

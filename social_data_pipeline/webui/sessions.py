@@ -1,6 +1,6 @@
 """The browser sessions of the web UI, kept in this process's memory only.
 
-A login that the broker accepted gets a new random id (32 bytes, url-safe), which goes to the browser in the session cookie; the broker's token stays here, under the SHA-256 of that id, and leaves the process only towards the broker. Each session also has a form token, one for its whole life: a request that changes something must carry it, and it is compared in constant time. Each session also holds `work`, what `new_work()` made for it (the web UI gives it a `work.SessionWork`: its pending actions, outcomes and output views), which is forgotten with the session. It also holds `kept`, what `new_kept()` made for it (the web UI gives it a `kept.Kept`: the Management window's figures). At most 64 sessions are kept; a login beyond that forgets the oldest. Nothing here is written to a file, and no repr shows an id, a token or the work. Standard library only.
+A login that the broker accepted gets a new random id (32 bytes, url-safe), which goes to the browser in the session cookie; the broker's token stays here, under the SHA-256 of that id, and leaves the process only towards the broker. Each session also has a form token, one for its whole life: a request that changes something must carry it, and it is compared in constant time. Each session also holds `work`, what `new_work()` made for it (the web UI gives it a `work.SessionWork`: its pending actions, outcomes and output views), which is forgotten with the session. It also holds `kept`, what `new_kept()` gave it (the web UI gives every session its one `kept.Kept`: the Management window's figures, which a later login draws from too). At most 64 sessions are kept; a login beyond that forgets the oldest. Nothing here is written to a file, and no repr shows an id, a token or the work. Standard library only.
 """
 
 import hashlib
@@ -25,7 +25,7 @@ def _key(session_id):
 
 @dataclass
 class WebSession:
-    """One session: the broker's token, its form token, when it began (on the clock of `WebSessions`), its work, its number at the broker (from the login's reply; None when the reply had none), which names the session to the scheduler as `web-<number>`, what the Chat window keeps for the login (the chat last opened, the read of "Data in reach", its last install of Claude Code) and the figures the Management window keeps for it."""
+    """One session: the broker's token, its form token, when it began (on the clock of `WebSessions`), its work, its number at the broker (from the login's reply; None when the reply had none), which names the session to the scheduler as `web-<number>`, what the Chat window keeps for the login (the chat last opened, the read of "Data in reach", its last install of Claude Code) and the figures the Management window keeps, the same store in every session."""
 
     token: str = field(repr=False)
     form_token: str = field(repr=False)
@@ -36,7 +36,7 @@ class WebSession:
     last_chat: str | None = None
     # The login's kept read of the Chat window's "Data in reach": (the model `reach.read_reach` returned, the clock's time of the read), or None.
     reach: tuple | None = field(default=None, repr=False)
-    # The login's kept answers of the Management window's reads (`kept.Kept`).
+    # The kept answers of the Management window's reads (`kept.Kept`), one store for every login.
     kept: object = field(default=None, repr=False)
     # The login's last install of Claude Code started from the web UI (`claude_install.Install`, also when it follows another login's install that ran), or None.
     claude_install: object = field(default=None, repr=False)

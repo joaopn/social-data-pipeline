@@ -1,8 +1,8 @@
 """The Management pages besides the Overview, the way an action travels from a form to its outcome, and the output view of a run; `install(api, context)` adds their routes to the application of `app.create_app`.
 
-Pages, each read in one worker of the pages' bound, each block failing on its own; the Sources and Services pages and their parts are drawn from the login's kept figures (`kept`: read again on `?fresh=1`, after an action and after a run's end):
+Pages, each read in one worker of the pages' bound, each block failing on its own; the Sources and Services pages and their parts are drawn from the kept figures (`kept`, one set for every login: read again on `?fresh=1`, after an action that changes them and after a run's end):
 
-- `GET /sources` and `GET /sources/<name>` (a plain name, else not found): one source (of `source.list`), the one named or the first with a plain name: its ingestion state (`source.status`), the finished files per stage (`source.progress`), the runs (`run.list`, for the stages that run now), the error logs (`source.error_logs`, once per profile of the source among `postgres_ingest`, `postgres_ml`, `mongo_ingest`; one too large to send is answered with the terminal command to use instead), its settings (`source.settings`, from which `graph` builds its execution graph) and the files of its folders (`source.size`, with the Overview's short time limit: its size and its dumps folder's file count), shown as a head row (its figures and states, `source_stats`, and a menu: Reconfigure…, Edit the graph…, Add classifiers…, Create indexes…, Remove the source…) and four tabs (`?tab=`: Pipeline, Files & loads, Errors, Configuration; `pipeline`, the old name of the first, is the graph; every tab is rendered, the others hidden, so each read still fails in one place only). Pipeline: the graph's steps with their states drawn from those reads (`graph_model`), and beside it the panel of one step (`chosen_step`: the one of `?step=`, else one of the profile `?run=` names, else the first that needs attention): its details, and its one button, Run with the profile's inputs folded (`run_form`), Follow the run while it runs, or Download for the files of a Hugging Face source not downloaded. Files & loads: `files_matrix` and `loads_rows`. `GET /sources/_rail`: the sizes and dots of the sources in the window's left column (`column`, drawn with every page of the window from what the login keeps) and the number of runs alive, read after the page has loaded (`read_rail`).
+- `GET /sources` and `GET /sources/<name>` (a plain name, else not found): one source (of `source.list`), the one named or the first with a plain name: its ingestion state (`source.status`), the finished files per stage (`source.progress`), the runs (`run.list`, for the stages that run now), the error logs (`source.error_logs`, once per profile of the source among `postgres_ingest`, `postgres_ml`, `mongo_ingest`; one too large to send is answered with the terminal command to use instead), its settings (`source.settings`, from which `graph` builds its execution graph) and the files of its folders (`source.size`, with the Overview's short time limit: its size and its dumps folder's file count), shown as a head row (its figures and states, `source_stats`, and a menu: Reconfigure…, Edit the graph…, Add classifiers…, Create indexes…, Remove the source…) and four tabs (`?tab=`: Pipeline, Files & loads, Errors, Configuration; `pipeline`, the old name of the first, is the graph; every tab is rendered, the others hidden, so each read still fails in one place only). Pipeline: the graph's steps with their states drawn from those reads (`graph_model`), and beside it the panel of one step (`chosen_step`: the one of `?step=`, else one of the profile `?run=` names, else the first that needs attention): its details, and its one button, Run with the profile's inputs folded (`run_form`), Follow the run while it runs, or Download for the files of a Hugging Face source not downloaded. Files & loads: `files_matrix` and `loads_rows`. `GET /sources/_rail`: the sizes and dots of the sources in the window's left column (`column`, drawn with every page of the window from what is kept) and the number of runs alive, read after the page has loaded (`read_rail`).
 - `GET /services`: the databases, set up or not, with their state (`db.status`) and the setup check's result (`db.verify`), the MCP servers and the query scheduler, and the GPU workers (`worker.list` without a ping, so nothing waits), one row each (`service_rows`) with the actions that apply to it; the inputs of an action (a start's admin password, a worker's fields, the session's database admin password) in side panels. A worker's row says "checking…" until `GET /workers/state` (a part asked once the page has loaded, on a bound of its own) pings the workers and answers each one's state: responding, with its SDP version, GPU image and the run in hand (a link when `run.list` lists it as a recorded run), or not responding and why; the row's Check asks the same address with `?name=<worker>`, which pings that worker alone, past the kept figures, and redraws its row. The outcome of `worker.add` shows the one line to run on the GPU machine with Copy, and Done back to this page. `GET /databases`, `GET /databases/<database>` (one of the three, else not found) and `GET /workers`, the pages it replaced, lead to it. The `ml` form of a source's page offers "Run on" its workers (`run.start`'s `worker`), and while a recorded run of `ml` on a worker is alive the source's classifier steps carry the worker's name.
 - `GET /runs`: `run.list` (`runs_rows`). `GET /runs/<run id>` (either form of a run id, else not found; `?offset=` where a view starts): the run's facts, a cancel form while it is alive, and the output view.
 - `GET /system`: four tabs (`?tab=`, only the open one read and drawn): Health (whether each part of the deployment runs, `health_rows`, and in the head one sentence of it and the figures' age), Activity (the newest 200 lines of the audit log), Config files (`config_editor`) and Permissions (the table of actions by class).
@@ -48,6 +48,8 @@ def _title(action, then):
     """The title of a pending action or an outcome: a restart's own, else the table entry's."""
     return RESTART_TITLE if action.name == "db.stop" and then else action.title
 RUN_PAGE_LIST_LIMIT = 1000
+# The actions that leave the kept figures as they are: a run's end marks its source's out of date (`kept.Kept.see_runs`).
+RUN_ACTIONS = frozenset({"run.start", "run.cancel"})
 # The time limit of the state part of the Services page's GPU workers (`GET /workers/state`): above the 10 s that `worker.list` waits for a worker that does not answer its ping.
 WORKER_STATE_SECONDS = 20
 AUDIT_LINES = 200
@@ -258,7 +260,7 @@ def install(api, ctx, queue_hooks):
         return plan
 
     async def page(request, active, title, template, plan, build, keeps=None):
-        """A page read with `plan` in a worker of the pages' bound and drawn by `build`, once the broker, asked first, still knows the session (`queue.broker_session_error`): the page's figures and the left column's can all be kept ones. `keeps`: it is drawn from the login's kept figures (`kept`), its head says how old they are, and `?fresh=1` reads again the page's own ("own") or, the store emptied, all of them ("all")."""
+        """A page read with `plan` in a worker of the pages' bound and drawn by `build`, once the broker, asked first, still knows the session (`queue.broker_session_error`): the page's figures and the left column's can all be kept ones. `keeps`: it is drawn from the kept figures (`kept`), its head says how old they are, and `?fresh=1` reads again the page's own ("own") or, every one marked out of date, all of them ("all")."""
         session_id, session = ctx.current(request)
         if session is None:
             return ctx.to_login(request, clear_cookie=bool(session_id))
@@ -270,7 +272,7 @@ def install(api, ctx, queue_hooks):
             if error is not None and session_ends(error):
                 return {"session": ("error", error)}
             if fresh and keeps == "all":
-                session.kept.empty()
+                session.kept.outdate()
             return plan(ask)
 
         answers = await ctx.pages.run(read)
@@ -280,7 +282,7 @@ def install(api, ctx, queue_hooks):
         if ending is not None:
             ctx.sessions.forget(session_id)
             return ctx.to_login(request, why(ending), clear_cookie=True)
-        return ctx.frame(template, active, session, title=title, **({"stamp": kept.stamp(request, ask.times)} if keeps else {}), **build(session, answers))
+        return ctx.frame(template, active, session, title=title, **({"stamp": kept.stamp(request, ask)} if keeps else {}), **build(session, answers))
 
     # ── sources ──
 
@@ -349,7 +351,7 @@ def install(api, ctx, queue_hooks):
     # Before `/sources/<name>`: `_rail` is no plain name, so it is never a source's page.
     @api.get("/sources/_rail")
     async def sources_rail(request: Request):
-        """The left column's figures, a part every Management page asks once it has loaded (`read_rail`): per source its size and its dot, and the number of runs alive, out of band. `?rows=1`: the page had no rows to draw, so the part is the rows themselves (`open`: the source whose page it is), without the figures of each, which they ask for next. Its own bound; a full bound answers 204, which leaves the column as it is, or the rows' line that they could not be read."""
+        """The left column's figures, a part every Management page asks once it has loaded (`read_rail`): per source its size and its dot, and the number of runs alive, out of band. `?rows=1`: the page had no rows to draw, so the part is the rows themselves (`open`: the source whose page it is), without the figures of each, which they ask for next. `?stamp=1`: the page's head has a stamp, which then says so when reading a figure again failed. Its own bound; a full bound answers 204, which leaves the column as it is, or the rows' line that they could not be read."""
         session_id, session = ctx.current(request)
         if session is None:
             return ctx.to_login(request, clear_cookie=bool(session_id))
@@ -364,7 +366,7 @@ def install(api, ctx, queue_hooks):
         if isinstance(made, overview.LiveSessionEnded):
             ctx.sessions.forget(session_id)
             return ctx.to_login(request, why(made.error), clear_cookie=True)
-        return ctx.render("_source_rail.html", whole=whole, column={**made, "source_name": request.query_params.get("open")})
+        return ctx.render("_source_rail.html", whole=whole, column={**made, "source_name": request.query_params.get("open")}, refresh_failed=ask.failed and request.query_params.get("stamp") == "1")
 
     @api.get("/sources")
     async def sources_page(request: Request):
@@ -421,9 +423,9 @@ def install(api, ctx, queue_hooks):
 
     @api.get("/workers/state")
     async def workers_state(request: Request):
-        """The state part of the Services page's GPU workers, asked once the page has loaded: the broker asked first whether it still knows the session, then `worker.list` with a ping (up to 10 s for a worker that does not answer) and, when a worker has a run in hand, `run.list` (a run in hand is a link only when it is a recorded run of this deployment), each with WORKER_STATE_SECONDS. Each row's state and details are sent out of band; a failure is the part's one line and every row says it was not checked. A full bound answers 204.
+        """The state part of the Services page's GPU workers, asked once the page has loaded: the broker asked first whether it still knows the session, then `worker.list` with a ping (up to 10 s for a worker that does not answer) and, when a worker has a run in hand, `run.list` (a run in hand is a link only when it is a recorded run of this deployment), each with WORKER_STATE_SECONDS. Each row's state and details are sent out of band; a failure is the part's one line and every row says it was not checked; when an older answer stands in for a failed one, the page's stamp says so. A full bound answers 204.
 
-        With `?name=<worker>` (the row's Check) only that worker is pinged: the broker is asked directly, the answer is not kept, and the kept answer for all the workers is dropped, so that the next view pings them again. Only that worker's row is redrawn; a failure, a full bound included, is said in it."""
+        With `?name=<worker>` (the row's Check) only that worker is pinged: the broker is asked directly, the answer is not kept, and the kept answer for all the workers is marked out of date, so that the next view pings them again. Only that worker's row is redrawn; a failure, a full bound included, is said in it."""
         session_id, session = ctx.current(request)
         if session is None:
             return ctx.to_login(request, clear_cookie=bool(session_id))
@@ -443,7 +445,7 @@ def install(api, ctx, queue_hooks):
                 answers = {"workers": ask("worker.list", {"ping": True})}
             else:
                 answers = {"workers": ask_broker("worker.list", {"ping": True, "name": name})}
-                session.kept.drop(("worker.list", ("ping", True)))
+                session.kept.outdate(("worker.list", ("ping", True)))
             if answers["workers"][0] == "error":
                 return {"error": answers["workers"][1]}
             workers = pages.build(answers, {"workers": pages.workers_block})["workers"]
@@ -472,7 +474,7 @@ def install(api, ctx, queue_hooks):
         if name is not None:
             # The row's key, as `pages.workers_block` makes it: a failure is said in this row alone.
             made["key"] = name.encode("utf-8", "replace").hex()
-        return ctx.render("_worker_state.html", state=made)
+        return ctx.render("_worker_state.html", state=made, refresh_failed=ask.failed)
 
     # ── runs ──
 
@@ -551,14 +553,15 @@ def install(api, ctx, queue_hooks):
 
     @api.get("/system")
     async def system_page(request: Request):
-        """The open tab, which alone is read, so that no other tab waits for the reads of Health. On Health the workers are pinged only on Refresh; otherwise their state is the last one the login keeps. The scheduler and the chat's sandbox are asked as the top bar asks them (`status.read`), once the broker has confirmed the session."""
+        """The open tab, which alone is read, so that no other tab waits for the reads of Health. On Health the workers are pinged only on Refresh; otherwise their state is the last one kept, and not checked once that answer is out of date (the Services page pings them again). The scheduler and the chat's sandbox are asked as the top bar asks them (`status.read`), once the broker has confirmed the session."""
         tab = request.query_params.get("tab")
         tab = tab if tab in dict(SYSTEM_TABS) else SYSTEM_TABS[0][0]
         chosen = request.query_params.get("file")
         _, session = ctx.current(request)
 
         def health_plan(ask):
-            ping = kept.wants_fresh(request) or session.kept.find(("worker.list", ("ping", True)))[0] is not None
+            pinged = session.kept.find(("worker.list", ("ping", True)))[0]
+            ping = kept.wants_fresh(request) or (pinged is not None and not pinged.outdated)
             answers = plan_of(("hello", "hello", {}), ("runs", "run.list", {}), ("databases", "db.status", {}), ("verify", "db.verify", {}), ("workers", "worker.list", {"ping": ping}))(ask)
             if _first_ending(answers) is not None:
                 return answers
@@ -659,14 +662,17 @@ def install(api, ctx, queue_hooks):
 
         def run():
             try:
-                def ask(call):
-                    # The figures are emptied before the outcome is written, so that the page after it reads them again.
-                    return figures.empty_after(lambda: call_broker(lambda: ctx.broker(token=token, timeout=None), call))
+                def ask(verb, call):
+                    def made():
+                        return call_broker(lambda: ctx.broker(token=token, timeout=None), call)
+
+                    # The figures are marked out of date before the outcome is written, so that the page after it reads them again.
+                    return made() if verb in RUN_ACTIONS else figures.outdate_after(made)
 
                 if then:
                     run_chain(ask, outcome, chain, step_up, limits.outcome_text_bytes)
                     return
-                kind, value = ask(lambda made: actions.call(made, name, fields, step_up))
+                kind, value = ask(name, lambda made: actions.call(made, name, fields, step_up))
                 outcome.finish(kind, value, limits.outcome_text_bytes)
                 if kind == "ok" and name == "session.set_db_password":
                     work.db_password_kept = True
@@ -728,7 +734,6 @@ def install(api, ctx, queue_hooks):
         try:
             if queue_action:
                 queue_hooks.start(session, taken, password if step_up else None, outcome)
-                session.kept.empty()
             else:
                 start_action(session, taken.action, taken.fields, password if step_up else None, outcome, then=taken.then)
         except Exception as error:
@@ -794,17 +799,17 @@ def install(api, ctx, queue_hooks):
 
 
 def run_chain(ask, outcome, chain, password, text_max_bytes):
-    """Run an action and the steps that follow it (`chain`: [action, fields] lists, the action first) through `ask(call)` (`calls.call_broker` with a client), writing `outcome`: the action's answer with `finish`, each step's with `finish_step`. With a management password, when a step-up step follows an action that is not step-up itself (a restart: db.stop, then db.start), the password is checked first (`session.check_password`) so that nothing runs with a wrong one; when the action is step-up, its own call checks it before it does anything. A step-up step gets the password, the others none. Each step runs only when the one before ended with exit code 0 (or started its run); a step's fields are let go once its request was sent. Ends with `end_steps`, which says each step not run was not started."""
+    """Run an action and the steps that follow it (`chain`: [action, fields] lists, the action first) through `ask(verb, call)` (`calls.call_broker` with a client), writing `outcome`: the action's answer with `finish`, each step's with `finish_step`. With a management password, when a step-up step follows an action that is not step-up itself (a restart: db.stop, then db.start), the password is checked first (`session.check_password`) so that nothing runs with a wrong one; when the action is step-up, its own call checks it before it does anything. A step-up step gets the password, the others none. Each step runs only when the one before ended with exit code 0 (or started its run); a step's fields are let go once its request was sent. Ends with `end_steps`, which says each step not run was not started."""
     try:
         if password is not None and actions.TABLE[chain[0][0]].cls != "step_up":
-            kind, value = ask(lambda made: actions.call(made, "session.check_password", {}, password))
+            kind, value = ask("session.check_password", lambda made: actions.call(made, "session.check_password", {}, password))
             if kind != "ok":
                 outcome.finish(kind, value, text_max_bytes)
                 return
         for index, step in enumerate(chain):
             name, fields = step
             given = password if actions.TABLE[name].cls == "step_up" else None
-            kind, value = ask(lambda made, name=name, fields=fields, given=given: actions.call(made, name, fields, given))
+            kind, value = ask(name, lambda made, name=name, fields=fields, given=given: actions.call(made, name, fields, given))
             step[1] = fields = None
             if index == 0:
                 outcome.finish(kind, value, text_max_bytes)
@@ -834,7 +839,7 @@ def add_figures(row, status_answer, size_answer):
 
 
 def column(figures, source_name):
-    """The Management window's left column as a page draws it, from what the login keeps (`figures`, a `kept.Kept`) and without asking anything: `source_name` (the source the page is about, or None), `rows` (`source_rows` with the kept figures; None when no list of sources is kept: `GET /sources/_rail` brings them) and `running`, how many runs were alive in the last list of runs."""
+    """The Management window's left column as a page draws it, from what is kept (`figures`, a `kept.Kept`) and without asking anything: `source_name` (the source the page is about, or None), `rows` (`source_rows` with the kept figures; None when no list of sources is kept: `GET /sources/_rail` brings them) and `running`, how many runs were alive in the last list of runs."""
 
     def answer(verb, **fields):
         found, _ = figures.find((verb, *sorted(fields.items())))

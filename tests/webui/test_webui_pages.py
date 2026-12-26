@@ -27,7 +27,7 @@ from webui_helpers import ORIGIN, a_job, a_run, a_worker, choose, confirm, db_st
 from social_data_pipeline.control import client as broker_client
 from social_data_pipeline.control import verbs
 from social_data_pipeline.webui import app as webapp
-from social_data_pipeline.webui import overview, queue, words
+from social_data_pipeline.webui import kept, overview, queue, words
 
 PACKAGE = Path(webapp.__file__).resolve().parent
 HOSTILE = "<script>alert('x')</script>\"&"
@@ -366,7 +366,7 @@ def test_a_source_whose_settings_cannot_be_read_says_so_in_its_row_only(client, 
     assert [verb for verb, name in asked if name != "demo"] == ["source.settings", "source.size"] * 2
 
 
-# ── k. what the Management window keeps per login ───────────────────────────
+# ── k. what the Management window keeps ─────────────────────────────────────
 
 
 def test_a_second_opening_asks_for_the_runs_and_no_kept_figure(client, broker):
@@ -404,7 +404,7 @@ def test_a_run_that_ended_reads_its_source_again_and_no_other(client, broker):
     assert asked == [("source.progress", "one"), ("source.status", "one"), ("source.size", "one")]
 
 
-def test_a_confirmed_action_empties_the_kept_figures(client, broker):
+def test_a_confirmed_action_reads_the_kept_figures_again(client, broker):
     """Bug class: a page that shows a database as stopped after the web UI started it."""
     client.get("/overview")
     token = form_token(client)
@@ -424,12 +424,65 @@ def test_a_fresh_read_asks_every_verb_and_replaces_the_kept_answers(client, brok
     assert fresh.status_code == 200 and sorted(broker.verbs_called()) == sorted(overview.READ_VERBS)
     assert "PostgreSQL stopped" in flat(fresh.text)
     broker.calls.clear()
-    kept = client.get("/overview")
-    assert broker.verbs_called() == ["run.list"] and "PostgreSQL stopped" in flat(kept.text) and "MongoDB" not in flat(kept.text)
+    again = client.get("/overview")
+    assert broker.verbs_called() == ["run.list"] and "PostgreSQL stopped" in flat(again.text) and "MongoDB" not in flat(again.text)
 
 
-def test_an_ended_session_goes_to_the_login_and_drops_what_was_kept(client, app, broker):
-    """Bug class: the kept figures surviving the end of the session and drawn to the next request with the old cookie."""
+def refuse_kept_reads(broker):
+    """Every read the Management window keeps is answered "busy"."""
+    broker.answers.update({verb: broker_client.BrokerError("busy", "x") for verb in kept.KEPT_VERBS})
+
+
+def kept_reads(broker):
+    return [verb for verb in broker.verbs_called() if verb in kept.KEPT_VERBS]
+
+
+def test_a_second_login_draws_what_the_first_one_read(app, client, make_client, broker):
+    """Bug class: figures kept per login, so that every login starts the host's slow reads again and shows nothing while the host is busy."""
+    figures = (("/overview", "PostgreSQL MongoDB stopped"), ("/sources/demo", "1.4 GB"), ("/services", "27017"))
+    for path, _ in figures:
+        client.get(path)
+    refuse_kept_reads(broker)
+    second = make_client(app)
+    log_in(second)
+    broker.calls.clear()
+    for path, figure in figures:
+        page = flat(main_html(second.get(path).text))
+        assert figure in page and "Refresh failed" not in page and page == flat(main_html(client.get(path).text)), path
+    assert kept_reads(broker) == []
+
+
+def test_a_refresh_that_fails_keeps_the_figures_and_says_so(client, broker):
+    """Bug class: a Refresh while the host is busy that takes the figures away, says nothing of its failure, or is tried again by every view after it."""
+    failed_part = '<span id="stamp-failed" hx-swap-oob="true">Refresh failed · </span>'
+    # Each page with a figure of it, and the parts it asks once it has loaded that read figures it did not.
+    openings = (("/overview", "PostgreSQL MongoDB stopped", ("/overview/live",)), ("/services", "27017", ("/workers/state", "/sources/_rail?stamp=1")), ("/sources/demo", "1.4 GB", ()))
+    for path, _, parts in openings:
+        assert all("Refresh failed" not in client.get(address).text for address in (path, *parts)), path
+    refuse_kept_reads(broker)
+    for path, figure, parts in openings:
+        page = flat(client.get(path + "?fresh=1").text)
+        assert figure in page and "Refresh failed · figures from just now Refresh" in page, path
+        assert all(failed_part in client.get(address).text for address in parts), path
+        broker.calls.clear()
+        again = [flat(client.get(address).text) for address in (path, *parts)]
+        assert figure in again[0] and not any("Refresh failed" in text for text in again) and kept_reads(broker) == [], path
+
+
+def test_a_started_run_leaves_the_kept_figures(client, broker):
+    """Bug class: every figure of the deployment read again because a run was started, which changes none of them yet."""
+    paths = ("/overview", "/overview/live", "/sources/demo", "/services")
+    for path in paths:
+        client.get(path)
+    token = form_token(client)
+    assert confirm(client, pending_path(choose(client, "run.start", token, profile="parse", source="demo")), token).status_code == 303
+    broker.calls.clear()
+    assert [client.get(path).status_code for path in paths] == [200] * len(paths)
+    assert kept_reads(broker) == []
+
+
+def test_an_ended_session_goes_to_the_login_and_sees_no_kept_figure(client, app, broker):
+    """Bug class: the kept figures, which outlive a session, drawn to the next request with the old cookie."""
     client.get("/overview")
     session_id = client.cookies.get("__Host-sdp_session")
     assert app.sessions.get(session_id) is not None

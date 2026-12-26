@@ -1,3 +1,3 @@
-{#- How old the figures of a Management page are, at the right of its heading row, and the link that reads them again (`stamp`, made by `kept.stamp`). -#}
+{#- How old the figures of a Management page are and whether reading them again failed, at the right of its heading row, and the button that reads them again (`stamp`, made by `kept.stamp`). A part asked once the page has loaded fills #stamp-failed when a read of its own failed (`_stamp_failed.html`). -#}
 {% set when = stamp.at | ago -%}
-<span class="fresh right">figures from <span title="{{ when.title }}">{{ when.text }}</span> · <a href="{{ stamp.href }}">Refresh</a></span>
+<span class="fresh right"><span id="stamp-failed">{% if stamp.failed %}Refresh failed · {% endif %}</span>figures from <span title="{{ when.title }}">{{ when.text }}</span> <a class="btn sm" href="{{ stamp.href }}">Refresh</a></span>

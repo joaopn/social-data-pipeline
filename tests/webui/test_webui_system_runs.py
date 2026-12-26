@@ -29,7 +29,7 @@ def health(client):
     return re.search(r'<h1>System</h1>\s*<span class="st \w+"><i></i>([^<]*)', page)[1], {name: (cls, state, details) for cls, state, name, details in rows}
 
 
-def test_health_has_a_row_for_every_part_and_a_failed_read_costs_only_its_own(client, broker, door):
+def test_health_has_a_row_for_every_part_and_a_failed_read_costs_only_its_own(client, broker, door, make_app, make_client):
     """Bug class: a part of the deployment without a row, a stopped database, a finding or a silent worker counted as running, or one failed read taking the rows of the others."""
     broker.answers["db.status"] = db_status(jobs={"port": 8050, "running": True}, mcp=[{"db": "postgres", "port": 8000, "running": True, "read_only": True}])
     broker.answers["db.verify"] = db_verify(results={"postgres": {"ok": False, "findings": [{"category": "mounts", "message": "m", "fix": "f"}]}, "mongo": {"ok": True, "findings": []}}, ok=False)
@@ -50,6 +50,9 @@ def test_health_has_a_row_for_every_part_and_a_failed_read_costs_only_its_own(cl
     ):
         kept = answers.get(key)
         answers[key] = timeout
+        # An application of its own, which has no older figure to show instead.
+        client = make_client(make_app())
+        log_in(client)
         _, now = health(client)
         answers[key] = kept
         assert now[failed][0] == "bad" and set(now) == (set(rows) - gone) | {failed}, key

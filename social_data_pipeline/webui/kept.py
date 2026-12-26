@@ -1,14 +1,15 @@
-"""The figures the Management window keeps per login, so that a page is drawn without starting the host's reads again.
+"""The figures the Management window keeps, one set for every login, so that a page is drawn without starting the host's reads again.
 
-`Kept` holds the answers of a login's kept read verbs (`KEPT_VERBS`), each under the verb and its fields with the wall-clock time its read began, in memory only. A page asks through a `Reader`: a kept verb is answered from the store when it is there, otherwise the broker is asked and the answer kept, a failed one too (a slow read is not tried again on every view); an answer that ends the login's session and the broker's "busy" are not kept. Every other verb passes through, and an answer of `run.list` also tells which kept figures are out of date (`Kept.see_runs`). Otherwise a figure stays until it is read again (Refresh), until the store is emptied, which every action does, or until it is dropped (`Kept.drop`: the workers' answer, by a check of one worker).
+`Kept` holds the answers of the kept read verbs (`KEPT_VERBS`), each under the verb and its fields with the wall-clock time its read began, in memory only. A page asks through a `Reader`: a kept verb is answered from the store when it is there and not out of date, otherwise the broker is asked and the answer kept. A read that fails never takes a figure away: the last answer that succeeded stays, with its own time, and is not asked again on every view. Without one the failure itself is kept, but for the broker's "busy"; an answer that ends the login's session is never kept. Every other verb passes through, and an answer of `run.list` also tells which kept figures are out of date (`Kept.see_runs`). Otherwise a figure stays until Refresh, an action that changes what the figures show (`Kept.outdate`) or a check of one worker, which marks the workers' answer alone.
 
-`stamp` is what a page's head says of its figures: their age and the way to read them again. Standard library and this package only.
+`stamp` is what a page's head says of its figures: their age, whether reading them again failed, and the way to read them again. Standard library and this package only.
 """
 
 import threading
 import time
 import urllib.parse
 from datetime import datetime, timezone
+from typing import NamedTuple
 
 from social_data_pipeline.webui import pages
 from social_data_pipeline.webui.calls import SESSION_ENDING_CODES, session_ends
@@ -25,45 +26,55 @@ def code_ends(error):
     return getattr(error, "code", None) in SESSION_ENDING_CODES
 
 
+class Entry(NamedTuple):
+    """A kept answer as `calls.call_broker` gives it, the time its read began, the time the last read of it began (a later one when that read failed), and whether it is out of date: still shown, but asked again by the next `Reader`."""
+
+    answer: tuple
+    at: float
+    tried: float
+    outdated: bool = False
+
+
 class Kept:
-    """The kept answers of one login, under one lock: reads run in worker threads."""
+    """The kept answers, one store for the whole web UI, under one lock: reads run in worker threads."""
 
     def __init__(self):
         self._lock = threading.Lock()
-        # (verb, *sorted fields) to (the answer as `calls.call_broker` gives it, the time its read began).
+        # (verb, *sorted fields) to its `Entry`.
         self._answers = {}
         # The runs alive in the last `run.list`: run id to source.
         self._alive = {}
         # Counts what made figures out of date: an answer whose read began before the last of them is not kept.
         self._changes = 0
 
-    def empty(self):
+    def outdate(self, key=None):
+        """Mark every kept answer out of date, or with `key` the one kept under it, if any; a change either way, so an answer whose read began before is not kept."""
         with self._lock:
-            self._answers.clear()
+            self._answers = {kept: entry._replace(outdated=True) if key in (None, kept) else entry for kept, entry in self._answers.items()}
             self._changes += 1
 
-    def drop(self, key):
-        """Forget the answer kept under `key`, if any; a change as `empty` is one, so an answer whose read began before is not kept."""
-        with self._lock:
-            self._answers.pop(key, None)
-            self._changes += 1
-
-    def empty_after(self, call):
-        """Run `call`, a call that changes something, and empty the store once it has ended, whatever it answered; returns its answer."""
+    def outdate_after(self, call):
+        """Run `call`, a call that changes something, and mark every kept answer out of date once it has ended, whatever it answered; returns its answer."""
         try:
             return call()
         finally:
-            self.empty()
+            self.outdate()
 
     def find(self, key):
-        """(the kept answer and its time, or None; the count of changes, for `keep`)."""
+        """(the kept `Entry`, or None; the count of changes, for `keep`)."""
         with self._lock:
             return self._answers.get(key), self._changes
 
     def keep(self, key, answer, at, changes):
+        """Keep an answer whose read began at `at`, when nothing was marked out of date since `find` gave `changes`; returns (the `Entry` to show, whether it is the last answer that succeeded in the place of this failed one). The broker's "busy" is not kept."""
         with self._lock:
-            if changes == self._changes:
-                self._answers[key] = (answer, at)
+            last = self._answers.get(key)
+            failed = answer[0] == "error" and last is not None and last.answer[0] == "ok"
+            entry = last._replace(tried=at, outdated=False) if failed else Entry(answer, at, at)
+            busy = answer[0] == "error" and getattr(answer[1], "code", None) == "busy"
+            if changes == self._changes and (failed or not busy):
+                self._answers[key] = entry
+            return entry, failed
 
     def alive(self):
         """The source of each run alive in the last answer of `run.list`, one entry per run."""
@@ -71,7 +82,7 @@ class Kept:
             return list(self._alive.values())
 
     def see_runs(self, answer):
-        """Drop what an answer of `run.list` shows to be out of date: the figures (`RUN_VERBS`) of a source of which a run has ended since they were read, and the finished files read more than PROGRESS_SECONDS ago of a source with a run alive. A run has ended when its row says so (`ended`), or when it was alive in the last answer and is not any more: a run started in a terminal leaves the list without an end, and a lost run has none."""
+        """Mark what an answer of `run.list` shows to be out of date: the figures (`RUN_VERBS`) of a source of which a run has ended since they were last asked, and the finished files last asked more than PROGRESS_SECONDS ago of a source with a run alive. A run has ended when its row says so (`ended`), or when it was alive in the last answer and is not any more: a run started in a terminal leaves the list without an end, and a lost run has none."""
         if answer[0] != "ok":
             return
         try:
@@ -96,21 +107,22 @@ class Kept:
                 self._alive = {**self._alive, **alive}
             if gone:
                 self._changes += 1
-            for key, (_, at) in list(self._answers.items()):
+            for key, entry in list(self._answers.items()):
                 verb, source = key[0], dict(key[1:]).get("name")
                 # A run's end is written in whole seconds.
-                over = verb in RUN_VERBS and (source in gone or (source in ended and ended[source] >= int(at)))
-                old = verb == "source.progress" and source in alive.values() and now - at > PROGRESS_SECONDS
+                over = verb in RUN_VERBS and (source in gone or (source in ended and ended[source] >= int(entry.tried)))
+                old = verb == "source.progress" and source in alive.values() and now - entry.tried > PROGRESS_SECONDS
                 if over or old:
-                    del self._answers[key]
+                    self._answers[key] = entry._replace(outdated=True)
 
 
 class Reader:
-    """One request's way to ask: called as `ask(verb, fields=None, *limit)`, the function it wraps, and answering as it does. `fresh` asks every kept verb again; `ends(error)` says whether an error ends the session where this request reads (`code_ends` for a call with a time limit of its own): such an answer is neither kept nor taken from the store. `times` are the times of the kept verbs' answers it gave."""
+    """One request's way to ask: called as `ask(verb, fields=None, *limit)`, the function it wraps, and answering as it does. `fresh` asks every kept verb again; `ends(error)` says whether an error ends the session where this request reads (`code_ends` for a call with a time limit of its own): such an answer is neither kept nor taken from the store. `times` are the times of the kept verbs' answers it gave, `failed` whether one of them stands in the place of a read that failed."""
 
     def __init__(self, kept, ask, *, fresh=False, ends=session_ends):
         self._kept, self._ask, self._fresh, self._ends = kept, ask, fresh, ends
         self.times = []
+        self.failed = False
 
     def __call__(self, verb, fields=None, *limit):
         fields = fields or {}
@@ -122,15 +134,18 @@ class Reader:
         ends = code_ends if any(limit) else self._ends
         key = (verb, *sorted(fields.items()))
         found, changes = self._kept.find(key)
-        if found is not None and not self._fresh and not _is_ending(found[0], ends):
-            self.times.append(found[1])
-            return found[0]
+        if found is not None and not found.outdated and not self._fresh and not _is_ending(found.answer, ends):
+            self.times.append(found.at)
+            return found.answer
         at = time.time()
         answer = self._ask(verb, fields, *limit)
-        self.times.append(at)
-        if not _is_ending(answer, ends) and not (answer[0] == "error" and getattr(answer[1], "code", None) == "busy"):
-            self._kept.keep(key, answer, at, changes)
-        return answer
+        if _is_ending(answer, ends):
+            self.times.append(at)
+            return answer
+        entry, failed = self._kept.keep(key, answer, at, changes)
+        self.failed = self.failed or failed
+        self.times.append(entry.at)
+        return entry.answer
 
 
 def _is_ending(answer, ends):
@@ -171,7 +186,7 @@ def wants_fresh(request):
     return request.query_params.get("fresh") == "1"
 
 
-def stamp(request, times):
-    """What a page's head says of its figures (`_stamp.html`): `at`, the oldest of `times`, and `href`, the page's own address with `fresh=1`."""
+def stamp(request, ask):
+    """What a page's head says of the figures its `Reader` gave (`_stamp.html`): `at`, the oldest of their times, `failed`, whether reading one of them again failed, and `href`, the page's own address with `fresh=1`."""
     query = [(key, value) for key, value in request.query_params.multi_items() if key != "fresh"] + [("fresh", "1")]
-    return {"at": min(times), "href": f"{request.url.path}?{urllib.parse.urlencode(query)}"}
+    return {"at": min(ask.times), "failed": ask.failed, "href": f"{request.url.path}?{urllib.parse.urlencode(query)}"}

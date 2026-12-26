@@ -170,7 +170,7 @@ def install(api, ctx):
             actions.check_fields(actions.TABLE["config.set"], fields)
         except actions.Refused as refused:
             return again(f"{NOT_LISTED if refused.field == 'file' else TEXT_REFUSED} {NOTHING_SAVED}")
-        answer = await ctx.pages.run(lambda: session.kept.empty_after(lambda: ask(session, "config.set", fields)))
+        answer = await ctx.pages.run(lambda: session.kept.outdate_after(lambda: ask(session, "config.set", fields)))
         if answer is BUSY_GATE:
             return again(BUSY_SAVE)
         kind, value = answer

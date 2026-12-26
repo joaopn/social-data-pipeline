@@ -567,7 +567,7 @@ def total_size(listed, answers):
 
 
 def kept_answers(listed, find):
-    """What a login keeps of the sources of `sources_block`'s rows, in the shape `source_rows` takes, without asking anything: `find(verb, **fields)` gives a kept answer or None."""
+    """What is kept of the sources of `sources_block`'s rows, in the shape `source_rows` takes, without asking anything: `find(verb, **fields)` gives a kept answer or None."""
     return {row["name"]: {key: answer for key, verb in SOURCE_READS if (answer := find(verb, name=row["name"])) is not None} for row in listed if row["href"]}
 
 

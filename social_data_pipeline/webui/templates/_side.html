@@ -1,4 +1,4 @@
-{#- The left column of the Management window (`column`, `management.column`): the Overview, the sources (`_side_sources.html`) with "+ Add", and the window's other pages (`pages`), the open one marked. It is drawn from what the login keeps; once the page has loaded, `GET /sources/_rail` answers the sources' figures and the number of runs alive (#side-runs). -#}
+{#- The left column of the Management window (`column`, `management.column`): the Overview, the sources (`_side_sources.html`) with "+ Add", and the window's other pages (`pages`), the open one marked. It is drawn from what is kept; once the page has loaded, `GET /sources/_rail` answers the sources' figures and the number of runs alive (#side-runs). -#}
 {% import "_side_macros.html" as side %}
 <nav class="side" aria-label="Management">
   <a class="navi{{ ' on' if active == 'overview' }}" href="/overview"{% if active == "overview" %} aria-current="page"{% endif %}>Overview</a>

@@ -1,0 +1,4 @@
+{#- What a part asked once the page has loaded adds, out of band, to the stamp of the page's head (`_stamp.html`) when reading a kept figure again failed (`refresh_failed`). -#}
+{%- if refresh_failed %}
+<span id="stamp-failed" hx-swap-oob="true">Refresh failed · </span>
+{%- endif %}

@@ -107,7 +107,7 @@ def test_hostile_text_is_escaped_everywhere_and_never_an_attribute(client, broke
     token = form_token(client)
     outcome_page = client.get(confirm(client, pending_path(choose(client, "db.stop", token)), token).headers["location"]).text
     page_of_run = client.get(f"/runs/{RUN_ID}").text
-    view = re.search(r'hx-get="([^"]+)" hx-trigger="load"', page_of_run).group(1)
+    view = re.search(r'hx-get="(/runs/[^"]+)" hx-trigger="load"', page_of_run).group(1)
     pages = {route: client.get(route).text for route in ("/sources", "/sources/demo", "/services", "/runs", "/system", "/system?tab=activity")}
     pages[f"/runs/{RUN_ID}"] = page_of_run
     pages["output"] = client.get(html.unescape(view), headers=HX).text
@@ -126,7 +126,7 @@ def test_hostile_text_is_escaped_everywhere_and_never_an_attribute(client, broke
     assert pages["/sources"].count(ESCAPED_MARK) >= 2
     assert pages["/sources/demo"].count("&lt;script&gt;") >= 15
     assert pages["/system"].count(ESCAPED_MARK) >= 4 and pages["/system?tab=activity"].count(ESCAPED_MARK) >= 5
-    assert pages["output"].count(ESCAPED_MARK) == 1 and pages["outcome"].count(ESCAPED_MARK) == 2
+    assert pages["output"].count(ESCAPED_MARK) == 1 and main_html(pages["outcome"]).count(ESCAPED_MARK) == 2
     assert 'href="/sources/demo"' in pages["/sources"] and 'href="/runs/live-0123456789ab"' in pages["/runs"]
     forms = re.findall(r'<input type="hidden" name="db" value="([^"]*)">', pages["/services"])
     assert forms == ["postgres", "postgres"]
@@ -308,7 +308,7 @@ def test_the_rail_reads_the_sizes_after_the_page_and_a_failed_read_stays_in_its_
     failing("source.size", broker, lambda fields: fields["name"] == "big.one")
     demo, big = overview.cell_key("demo"), overview.cell_key("big.one")
     page = client.get("/sources/demo").text
-    assert '<span hx-get="/sources/_rail" hx-trigger="load" hx-swap="outerHTML" hidden></span>' in page
+    assert '<span hx-get="/sources/_rail?stamp=1" hx-trigger="load" hx-swap="outerHTML" hidden></span>' in page
     assert f'<span class="sub" id="rs-{big}">\u2013</span>' in page
     broker.requests.clear()
     part = client.get("/sources/_rail", headers=HX)
@@ -338,13 +338,12 @@ def test_every_management_page_has_the_left_column_with_its_row_marked(client):
     for path, row in pages.items():
         page = client.get(path, follow_redirects=True).text
         assert marked(page) and marked(page)[1] == [row] and 'class="subbar"' not in page, path
-    # An action empties what is kept: its outcome page asks for the rows, and names the source to mark.
-    assert 'hx-get="/sources/_rail?rows=1&amp;open=demo"' in client.get(confirm(client, run, token).headers["location"]).text
+    assert marked(client.get(confirm(client, run, token).headers["location"]).text)[1] == ["/sources/demo"]
     page = client.get("/queue").text
     assert marked(page) is None and '<nav class="subbar" aria-label="Queue">' in page
 
 
-def test_the_left_column_is_drawn_from_what_the_login_keeps(client, broker):
+def test_the_left_column_is_drawn_from_what_is_kept(client, broker):
     """Bug class: the column asking the broker while a page draws (every page as slow as the slowest folder), or drawn without the size, the failed loads and the runs already known."""
     broker.answers["source.status"] = lambda fields: source_status(fields["name"], ingestion=[{"db_type": "mongo", "has_state_files": True, "entries": [{"label": "ingest_x", "count": 1, "latest": "x", "in_progress": None, "failed_count": 1, "last_updated": "x"}]}])
     broker.answers["source.list"] = source_list({"name": "demo", "profiles": ["parse"]}, {"name": "live", "profiles": ["parse"]})
@@ -360,8 +359,8 @@ def test_the_left_column_is_drawn_from_what_the_login_keeps(client, broker):
     assert '<span id="side-runs" class="n" title="1 running">1</span>' in column
 
 
-def test_the_column_part_brings_the_rows_and_the_runs_when_the_page_had_none(client, broker):
-    """Bug class: a column that stays without its sources on the first page of a login (and after every action, which empties what is kept), the open source's row not marked in it, or the number of runs missing."""
+def test_the_column_part_brings_the_rows_and_the_runs_when_the_page_had_none(client, broker, make_app, make_client):
+    """Bug class: a column that stays without its sources while no list of sources is kept, the open source's row not marked in it, or the number of runs missing."""
     broker.answers["run.list"] = run_list(a_run())
     column, _ = marked(client.get("/add-source").text)
     assert "/sources/demo" not in column and 'hx-get="/sources/_rail?rows=1"' in column and '<span id="side-runs"></span>' in column
@@ -369,7 +368,11 @@ def test_the_column_part_brings_the_rows_and_the_runs_when_the_page_had_none(cli
     assert '<a class="srow on" href="/sources/demo" aria-current="page"><span class="dot run"' in part and 'hx-get="/sources/_rail" hx-trigger="load"' in part
     assert '<span id="side-runs" class="n" title="1 running" hx-swap-oob="true">1</span>' in part
     broker.answers["source.list"] = broker_client.BrokerError("failed", "x")
-    client.get("/overview?fresh=1")
+    # An application that has read no list yet: the page of a source's action names the source to mark.
+    client = make_client(make_app())
+    log_in(client)
+    pending = pending_path(choose(client, "run.start", form_token(client), profile="parse", source="demo"))
+    assert 'hx-get="/sources/_rail?rows=1&amp;open=demo"' in client.get(pending).text
     part = client.get("/sources/_rail?rows=1", headers=HX).text
     assert "The sources could not be read." in part and "/sources/_rail" not in part
 
@@ -381,7 +384,7 @@ def run_form(page):
     return form and form[1], select and re.findall(r'<option value="([^"]*)"( selected)?>', select[1])
 
 
-def test_the_run_form_is_the_steps_and_lists_the_sources_classifiers(client, broker):
+def test_the_run_form_is_the_steps_and_lists_the_sources_classifiers(client, broker, make_app, make_client):
     """Bug class: the panel's form running another profile than the step's or the one the address asks for, a classifier step not preselecting its classifier, the Classifier list offering classifiers the profile does not read (or missing lingua's own table for sr_ml), or a source whose settings could not be read with no way to run its profiles, or with a list drawn from those settings."""
     profiles = ["parse", "lingua", "ml", "sr_ingest", "sr_ml"]
     broker.answers["source.settings"] = lambda fields: source_settings(fields["name"], profiles=profiles, ml_classifiers=["toxic_roberta", "go_emotions"], sr_prefer_lingua=False)
@@ -392,7 +395,9 @@ def test_the_run_form_is_the_steps_and_lists_the_sources_classifiers(client, bro
     assert run_form(client.get("/sources/demo?run=sr_ingest").text) == ("sr_ingest", None)
     assert run_form(client.get("/sources/demo?step=dumps").text) == (None, None)
     failing("source.settings", broker)
-    page = client.get("/sources/demo?fresh=1&run=ml").text
+    client = make_client(make_app())
+    log_in(client)
+    page = client.get("/sources/demo?run=ml").text
     assert run_form(page) == ("ml", None) and '<input type="text" name="classifier"' in page
     assert re.findall(r'href="/sources/demo\?tab=graph&run=(\w+)"', page) == profiles
 

@@ -9,7 +9,7 @@ Routes, each behind the checks of `guard` (host, origin, body, form token):
 - `POST /login`: the per-address limit (`limiter`: refused without asking the broker), then the broker's `login` with the channel `local` when the connection has both signs of the machine itself (it arrived on the local port, `config.LOCAL_PORT`, to which only 127.0.0.1 of the host is published, and its client address is the network's gateway, as which Docker's proxy shows a client on 127.0.0.1) and `remote` otherwise; on success a new session id in the cookie and the broker's token in memory only, and a redirect to the Chat window (`/chat`: a new login has opened no chat); the id the browser sent before is forgotten. Local logins share one key of the per-address limit; any other login is counted under its client address.
 - `POST /logout`: the session forgotten, the broker's `logout` asked (under a bound of its own, waiting a few seconds for a place), the cookie cleared.
 - `GET /`: a redirect to the login's Chat window, the address of the top bar's Chat tab (`chat_address`: the chat last opened in this login, else `/chat`); without a session, the login page.
-- `GET /overview`: the Overview, from five read verbs (`overview.READ_VERBS`); a block whose read failed says why, and the others stay. A session the broker no longer knows (`unauthorized`, `session_ended`) or a broker that cannot be reached ends the session here too, and the browser is sent to the login page with a line saying why (an htmx request gets 204 with `HX-Redirect`). The Management window's figures are kept per login (`kept`): the page is drawn from the answers kept since they were last read (a source's row from what is kept of it, `overview.kept_answers`), only the check of the session (`queue.broker_session_error`) and `run.list` are asked on every view, its head says how old they are, and `?fresh=1` (Refresh) reads everything again.
+- `GET /overview`: the Overview, from five read verbs (`overview.READ_VERBS`); a block whose read failed says why, and the others stay. A session the broker no longer knows (`unauthorized`, `session_ended`) or a broker that cannot be reached ends the session here too, and the browser is sent to the login page with a line saying why (an htmx request gets 204 with `HX-Redirect`). The Management window's figures are kept, one set for every login (`kept`): the page is drawn from the answers kept since they were last read (a source's row from what is kept of it, `overview.kept_answers`), only the check of the session (`queue.broker_session_error`) and `run.list` are asked on every view, its head says how old they are, and `?fresh=1` (Refresh) reads everything again.
 - `GET /overview/live`: the Overview's live figures (the queries that wait for approval, whether the GPU workers answer, each source's figures and the states of its stages), a part of the page that the Overview asks once it has loaded, so that a slow scheduler or a large source never slows it: see `overview.read_live`. Its own bound (`Limits.live_workers`); a full bound answers 204, which leaves the page as it is. Its broker reads are kept as the page's are.
 - The Management pages (`/sources`, `/sources/<name>`, `/services` with its state part `/workers/state`, `/runs`, `/runs/<run id>`, `/system`), the actions (`POST /pending`, `/pending/<id>`, `POST /pending/<id>/confirm`, `/actions/<id>`) and the output view of a run (`/runs/<run id>/output`): see `management`.
 - The System page's tab Config files (`/config` leads there, `POST /config/save`): the configuration files under config/, an editable one saved with one click: see `config_editor`.
@@ -185,7 +185,9 @@ def create_app(settings, *, broker, scheduler=None, assistant=None, clock=time.m
         scheduler = Scheduler(settings.queue_socket, settings.results)
     if assistant is None:
         assistant = Assistant(settings.chat_socket)
-    sessions = WebSessions(clock, sessions_max=limits.sessions_max, new_work=lambda: SessionWork(pending_max=limits.pending_max, pending_seconds=limits.pending_seconds, outcomes_max=limits.outcomes_max, views_max=limits.views_max), new_kept=kept.Kept)
+    # One store for every login: a new one draws from what an earlier one read.
+    figures = kept.Kept()
+    sessions = WebSessions(clock, sessions_max=limits.sessions_max, new_work=lambda: SessionWork(pending_max=limits.pending_max, pending_seconds=limits.pending_seconds, outcomes_max=limits.outcomes_max, views_max=limits.views_max), new_kept=lambda: figures)
     limiter = LoginLimiter(clock, failures_max=limits.login_failures, window_seconds=limits.login_window_seconds, addresses_max=limits.addresses_max)
     pages = Gate(limits.page_workers)
     indicators = Gate(limits.status_workers)
@@ -212,7 +214,7 @@ def create_app(settings, *, broker, scheduler=None, assistant=None, clock=time.m
         return f"/chat/{session.last_chat}" if session.last_chat else "/chat"
 
     def frame(name, active, session, status=200, confirmed=True, **context):
-        """A page in the frame: the Queue window's navigation when `active` is one of its pages (`queue:...`), the Chat window's for `chat:...`, otherwise the Management window's left column, drawn from the login's kept figures (`management.column`) with the row of `active`, or of the source `source_name` when the page is about one, marked. The column holds no kept figure when the broker has not confirmed the session: not `confirmed`, or a page that says the bound is full. The top bar's Chat tab leads to the chat last opened in this login (`/chat` before one is opened or after it was deleted)."""
+        """A page in the frame: the Queue window's navigation when `active` is one of its pages (`queue:...`), the Chat window's for `chat:...`, otherwise the Management window's left column, drawn from the kept figures (`management.column`) with the row of `active`, or of the source `source_name` when the page is about one, marked. The column holds no kept figure when the broker has not confirmed the session: not `confirmed`, or a page that says the bound is full. The top bar's Chat tab leads to the chat last opened in this login (`/chat` before one is opened or after it was deleted)."""
         window = "queue" if active.startswith("queue:") else "chat" if active.startswith("chat:") else "management"
         pages = {"queue": queue.QUEUE_PAGES, "chat": chat.CHAT_PAGES}.get(window, DEPLOYMENT_PAGES)
         column = management.column(session.kept if confirmed and name != "busy.html" else kept.Kept(), context.get("source_name")) if window == "management" else None
@@ -327,7 +329,7 @@ def create_app(settings, *, broker, scheduler=None, assistant=None, clock=time.m
 
     @api.api_route("/overview", methods=["GET", "HEAD"])
     async def overview_page(request: Request):
-        """The Overview, drawn from the login's kept figures where it has them (`kept`); `?fresh=1` empties them first, so that this page and its live part read everything again."""
+        """The Overview, drawn from the kept figures where there are any (`kept`); `?fresh=1` marks them out of date first, so that this page and its live part read everything again."""
         session_id, session = current(request)
         if session is None:
             return to_login(request, clear_cookie=bool(session_id))
@@ -339,7 +341,7 @@ def create_app(settings, *, broker, scheduler=None, assistant=None, clock=time.m
             if error is not None and session_ends(error):
                 return {"session": ("error", error)}
             if kept.wants_fresh(request):
-                session.kept.empty()
+                session.kept.outdate()
             answers = {}
             for verb in overview.READ_VERBS:
                 answers[verb] = ask(verb, overview.READ_FIELDS.get(verb, {}))
@@ -360,13 +362,13 @@ def create_app(settings, *, broker, scheduler=None, assistant=None, clock=time.m
             found, _ = session.kept.find((verb, *sorted(fields.items())))
             return found[0] if found else None
 
-        # The rows as far as the login keeps their figures, and the workers' state of the last ping: the live part brings the rest.
+        # The rows as far as their figures are kept, and the workers' state of the last ping: the live part brings the rest.
         listed = blocks["source.list"]["rows"] if blocks["source.list"]["ok"] else []
         known = overview.kept_answers(listed, find)
         pinged = find("worker.list", ping=True)
         workers = overview.build_block("worker.list", pinged) if pinged else blocks["worker.list"]
         return frame(
-            "overview.html", "overview", session, title="Overview", blocks=blocks, stamp=kept.stamp(request, ask.times),
+            "overview.html", "overview", session, title="Overview", blocks=blocks, stamp=kept.stamp(request, ask),
             rows=overview.source_rows(listed, known, blocks["run.list"]), total=overview.total_size(listed, known) if all("size" in answers for answers in known.values()) else None,
             recent=overview.recent_runs(blocks["run.list"]) if blocks["run.list"]["ok"] else None, workers=workers if workers["ok"] else blocks["worker.list"],
         )
@@ -466,7 +468,7 @@ def create_app(settings, *, broker, scheduler=None, assistant=None, clock=time.m
                 if len(posted[name].encode("utf-8", "surrogatepass")) > actions.CHAT_PROMPT_MAX_BYTES:
                     return again(f"{label} is longer than 10,000 bytes; nothing was saved.")
         fields = {"reset": True} if reset else posted
-        answer = await indicators.run(lambda: session.kept.empty_after(lambda: call_broker(lambda: read_client(session.token), lambda made: actions.call(made, "chat.prompt", fields))))
+        answer = await indicators.run(lambda: call_broker(lambda: read_client(session.token), lambda made: actions.call(made, "chat.prompt", fields)))
         if answer is BUSY_GATE:
             return again(PROMPT_BUSY_SAVE)
         kind, value = answer
@@ -484,7 +486,7 @@ def create_app(settings, *, broker, scheduler=None, assistant=None, clock=time.m
 
     @api.get("/overview/live")
     async def overview_live(request: Request):
-        """The Overview's live figures, a part of the page asked by htmx once the page has loaded (see `overview.read_live`): the queue's line, which takes the place of its placeholder, and the GPU workers' states and the cells of each source's row out of band. `?quiet=1`: the page had nothing else that needs attention, so the part says so when the queue has nothing either. A full bound answers 204, which leaves the page as it is. The broker's reads are the login's kept ones where it has them (`kept`)."""
+        """The Overview's live figures, a part of the page asked by htmx once the page has loaded (see `overview.read_live`): the queue's line, which takes the place of its placeholder, and the GPU workers' states and the cells of each source's row out of band. `?quiet=1`: the page had nothing else that needs attention, so the part says so when the queue has nothing either. A full bound answers 204, which leaves the page as it is. The broker's reads are the kept ones where there are any (`kept`); when reading one again failed, the page's stamp says so, out of band."""
         session_id, session = current(request)
         if session is None:
             return to_login(request, clear_cookie=bool(session_id))
@@ -500,7 +502,7 @@ def create_app(settings, *, broker, scheduler=None, assistant=None, clock=time.m
         if isinstance(made, overview.LiveSessionEnded):
             sessions.forget(session_id)
             return to_login(request, why(made.error), clear_cookie=True)
-        return render("_overview_live.html", live=made, quiet=quiet)
+        return render("_overview_live.html", live=made, quiet=quiet, refresh_failed=ask.failed)
 
     # The Queue's routes first: `/queue/auto-accept` and `/queue/running-rows` before `/queue/<job id>`.
     hooks = queue.install(api, context)

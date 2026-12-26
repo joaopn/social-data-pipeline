@@ -277,7 +277,7 @@ table.matrix td.bad b { color: var(--crit); }
 .head { display: flex; align-items: center; gap: 12px; min-height: 32px; }
 .head > .right:not(.fresh) { display: flex; align-items: center; gap: 8px; }
 .fresh { color: var(--muted); font-size: 12px; white-space: nowrap; }
-.fresh a { color: var(--ink-2); border-bottom: 1px dotted var(--muted); } .fresh a:hover { color: var(--ink); text-decoration: none; }
+.fresh .btn { margin-left: 6px; }
 
 /* A menu: `<details class="menu"><summary class="btn ghost icon">⋯</summary><div class="pop">…</div></details>`, its items links or buttons (a form each); app.js closes it when another opens or on a click outside. */
 .btn.icon { justify-content: center; width: 30px; height: 30px; padding: 0; font-size: 16px; line-height: 1; } .btn.sm.icon { width: 26px; height: 26px; }

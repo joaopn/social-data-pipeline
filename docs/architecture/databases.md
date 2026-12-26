@@ -120,7 +120,7 @@ There is no table partitioning. Reddit-wide queries that are not bounded to a fe
 
 | Rule | Behaviour |
 |------|-----------|
-| Creation | On startup, the ingestion pipeline creates any missing tablespaces with `CREATE TABLESPACE`; it stops with an error naming a tablespace whose name is not lower-case letters, digits and `_`, starting with a letter or `_`, at most 63 characters (the name is written into SQL unquoted); change it in the source's PostgreSQL settings (the web UI's Config page) and in the tablespace list of `python sdp.py db setup` |
+| Creation | On startup, the ingestion pipeline creates any missing tablespaces with `CREATE TABLESPACE`; it stops with an error naming a tablespace whose name is not lower-case letters, digits and `_`, starting with a letter or `_`, at most 63 characters (the name is written into SQL unquoted); change it in the source's PostgreSQL settings (the web UI's **System → Config files**) and in the tablespace list of `python sdp.py db setup` |
 | Placement | `CREATE TABLE` and `CREATE INDEX` statements include `TABLESPACE <name>` for non-`pgdata` assignments |
 | Default | Data types assigned to `pgdata` use the default PostgreSQL data directory (no TABLESPACE clause) |
 | Classifier tables | Tables from `postgres_ml` inherit the tablespace of their parent data type |

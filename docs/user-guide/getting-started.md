@@ -18,13 +18,13 @@ python sdp.py webui setup                   # port (default 8443), addresses, ce
 python sdp.py webui start                   # start the page
 ```
 
-Open `https://localhost:<port>/`, by default `https://localhost:8443/`. The first visit shows the browser's certificate warning: compare the certificate's SHA-256 fingerprint with the one `webui setup` printed (see [The certificate](webui.md#the-certificate)). Log in with the management password. The web UI opens on the Chat window; **Management** in the top bar opens the pipeline's pages (Overview, Sources, Databases, Runs, System).
+Open `https://localhost:<port>/`, by default `https://localhost:8443/`. The first visit shows the browser's certificate warning: compare the certificate's SHA-256 fingerprint with the one `webui setup` printed (see [The certificate](webui.md#the-certificate)). Log in with the management password. The web UI opens on the Chat window; **Management** in the top bar opens the pipeline's pages: the column on the left leads to the Overview, each source, Services, Runs and System.
 
 ![The web UI's login form, asking for the management password](../assets/webui/login.png)
 
 ## Set up a database
 
-Open **Databases → Set up a database…**. It asks the questions of `python sdp.py db setup` in steps: the databases, the data base path and the export path, then each database's paths, ports and memory, then authentication and users. A field left empty takes the terminal's default.
+Open **Services** in the left column and click **Set up a database…**. It asks the questions of `python sdp.py db setup` in steps: the databases, the data base path and the export path, then each database's paths, ports and memory, then authentication and users. A field left empty takes the terminal's default.
 
 To use the chat later, turn authentication on and create a read-only user: the chat reads a database only through its MCP server on the database's read-only user.
 
@@ -32,7 +32,7 @@ To use the chat later, turn authentication on and create a read-only user: the c
 
 ## Add a source
 
-Click **Add source** at the top right. It asks the questions of `python sdp.py source add` in seven steps: **Origin**, **Files**, **Fields**, **What happens to it**, **Classifiers**, **Databases** and **Review**. On **Files** you choose the name, the data types, the four folders and the file format; on **What happens to it** you switch on the steps the source goes through (parsing, language detection, the classifiers, the databases to load) and see its execution graph redrawn as you do.
+Click **+ Add** beside **Sources** in the left column. It asks the questions of `python sdp.py source add` in seven steps: **Origin**, **Files**, **Fields**, **What happens to it**, **Classifiers**, **Databases** and **Review**. On **Files** you choose the name, the data types, the four folders and the file format; on **What happens to it** you switch on the steps the source goes through (parsing, language detection, the classifiers, the databases to load) and see its execution graph redrawn as you do.
 
 Then put the dumps in the dumps folder you chose, for Reddit by default `data/dumps/reddit/submissions/` and `data/dumps/reddit/comments/`. This is a file copy outside the browser. A Hugging Face dataset needs no copy: **Download now** on **Review** downloads it.
 
@@ -46,15 +46,15 @@ Every action shows a confirm dialog with the `sdp` command it stands for, its in
 
 ## Start the databases
 
-Open **Databases → Servers** and click **Start it now** on the card of a stopped database (the outcome of a setup offers it too). With authentication on, give the database admin password in its field. The confirm dialog says what else the start takes along, such as the database's MCP server and the scheduler. The card also has **Start**, **Stop**, **Change…**, **Reset…** and **Remove…**.
+Open **Services** and click **Start** on the row of a stopped database (the outcome of a setup offers **Start it now** too). With authentication on, give the database admin password in the panel that opens, then click **Start…**. The confirm dialog says what else the start takes along, such as the database's MCP server and the scheduler. A running database has **Stop** instead, and the menu **⋯** of its row holds **Change the setup…**, **Create indexes…**, **Reset: delete its data…** and **Remove the database…**.
 
-![Databases, Servers: StarRocks and MongoDB running with their buttons, and PostgreSQL not set up](../assets/webui/databases.png)
+![Services: rows for StarRocks and MongoDB running and PostgreSQL not set up, the two MCP servers and the query scheduler running, each with its button and menu, and no GPU worker added](../assets/webui/services.png)
 
 ## Run the pipeline
 
-Open the source in **Sources** and click **Run…** in its header (or stay on its **Pipeline** tab). Under the source's execution graph, the **Run** card has one item per profile: pick one (or click its step in the graph), fill its few fields and click **Run <profile>**. Run `parse`, then optionally `lingua` and `ml`, then the ingest profile of your database (`sr_ingest`, `mongo_ingest` or `postgres_ingest`). When the source has `lingua`, run it before the ingest: by default the ingest loads only lingua's output, so the language columns land in the main table.
+Click the source in the left column. Its **Pipeline** tab shows its execution graph, and beside it a panel with the selected step's state and figures. Click a step in the graph, open **Options** in the panel if you want other than the defaults, and click its **Run** button (**Run parse**, for instance). Run `parse`, then optionally `lingua` and `ml`, then the ingest profile of your database (`sr_ingest`, `mongo_ingest` or `postgres_ingest`). When the source has `lingua`, run it before the ingest: by default the ingest loads only lingua's output, so the language columns land in the main table.
 
-![The reddit source's Pipeline tab: its files, parse and lingua done, and sr_ingest running into StarRocks](../assets/webui/source-pipeline.png)
+![The reddit source's Pipeline tab: its files, parse and lingua done and sr_ingest running, with the panel of sr_ingest at the right and its button Follow the run](../assets/webui/source-pipeline.png)
 
 Once a run is started, the outcome links to its run page, which follows the run's output as it goes. **Cancel this run** stops it. **Runs** lists every run.
 
@@ -62,13 +62,15 @@ Once a run is started, the outcome links to its run page, which follows the run'
 
 ## Keep an eye on it
 
-The **Overview** is the first page of the Management window. On top, one line per thing that wants you, such as ports open beyond this machine, services to restart and queries waiting for your approval. Below, each source is a badge with its platform, its size on disk, its dump files and data types, the state of each step and its failed loads; click a badge to unfold its execution graph (every step it has, with its state and its files; a step opens the source's Pipeline tab) and click again to fold it. The column at the right shows the runs alive, the state of the databases, the MCP servers and the scheduler, and the GPU workers.
+The **Overview** is the first page of the Management window. On top, one line says whether the databases, the MCP servers, the scheduler and the GPU workers run. Below it comes one line per thing that wants you, such as ports open beyond this machine, services to restart and queries waiting for your approval. Then a table has one row per source: its platform and data types, its size on disk and dump files, a bar for each of its five stages (Parse, Language, Classify, Load, Results), what runs now or ran last, and its problems. **Run…** opens the source's page to run a step. The newest runs are at the bottom.
 
-![The Overview: alerts for open ports and three queries waiting, a badge per source with one unfolded to its execution graph, and the runs, services and GPU workers at the right](../assets/webui/overview.png)
+The figures are kept between views, and the head of the page says how old they are. They are read again after an action in the web UI and when a run has ended; click **Refresh** after any other change, such as dumps you copied in (see [The pages](webui.md#the-pages)).
+
+![The Overview: the services on one line, notices for open ports and three queries waiting, the table of sources with sr_ingest running on reddit, and the four newest runs](../assets/webui/overview.png)
 
 ## Let agents query, through the queue
 
-Set up the read-only MCP servers with **Databases → MCP servers → Change…** and the query scheduler with **Databases → Queue setup → Change…**: the questions of `python sdp.py db setup-mcp` and `python sdp.py db setup-jobs`. Nothing is restarted: start the scheduler with **Start** under **Queue setup**, and restart the services that **Needs attention** names with its **Restart…**.
+On **Services**, under **Access for agents**, set up the read-only MCP servers and the query scheduler with **Set up…** on their rows: the questions of `python sdp.py db setup-mcp` and `python sdp.py db setup-jobs`. Nothing is restarted: start the scheduler with **Start** on its row, and restart the services that the notice "Restart to apply" on the Overview names with its **Restart…**.
 
 The Queue window needs the web UI started after the scheduler was set up. Stop and start it in a terminal, then log in again:
 

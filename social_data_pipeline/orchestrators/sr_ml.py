@@ -7,13 +7,12 @@ Platform selection via PLATFORM env var (default: reddit).
 """
 
 import os
-import re
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from fnmatch import fnmatch
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Dict
 
 from ..core.state import PipelineState
 from ..core.config import (
@@ -43,50 +42,7 @@ from ..db.starrocks.ingest import (
     check_loaded_tables,
     yaml_type_to_sr_sql,
 )
-
-
-def detect_classifier_csvs(
-    output_dir: str,
-    classifier_name: str,
-    source_dir: str,
-    suffix: str,
-    data_types: List[str],
-    file_patterns: Dict = None,
-    file_format: str = 'csv'
-) -> List[Tuple[str, str, str]]:
-    """Detect classifier CSV/Parquet files for a given classifier.
-
-    Returns list of (filepath, data_type, file_id) tuples, sorted by path.
-    """
-    base_path = Path(output_dir) / source_dir
-    files = []
-
-    ext = 'parquet' if file_format == 'parquet' else 'csv'
-
-    patterns = {}
-    for data_type in data_types:
-        if file_patterns and data_type in file_patterns and file_format in file_patterns[data_type]:
-            base_pattern = file_patterns[data_type][file_format]
-            suffix_pattern = base_pattern.replace(rf'\.{ext}$', rf'{re.escape(suffix)}\.{ext}$')
-            patterns[data_type] = re.compile(suffix_pattern)
-        else:
-            patterns[data_type] = re.compile(rf'^.+{re.escape(suffix)}\.{re.escape(ext)}$')
-
-    for data_type in data_types:
-        type_dir = base_path / data_type
-        if not type_dir.is_dir():
-            continue
-
-        pattern = patterns.get(data_type)
-        if not pattern:
-            continue
-
-        for filepath in type_dir.glob(f"*.{ext}"):
-            if pattern.match(filepath.name):
-                file_id = f"{classifier_name}/{filepath.stem}"
-                files.append((str(filepath), data_type, file_id))
-
-    return sorted(files, key=lambda x: x[0])
+from .ml import detect_classifier_csvs
 
 
 def loaded_classifier_tables(classifier_runs, data_types, states):

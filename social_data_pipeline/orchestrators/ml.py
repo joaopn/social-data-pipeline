@@ -201,6 +201,50 @@ def detect_lingua_files(
     return result_files, source_map
 
 
+def detect_classifier_csvs(
+    output_dir: str,
+    classifier_name: str,
+    source_dir: str,
+    suffix: str,
+    data_types: List[str],
+    file_patterns: Dict = None,
+    file_format: str = 'csv'
+) -> List[Tuple[str, str, str]]:
+    """Detect classifier CSV/Parquet files for a given classifier.
+
+    Returns list of (filepath, data_type, file_id) tuples, sorted by path.
+    """
+    base_path = Path(output_dir) / source_dir
+    files = []
+
+    ext = 'parquet' if file_format == 'parquet' else 'csv'
+
+    patterns = {}
+    for data_type in data_types:
+        if file_patterns and data_type in file_patterns and file_format in file_patterns[data_type]:
+            base_pattern = file_patterns[data_type][file_format]
+            suffix_pattern = base_pattern.replace(rf'\.{ext}$', rf'{re.escape(suffix)}\.{ext}$')
+            patterns[data_type] = re.compile(suffix_pattern)
+        else:
+            patterns[data_type] = re.compile(rf'^.+{re.escape(suffix)}\.{re.escape(ext)}$')
+
+    for data_type in data_types:
+        type_dir = base_path / data_type
+        if not type_dir.is_dir():
+            continue
+
+        pattern = patterns.get(data_type)
+        if not pattern:
+            continue
+
+        for filepath in type_dir.glob(f"*.{ext}"):
+            if pattern.match(filepath.name):
+                file_id = f"{classifier_name}/{filepath.stem}"
+                files.append((str(filepath), data_type, file_id))
+
+    return sorted(files, key=lambda x: x[0])
+
+
 def run_pipeline(profile: str = "lingua", config_dir: str = "/app/config", target_classifier: Optional[str] = None):
     """Run the ML classifier pipeline."""
     config = load_config(config_dir=config_dir, profile=profile)

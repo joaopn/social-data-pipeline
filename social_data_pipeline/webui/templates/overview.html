@@ -29,7 +29,7 @@
   {%- endif %}
   {%- endif %}
   {{ ov.workers(workers.rows if workers.ok else []) }}
-  <a class="right small" href="/databases">Services →</a>
+  <a class="right small" href="/services">Services →</a>
 </section>
 
 <section class="ov-notices" aria-labelledby="attention-title">
@@ -46,7 +46,7 @@
   {%- endif %}
   {%- if databases.ok %}
   {%- for name in databases.unauthenticated %}
-  {{ ov.notice("No authentication", "the database " ~ name ~ " runs without it: its port lets anyone read and change its data.", href="/databases", button="Services") }}
+  {{ ov.notice("No authentication", "the database " ~ name ~ " runs without it: its port lets anyone read and change its data.", href="/services", button="Services") }}
   {%- endfor %}
   {%- if databases.open_ports %}
   {%- set count = databases.open_ports | map(attribute="ports") | map("length") | sum %}

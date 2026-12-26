@@ -1048,18 +1048,18 @@ def health_rows(blocks, services, claude):
         rows.append(_part("", "not set up", "Chat sandbox", ["no chat for the web UI"]))
 
     if not databases["ok"]:
-        rows.append(_not_read("Databases and MCP servers", databases, ("/databases", "Databases")))
+        rows.append(_not_read("Databases and MCP servers", databases, ("/services", "Services")))
     else:
         for row in databases["rows"]:
             cls, state = service(row["running"], row["name"])
             ports = ("ports " if len(row["ports"]) > 1 else "port ") + ", ".join(row["ports"])
             details = [None if state in ("running", "stopped") else "running", ports, "authentication " + ("on" if row["admin_user"] is not None else "off")]
             details.append(found(row["name"]) if state == "stopped" else "no findings" if row["name"] in results and state == "running" else None)
-            rows.append(_part(cls, state, row["title"], details, ("/databases/" + row["db"] if row["db"] else "/databases", "Databases")))
+            rows.append(_part(cls, state, row["title"], details, ("/services", "Services")))
     if not verify["ok"]:
-        rows.append(_not_read("Setup check", verify, ("/databases?tab=verify", "Databases")))
+        rows.append(_not_read("Setup check", verify, ("/services", "Services")))
     if databases["ok"]:
-        servers, link = databases["mcp"], ("/databases?tab=mcp", "Databases")
+        servers, link = databases["mcp"], ("/services", "Services")
         up = sum(server["running"] for server in servers)
         listed = [f"{server['name']} {server['port']}" + ("" if server["running"] else " (stopped)") for server in servers] + (["read-only"] if all(server["read_only"] for server in servers) else [])
         if not servers:
@@ -1069,7 +1069,7 @@ def health_rows(blocks, services, claude):
         else:
             rows.append(_part("wait", f"{up} of {len(servers)} running" if up else "stopped", "MCP servers", [*listed, found("mcp")], link))
 
-    link = ("/workers", "Workers")
+    link = ("/services", "Services")
     if not workers["ok"]:
         rows.append(_not_read("GPU workers", workers, link))
         return rows

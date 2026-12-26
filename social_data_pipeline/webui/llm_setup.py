@@ -162,7 +162,7 @@ def install(api, ctx):
 
     @api.get("/setup/mcp")
     async def mcp_page(request: Request):
-        return await settings_page(request, "setup_mcp.html", "Set up the MCP servers", "/databases?tab=mcp")
+        return await settings_page(request, "setup_mcp.html", "Set up the MCP servers", "/services")
 
     @api.post("/setup/mcp")
     async def mcp_post(request: Request):
@@ -170,7 +170,7 @@ def install(api, ctx):
 
     @api.get("/setup/queue")
     async def queue_page(request: Request):
-        return await settings_page(request, "setup_queue.html", "Set up the query scheduler", "/databases?tab=queue")
+        return await settings_page(request, "setup_queue.html", "Set up the query scheduler", "/services")
 
     @api.post("/setup/queue")
     async def queue_post(request: Request):

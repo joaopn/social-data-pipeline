@@ -366,7 +366,7 @@ def install(api, ctx):
         if session is None:
             return ctx.to_login(request, clear_cookie=bool(session_id))
         drop_draft(session.work)
-        return RedirectResponse("/databases", status_code=303)
+        return RedirectResponse("/services", status_code=303)
 
     @api.post("/databases/setup/{step}")
     async def post_step(request: Request, step: str):

@@ -5,7 +5,7 @@ It is not collected by pytest. It builds a throwaway deployment in a temp folder
 
 1. `sdp.py broker passwd` and `sdp.py broker start` through the CLI; then the host module's setup with scripted answers (a free port, the gateway address of Docker's default `bridge` network and one name as the one answer of addresses and names, a generated certificate): the image is built, the files of `.sdp/webui` are private, the certificate's fingerprint is the SHA-256 of the certificate.
 2. The host module's start: the container is created and started and the broker answers from inside it. The stand-in of MongoDB is started with `docker compose`.
-3. Over HTTPS, with the generated certificate as the only trust root: `/healthz`; a foreign `Host` refused; the login page's headers; a wrong and a right login (a form post with the right `Origin`); the Overview lists the source `demo`; a POST with a foreign `Origin` refused. The addresses `/databases`, `/workers` and `/config` lead (303) to the pages that replaced them, and System opens on Health with its rows Broker and Docker. The figures kept per login: a second Overview and a second Services page say how old their figures are, and the broker's audit log, which counts a session's reads without naming them, counts one read for five more openings of Services and one of the Overview (so none for Services and one for the Overview: the list of runs, the only read of that page that is never kept). The log is written about once a minute, so this step takes two to three minutes. Then the actions, sent as the pages' forms send them: a run of the profile `parse` of `demo` (the deployment's compose file runs a program that prints a line every second and exits with code 3 on an interrupt) chosen, shown on its pending page with its command, confirmed and linked from its outcome; its output followed through the output view until it holds the program's lines; the run cancelled through its pending page, and its output view then stopping with the line of the interrupt; `db.stop` confirmed, after which Services, which said that MongoDB runs, says that it is stopped without being told to read again; a database admin password kept for the session; `db.unsetup_jobs` (a step-up verb) refused with a wrong management password, the pending action kept, and run with the right one; System's tab Activity listing those calls; and no password and no token of 43 characters but the page's own form token in any page. With `--browser PYTHON`, the scheduler's settings file is written again and `check_webui_browser.py` is run with that interpreter (one with Playwright) against the running page. Then the logout (the old cookie no longer works).
+3. Over HTTPS, with the generated certificate as the only trust root: `/healthz`; a foreign `Host` refused; the login page's headers; a wrong and a right login (a form post with the right `Origin`); the Overview lists the source `demo`; a POST with a foreign `Origin` refused. The addresses `/databases`, `/workers` and `/config` lead (303) to the pages that replaced them, and System opens on Health with its rows Broker and Docker. The figures kept per login: a second Overview and a second Services page say how old their figures are, and the broker's audit log, which counts a session's reads without naming them, counts two reads for one more opening of the Overview and five of Services within five seconds: the question whether the session lives, which every page asks first and whose yes is believed for five seconds, and the Overview's list of runs, the only read of the two pages that is never kept; a read by each opening of Services would add five. The log is written about once a minute, so this step takes two to three minutes. Then the actions, sent as the pages' forms send them: a run of the profile `parse` of `demo` (the deployment's compose file runs a program that prints a line every second and exits with code 3 on an interrupt) chosen, shown on its pending page with its command, confirmed and linked from its outcome; its output followed through the output view until it holds the program's lines; the run cancelled through its pending page, and its output view then stopping with the line of the interrupt; `db.stop` confirmed, after which Services, which said that MongoDB runs, says that it is stopped without being told to read again; a database admin password kept for the session; `db.unsetup_jobs` (a step-up verb) refused with a wrong management password, the pending action kept, and run with the right one; System's tab Activity listing those calls; and no password and no token of 43 characters but the page's own form token in any page. With `--browser PYTHON`, the scheduler's settings file is written again and `check_webui_browser.py` is run with that interpreter (one with Playwright) against the running page. Then the logout (the old cookie no longer works). At last a login of its own opens the Overview and Services, so that Services can be drawn from kept figures alone, and the management password is changed with `sdp.py broker passwd`, which ends the session in the broker and tells the web UI nothing: once the last yes is no longer believed, Services answers the way to the login page and none of the figures. The password is then set back for the steps below.
 4. The channel of a login needs both signs of the machine itself (the local port, and the gateway's address, as which Docker shows a client on 127.0.0.1): wrong logins through 127.0.0.1 until the web UI's own limit refuses them, after which the broker's `local` budget is empty (a login sent straight to the broker's socket on `local` is `throttled`, on `remote` it is not), and a right login through the bridge address (the other port, which Docker reaches through its proxy) still succeeds: it was sent as `remote`.
 5. `docker inspect`: the user, the read-only root, the dropped capabilities, the security options, the two read-only mounts and no other (no Docker socket), the network, the published ports (127.0.0.1 to 8444, the bridge address to 8443).
 6. From inside the container: the broker's socket answers `hello`; a name on the internet does not resolve and an address on it cannot be reached; nothing can be written to `/run/sdp`, `/tls` or the root.
@@ -43,10 +43,13 @@ from social_data_pipeline import webui_host as host
 from social_data_pipeline.control import client as broker_client
 
 MANAGEMENT = "made-up-management-password-a51c"
+NEW_MANAGEMENT = "another-made-up-management-password-7c2d"
 DB_PASSWORD = "made-up-db-admin-password-0f3e"
 NAME = "webui-check.example"
 RUN_IMAGE = "python:3.13-alpine"
 PROGRAM = "import sys, time\ntry:\n    n = 0\n    while True:\n        print('line', n, flush=True)\n        n += 1\n        time.sleep(1)\nexcept KeyboardInterrupt:\n    print('interrupted', flush=True)\n    sys.exit(3)\n"
+# How long the web UI believes the broker's yes that a session lives (`webui.queue.SESSION_CHECK_SECONDS`, which this script does not import: it needs FastAPI).
+SESSION_CHECK_SECONDS = 5
 TOKEN_LIKE = re.compile(r"(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])")
 CSP = "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
 
@@ -274,6 +277,28 @@ def check_https(deployment, cafile, browser):
     check(status == 303 and cookies and "Max-Age=0" in cookies[0], "the logout clears the cookie")
     status, headers, _, _ = page.request("GET", "/overview")
     check(status == 303 and headers.get("location") == "/login", "the old cookie no longer opens the Overview")
+    check_ended_session(deployment, cafile)
+
+
+def check_ended_session(deployment, cafile):
+    print("3c. the kept figures of a session the broker has ended")
+    page = Page(deployment.port, cafile)
+    status, _, _, cookies = page.request("POST", "/login", headers=page.origin, form={"password": MANAGEMENT})
+    check(status == 303 and cookies, "a login of its own")
+    page.cookie = cookies[0].split(";")[0].split("=", 1)[1]
+    page.request("GET", "/overview")
+    page.request("GET", "/services")
+    status, _, text, _ = page.request("GET", "/services")
+    figures = ("MongoDB", "27017", "./data/database/mongo", "/sources/demo", "figures from")
+    check(status == 200 and all(figure in text for figure in figures), f"Services shows its kept figures: {figures}")
+    code, _ = deployment.cli("broker", "passwd", stdin=f"{NEW_MANAGEMENT}\n{NEW_MANAGEMENT}\n")
+    check(code == 0, "the management password changed with `sdp.py broker passwd`")
+    time.sleep(SESSION_CHECK_SECONDS + 1)
+    status, headers, text, _ = page.request("GET", "/services")
+    check(status == 303 and headers.get("location") == "/login?why=ended", f"Services then answers {status} to {headers.get('location')}")
+    check(not any(figure in text for figure in figures), f"and none of the kept figures ({len(text)} characters)")
+    code, _ = deployment.cli("broker", "passwd", stdin=f"{MANAGEMENT}\n{MANAGEMENT}\n")
+    check(code == 0, "the management password set back")
 
 
 def reads_counted(deployment, session):
@@ -309,13 +334,16 @@ def check_pages(deployment, page):
     # The runs are read at every view, so a line of counts comes; it closes what was read so far.
     page.request("GET", "/runs")
     next_reads_counted(deployment, session, known)
-    for path in ("/overview", "/services"):
-        status, _, text, _ = page.request("GET", path)
+    # Past the last yes, so that the openings below begin with exactly one question whether the session lives, and all of them end while its yes is believed.
+    time.sleep(SESSION_CHECK_SECONDS + 1)
+    started = time.monotonic()
+    answers = [(path, *page.request("GET", path)) for path in ("/overview", *["/services"] * 5)]
+    seconds = time.monotonic() - started
+    for path, status, _, text, _ in answers[:2]:
         check(status == 200 and "figures from" in text, f"a second GET {path} succeeds and says how old its figures are")
-    for _ in range(4):
-        page.request("GET", "/services")
+    check(seconds < SESSION_CHECK_SECONDS, f"one opening of the Overview and five of Services took {seconds:.1f} s, less than the {SESSION_CHECK_SECONDS} s for which one yes is believed")
     counted = next_reads_counted(deployment, session, known + 1)
-    check(counted == 1, f"the audit log counts one read for five openings of Services and one of the Overview: none for Services, one (the runs) for the Overview (counted: {counted})")
+    check(counted == 2, f"the audit log counts two reads for them: whether the session lives, and the Overview's runs; none for Services (counted: {counted})")
 
 
 def pending_and_confirm(page, token, action, fields, password=None, seen=None):

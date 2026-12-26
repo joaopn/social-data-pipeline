@@ -442,7 +442,7 @@ def test_the_run_page_shows_the_facts_and_a_cancel_form_only_while_alive(client,
     assert 'name="action" value="run.cancel"' in page and f'name="run_id" value="{RUN_ID}"' in page and "filter=RS_*" in page
     assert [request["fields"] for request in broker.requests if request["verb"] == "run.list"][-1] == {"limit": 1000}
     page = client.get("/runs/r20261121T101500-ffffff").text
-    assert "run.cancel" not in page and "<dd>finished</dd>" in page
+    assert "run.cancel" not in page and '<dd><span class="st ok"><i></i>finished</span></dd>' in page
     page = client.get("/runs/r20261121T101500-eeeeee").text
     assert "does not hold this run" in page and 'class="output-view"' in page
 

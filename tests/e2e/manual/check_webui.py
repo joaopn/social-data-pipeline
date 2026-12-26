@@ -423,7 +423,7 @@ def check_actions(deployment, page, token):
     shown, end = follow_output(page, run_id, lambda shown, end: end is not None and "ended" in end, seen)
     check(end is not None and "has ended" in end and "interrupted\n" in shown, f"the output view stops after the cancel, with the program's last line ({[line for line in shown.splitlines() if line.strip()][-1]!r}): {end}")
     _, _, text, _ = page.request("GET", f"/runs/{run_id}")
-    check("<dd>cancelled</dd>" in text and "<dd>3</dd>" in text, "the run page says cancelled, exit code 3")
+    check("cancelled \u00b7 exit 3</span></dd>" in text and "<dd>3</dd>" in text, "the run page says cancelled, exit code 3")
     _, _, text, _ = page.request("GET", "/services")
     seen.append(text)
     offered = {name for name in ("db.stop", "session.set_db_password", "db.unsetup_jobs") if f'name="action" value="{name}"' in text}

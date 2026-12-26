@@ -13,7 +13,8 @@
   <p class="muted mt">The list of runs does not hold this run: it is not among the newest 1000 recorded runs, or it was started in a terminal and has ended.</p>
   {%- else %}
   {%- set run = block.run %}
-  <div class="row wrap"><h1 id="facts-title">{% if run.label is not none %}{{ run.label }}{% else %}<span class="mono">{{ run.profile }}</span> · {{ run.source }}{% endif %}</h1>{% with row = run %}{% include "_run_pill.html" %}{% endwith %}
+  {%- set state %}<span class="st{{ ' ' ~ run.cls if run.cls }}"{% if run.hint %} title="{{ run.hint }}"{% endif %}><i></i>{{ run.word }}</span>{% endset %}
+  <div class="row wrap"><h1 id="facts-title">{% if run.label is not none %}{{ run.label }}{% else %}<span class="mono">{{ run.profile }}</span> · {{ run.source }}{% endif %}</h1>{{ state }}
     {%- if run.alive %}<span class="right row">{{ forms.button("run.cancel", "Cancel this run", {"run_id": run_id}, "danger") }}</span>{% endif %}</div>
   {%- if run.label is none %}
   <div class="cli mt"><span>python sdp.py run <b>{{ run.profile }}</b> --source=<b>{{ run.source }}</b></span></div>
@@ -27,7 +28,7 @@
     <dt>Source</dt><dd>{% if run.source_href %}<a href="{{ run.source_href }}">{{ run.source }}</a>{% else %}{{ run.source }}{% endif %}</dd>
     <dt>Fields</dt><dd>{% for key, value in run.flags %}<span class="tag">{{ key }}={{ value }}</span> {% else %}<span class="muted">none</span>{% endfor %}</dd>
     <dt>Started by</dt><dd>{{ run.started_by }}</dd>
-    <dt>State</dt><dd>{{ run.state }}</dd>
+    <dt>State</dt><dd>{{ state }}</dd>
     <dt>Started</dt><dd>{{ run.started }}</dd>
     <dt>Ended</dt><dd>{{ run.ended }}</dd>
     <dt>Exit code</dt><dd>{{ run.exit_code }}</dd>

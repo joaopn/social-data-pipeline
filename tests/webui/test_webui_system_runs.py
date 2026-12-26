@@ -81,3 +81,11 @@ def test_a_failed_run_says_failed_and_a_finished_one_finished(client, broker):
     page = main_html(client.get("/runs").text)
     assert re.findall(r'<td><span class="st ?(\w*)"[^>]*><i></i>([^<]*)</span></td>', page) == [("bad", "failed \u00b7 exit 1"), ("ok", "finished"), ("", "finished")]
     assert page.count(">2 h 04 min</td>") == 3
+
+
+def test_the_page_of_a_failed_run_says_failed_as_the_list_does(client, broker):
+    """Bug class: a run that ended with an exit code of 1 shown as "finished" on its own page while the Runs list says it failed."""
+    run = a_run(state="finished", exit_code=1, ended="2026-11-21T12:19:00Z")
+    broker.answers["run.list"] = run_list(run)
+    page = main_html(client.get(f"/runs/{run['id']}").text)
+    assert page.count('<span class="st bad"><i></i>failed \u00b7 exit 1</span>') == 2 and "finished" not in page

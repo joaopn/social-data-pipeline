@@ -58,7 +58,7 @@ SOURCE_TAB_ALIASES = {"pipeline": "graph"}
 SYSTEM_TABS = (("health", "Health"), ("activity", "Activity"), ("config", "Config files"), ("permissions", "Permissions"))
 # The classes of the table of actions on the Permissions tab: what one means.
 PERMISSIONS = (("read", "Read", "any logged-in session"), ("write", "Write", "asks to confirm, or saves with one click"), ("step_up", "Step-up", "asks for the management password again"))
-# The states of a run on the Runs page: the kit's `.st` class, the words, and what they mean where the words alone do not say it; a finished run's depend on its exit code (`runs_rows`).
+# The states of a run on the Runs page and on its own page: the kit's `.st` class, the words, and what they mean where the words alone do not say it; a finished run's depend on its exit code (`runs_rows`).
 RUN_STATES = {
     "starting": ("run", "starting", None), "running": ("run", "running", None), "cancelled": ("", "cancelled", None),
     "detached": ("wait", "detached", "It still runs, but what started it is gone: its end will not be recorded."),
@@ -477,6 +477,8 @@ def install(api, ctx, queue_hooks):
 
         def build(session, answers):
             block = pages.build(answers, {"runs": partial(pages.run_facts_block, run_id=run_id)})["runs"]
+            if block["ok"] and block["run"] is not None:
+                block["run"] = runs_rows([block["run"]], time.time())[0]
             view_id = session.work.add_view(View(run_id=run_id, offset=offset))
             return {"run_id": run_id, "block": block, "view_id": view_id, "first_href": output_href(run_id, offset, view_id), "offset": offset}
 
@@ -963,7 +965,7 @@ def lasted(seconds):
 
 
 def runs_rows(rows, now):
-    """The rows of the Runs page from those of `pages.runs_block`, each with `cls`, `word` and `hint` (its state: RUN_STATES, or a finished run's by its exit code), `lasted` (from its start to its end, or to `now` while it runs; None when that is not known), `what` (the profile, or a task's label without the source it ends with) and `joint` (what stands between that and the source)."""
+    """The rows of the Runs page from those of `pages.runs_block` (a run's own page passes its one row), each with `cls`, `word` and `hint` (its state: RUN_STATES, or a finished run's by its exit code), `lasted` (from its start to its end, or to `now` while it runs; None when that is not known), `what` (the profile, or a task's label without the source it ends with) and `joint` (what stands between that and the source)."""
     made = []
     for row in rows:
         code = None if row["exit_code"] == "-" else row["exit_code"]

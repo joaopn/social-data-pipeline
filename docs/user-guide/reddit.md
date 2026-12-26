@@ -62,7 +62,7 @@ A record without an `id` (missing, null or empty text) gives no row: it is count
 
 ## Fields
 
-The template extracts 30 fields for submissions and 20 for comments, after `dataset` and `id`, in this order within each data type:
+The template extracts 33 fields for submissions and 21 for comments, after `dataset` and `id`, in this order within each data type:
 
 | Group | Field | Type | Data types | How it is filled |
 |-------|-------|------|------------|------------------|
@@ -79,11 +79,13 @@ The template extracts 30 fields for submissions and 20 for comments, after `data
 | Core | `controversiality` | boolean | comments | The dump's 0 and 1 as false and true (see [Named conversions](#named-conversions)) |
 | Core | `total_awards_received` | integer | both | The dump's value |
 | Subreddit | `subreddit` | text | both | The dump's value, lowercased |
+| Subreddit | `subreddit_type` | text | both | The dump's value (see [Subreddit type, spoiler and post hint](#subreddit-type-spoiler-and-post-hint)) |
 | Subreddit | `subreddit_subscribers` | integer | submissions | The dump's value |
 | Status | `stickied` | boolean | both | The dump's value |
 | Status | `gilded` | integer | both | The dump's value |
 | Status | `distinguished` | text | both | The dump's value |
 | Status | `locked`, `quarantine`, `over_18` | boolean | submissions | The dump's values |
+| Status | `spoiler` | boolean | submissions | The dump's value (see [Subreddit type, spoiler and post hint](#subreddit-type-spoiler-and-post-hint)) |
 | Status | `is_deleted` | boolean | both | Whether the record was deleted or removed (see [Deleted and removed content](#deleted-and-removed-content)) |
 | Status | `removal_type` | text | both | The name of the removal; empty when the record is not removed (see [Deleted and removed content](#deleted-and-removed-content)) |
 | Status | `is_ad` | boolean | submissions | Whether the submission is an advertisement (see [Edits and advertisements](#edits-and-advertisements)) |
@@ -93,6 +95,7 @@ The template extracts 30 fields for submissions and 20 for comments, after `data
 | Author | `author_flair_text` | text | both | The dump's value |
 | Author | `author_created_utc` | integer | both | The dump's value |
 | Author | `is_submitter` | boolean | comments | The dump's value |
+| Content | `post_hint` | text | submissions | The dump's value (see [Subreddit type, spoiler and post hint](#subreddit-type-spoiler-and-post-hint)) |
 | Content | `link_flair_text`, `domain`, `url`, `title`, `selftext` | text | submissions | The dump's values |
 | Content | `body` | text | comments | The dump's value |
 
@@ -135,6 +138,20 @@ The dump's `edited` field holds `false`, `true` or the time of the edit, so it b
 A time in `edited` with a fraction of a second, or an `edited` or `_meta.is_edited` of another kind (a text, for example), fails the file.
 
 `is_ad` (submissions) is true when `promoted` is true, when `is_created_from_ads_ui` is true, or when the record carries the key `promoted` at all, whatever its value; it is false otherwise. A `promoted` or `is_created_from_ads_ui` that is neither a boolean nor null fails the file.
+
+## Subreddit type, spoiler and post hint
+
+These three fields are stored as the dump has them: nothing is derived, lowercased or translated. Only some dumps have them:
+
+| Field | Dumps that have it | Values |
+|-------|--------------------|--------|
+| `subreddit_type` | Submissions of 2005-06 to 2010-12 and from 2017-11 on; comments from 2017-11 on | `public`, `restricted`, `user`, `private`, `archived`, `gold_restricted`, `gold_only`, `employees_only` |
+| `spoiler` | Submissions of 2005-06 to 2010-12 and from 2016-10 on | true, false |
+| `post_hint` | Submissions of 2005-06 to 2010-12 and from 2014-01 on, on part of the records only (38.7 % of all submissions) | `image`, `link`, `self`, `rich:video`, `hosted:video`, `video`, `gallery` |
+
+A record whose dump does not have the field, or that has no value or null for it, gets an empty value (NULL), never `false` or empty text. An empty `spoiler` therefore does not say that the submission was not marked as a spoiler.
+
+In dumps from 2023-11 on, Arctic Shift retrieves each record a second time about 36 hours after the first and refreshes a fixed list of fields (see [Retrieval time](#retrieval-time)): `spoiler` is on that list, while `subreddit_type` and `post_hint` are not and hold the value of the first retrieval.
 
 ## id10
 

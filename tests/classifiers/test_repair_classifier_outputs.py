@@ -1,7 +1,12 @@
 """The re-parse modes of `repair_classifier_outputs.py`: the report counts what differs between a classifier file and its new language detection file, and the repair carries the new file's ids, authors and subreddits into a copy of the classifier file, refusing any row it cannot match to exactly one new row."""
 
+import sys
+from pathlib import Path
+
 import polars as pl
 import pyarrow.parquet as pq
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
 import repair_classifier_outputs as rco
 

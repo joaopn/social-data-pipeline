@@ -149,10 +149,10 @@ Two scripts at the top of the repository fix classifier outputs written by older
 
 | Script | Use it when | What it does |
 |--------|-------------|--------------|
-| `repair_classifier_outputs.py <in> <out> --platform-config ... --lingua-dir ... --suffix ...` | Parquet outputs have string score columns, or lack `retrieved_utc` | Casts columns to the `platform.yaml` types and scores to Float32, re-adds `retrieved_utc` from the matching Lingua file by `id`, reorders columns, and skips files with `LABEL_*` columns (those need reclassifying) |
-| `repair_classifier_outputs.py reparse-report <classifier_dir> --lingua-dir ... --suffix ...` | The source was parsed again and language detection ran again on the new parse; the classifier outputs are older | Prints, per classifier file, what differs from its new language detection file; changes nothing |
-| `repair_classifier_outputs.py reparse-repair <classifier_dir> <output_dir> [files ...] --lingua-dir ... --suffix ...` | The same, after the report | Writes copies of the classifier files whose ids, authors and subreddits come from the new language detection files |
-| `convert_csv_classifier_outputs.py <in> <out> --platform-config ...` | Outputs are CSV or CSV.zst from before Parquet | Converts to typed Parquet with the same column order and snake_case score names as fresh outputs (`--keep-score-names` keeps the originals) |
+| `scripts/repair_classifier_outputs.py <in> <out> --platform-config ... --lingua-dir ... --suffix ...` | Parquet outputs have string score columns, or lack `retrieved_utc` | Casts columns to the `platform.yaml` types and scores to Float32, re-adds `retrieved_utc` from the matching Lingua file by `id`, reorders columns, and skips files with `LABEL_*` columns (those need reclassifying) |
+| `scripts/repair_classifier_outputs.py reparse-report <classifier_dir> --lingua-dir ... --suffix ...` | The source was parsed again and language detection ran again on the new parse; the classifier outputs are older | Prints, per classifier file, what differs from its new language detection file; changes nothing |
+| `scripts/repair_classifier_outputs.py reparse-repair <classifier_dir> <output_dir> [files ...] --lingua-dir ... --suffix ...` | The same, after the report | Writes copies of the classifier files whose ids, authors and subreddits come from the new language detection files |
+| `scripts/convert_csv_classifier_outputs.py <in> <out> --platform-config ...` | Outputs are CSV or CSV.zst from before Parquet | Converts to typed Parquet with the same column order and snake_case score names as fresh outputs (`--keep-score-names` keeps the originals) |
 
 ### After a new parse: `reparse-report` and `reparse-repair`
 
@@ -172,7 +172,7 @@ These two modes compare a classifier's outputs with a language detection run mad
 **`reparse-report`** changes nothing on disk. For each classifier file it prints one line: its row count, how many of its ids the new language detection file lacks (with up to 5 examples), how many rows differ from the new file in `author`, `subreddit` and `retrieved_utc` (an empty text against null is a difference, counted again in its own sub-count), how many rows now have a `lang` outside `--languages`, and, with `--old-lingua-dir`, how many rows of the two language detection files have a different `lang` and how many of them moved into or out of `--languages`. Then the file's columns with their Arrow types, and at the end a total line. It exits with 0 whatever it finds.
 
 ```bash
-python repair_classifier_outputs.py reparse-report \
+python scripts/repair_classifier_outputs.py reparse-report \
     /path/to/output/reddit/go_emotions \
     --lingua-dir /path/to/output/reddit/lingua \
     --suffix _emotions_en \
@@ -183,7 +183,7 @@ python repair_classifier_outputs.py reparse-report \
 **`reparse-repair`** writes a repaired copy of each classifier file (all of the folder, or the files named after the output folder). A row agrees with a row of the new language detection file when both have the same `author` and `subreddit` (an empty text in the classifier file equals null) and the same `retrieved_utc` (null equals null). A row whose id is in the new file must agree with that file's row, and then takes its `author` and `subreddit`. A row whose id is not there (an id that was cut short) takes `id`, `author` and `subreddit` from the one row of the new file whose id starts with it and agrees with it. The file stops, with nothing written for it and up to 5 of the rows named, when a row whose id is in the new file does not agree with it, when a row has no such longer match or several, when two rows would take the same new id, or when a new id is already held by another row; the run then goes on with the next file and exits with 1 at the end. Existing outputs are skipped, and a file with no language detection file counts as failed.
 
 ```bash
-python repair_classifier_outputs.py reparse-repair \
+python scripts/repair_classifier_outputs.py reparse-repair \
     /path/to/output/reddit/go_emotions \
     /path/to/output/reddit/go_emotions_reparsed \
     --lingua-dir /path/to/output/reddit/lingua \

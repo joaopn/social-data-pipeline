@@ -20,7 +20,7 @@ output files are skipped, so interrupted runs can be resumed. Row counts are
 verified after every write.
 
 Usage:
-    python repair_classifier_outputs.py \
+    python scripts/repair_classifier_outputs.py \
         /mnt/datasets/sdp/output/reddit/go_emotions \
         /mnt/datasets/sdp/output/reddit/go_emotions_repaired \
         --platform-config config/sources/reddit/platform.yaml \
@@ -36,14 +36,14 @@ Two further modes compare classifier outputs with a new language detection run m
 Both modes read only the columns they need, in hash buckets of the ids, so memory follows the bucket size, not the file size. Two integer columns of different widths (`retrieved_utc` as a 64-bit integer in a classifier file and a 32-bit one in a new file) are compared by value; any other type difference between the two files is not compared in the report and stops the file in the repair.
 
 Usage:
-    python repair_classifier_outputs.py reparse-report \
+    python scripts/repair_classifier_outputs.py reparse-report \
         /mnt/datasets/sdp/output/reddit/go_emotions \
         --lingua-dir /mnt/datasets/sdp/output/reddit/lingua \
         --suffix _emotions_en \
         --languages en \
         --old-lingua-dir /mnt/datasets/sdp/output/reddit/lingua_old
 
-    python repair_classifier_outputs.py reparse-repair \
+    python scripts/repair_classifier_outputs.py reparse-repair \
         /mnt/datasets/sdp/output/reddit/go_emotions \
         /mnt/datasets/sdp/output/reddit/go_emotions_reparsed \
         --lingua-dir /mnt/datasets/sdp/output/reddit/lingua \

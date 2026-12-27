@@ -28,7 +28,7 @@ a SIGKILL (e.g. the OOM killer) can only leave a .temp, which is cleaned up on
 the next run.
 
 Usage:
-    python convert_csv_classifier_outputs.py \
+    python scripts/convert_csv_classifier_outputs.py \
         /mnt/datasets/sdp/output/reddit/multilingual_sentiment \
         /mnt/datasets/sdp/output/reddit/multilingual_sentiment_v2 \
         --platform-config config/sources/reddit/platform.yaml
@@ -45,6 +45,9 @@ import polars as pl
 import pyarrow as pa
 import pyarrow.csv as pacsv
 import pyarrow.parquet as pq
+
+# The script's own folder is on the import path, the repository root is not.
+sys.path.insert(1, str(Path(__file__).resolve().parent.parent))
 
 from repair_classifier_outputs import build_cast_expr, load_platform_types
 # Shared with the transformer classifier's output-column naming, so converted

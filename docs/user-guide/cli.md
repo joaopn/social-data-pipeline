@@ -70,6 +70,7 @@ With a `pipx` install (see [Install](install.md)) the same commands are `sdp <gr
 | `python sdp.py source status [name]` | Show source processing and ingestion status (all sources by default) |
 | `python sdp.py source progress [name] [--json]` | Show how many files each processing stage (parse, lingua, classifiers) has finished, counted in the stage output folders |
 | `python sdp.py source size [name] [--json]` | Show how much disk space each source's dumps, extracted, parsed and output folders take (regular files only, links inside a folder not followed), and their total |
+| `python sdp.py source pending [name] [--json]` | Show, for each step the source has, how many files a run would take if it were started now, and how many are done |
 | `python sdp.py source error-logs [name] [--profile <profile>]` | Show database ingestion error logs; `--profile` (`-p`) filters by ingestion profile: `postgres_ingest`, `postgres_ml`, `mongo_ingest`, `sr_ingest` or `sr_ml` |
 
 `source add` walks you through platform selection, file patterns, fields, indexes, and optional classifier configuration. The name decides the platform: `reddit` uses the Reddit platform, any other name a platform of your own. With `--hf`, it fetches the Hugging Face dataset's metadata (configs, fields, types) to pre-populate defaults; you still go through the full interactive setup. All per-source config is written to `config/sources/<name>/`.
@@ -77,6 +78,8 @@ With a `pipx` install (see [Install](install.md)) the same commands are `sdp <gr
 `source add`, `source configure`, `source add-classifiers`, `source download`, `source status` and `source error-logs` refuse a name that is not one folder name (`.` or `..`, or with `/`, `\` or a control character, or longer than 255 bytes) with exit code 1, before anything under `config/sources/` is read or written.
 
 `source status` reads pipeline state files to show ingestion progress (datasets processed, in progress, failed) without querying the database. `source error-logs` shows the full error details and the relevant mongoimport log output for failed datasets.
+
+`source pending` counts what `run` would take with its usual settings: no `--filter`, and `parse` skips the files that already have a lingua output. Each classifier of `ml` is a step of its own, and `sr_ml` and `postgres_ml` count result files, one per classifier and input file. It only reads: it writes nothing and asks no database, so a load whose state files are gone counts every file until its next run. A step whose config, files or state cannot be read says so and leaves the others. A name that is not a configured source ends with exit code 1. The web UI shows the same figures (see [What "to run" counts](webui.md#what-to-run-counts)).
 
 ## Pipeline (`python sdp.py run`)
 

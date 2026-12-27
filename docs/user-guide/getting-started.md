@@ -62,11 +62,11 @@ Once a run is started, the outcome links to its run page, which follows the run'
 
 ## Keep an eye on it
 
-The **Overview** is the first page of the Management window. On top, one line says whether the databases, the MCP servers, the scheduler and the GPU workers run. Below it comes one line per thing that wants you, such as ports open beyond this machine, services to restart and queries waiting for your approval. Then a table has one row per source: its platform and data types, its size on disk and dump files, a bar for each of its five stages (Parse, Language, Classify, Load, Results), what runs now or ran last, and its problems. **Run…** opens the source's page to run a step. The newest runs are at the bottom.
+The **Overview** is the first page of the Management window. On top, one line says whether the databases, the MCP servers, the scheduler and the GPU workers run. Below it comes one line per thing that wants you, such as ports open beyond this machine, services to restart and queries waiting for your approval. While a run is alive, **Running** lists it with **Status** (its log) and **Cancel…**. Then a table has one row per source: its platform and data types, its size on disk and dump files, its last run, its problems, and each step of its pipeline with the files left to run ("6 to run", "up to date"). Click a column's title to sort the table by it. Click a step to open its panel on the source's page, where you run it.
 
-The figures are kept between views and between logins, and the head of the page says how old they are. They are read again after an action in the web UI that can change them and when a run has ended; click **Refresh** after any other change, such as dumps you copied in (see [The pages](webui.md#the-pages)).
+The figures are kept between views and between logins, and the head of the page says how old they are. They are read again after an action in the web UI that can change them and when a run has ended; click **Refresh** after any other change, such as dumps you copied in, or **↻** before a source's name to read only that source again (see [The pages](webui.md#the-pages)).
 
-![The Overview: the services on one line, notices for open ports and three queries waiting, the table of sources with sr_ingest running on reddit, and the four newest runs](../assets/webui/overview.png)
+![The Overview: the services on one line, notices for open ports and three queries waiting, the Running block with sr_ingest on reddit, 30 of 36 files done, and the table of sources with the steps of each](../assets/webui/overview.png)
 
 ## Let agents query, through the queue
 

@@ -9,7 +9,7 @@ import pytest
 pytest.importorskip("fastapi")
 pytest.importorskip("starlette.testclient")
 
-from webui_helpers import ORIGIN, a_run, a_worker, confirm, form_token, log_in, pending_path, run_list, source_progress, source_settings, source_size, source_status, worker_list
+from webui_helpers import ORIGIN, a_run, a_worker, confirm, form_token, log_in, pending_path, run_list, source_pending, source_progress, source_settings, source_status, worker_list
 
 from social_data_pipeline.control import client as broker_client
 from social_data_pipeline.webui import graph
@@ -84,7 +84,7 @@ def test_the_panel_opens_on_the_step_that_needs_attention(client, broker):
     broker.answers["source.settings"] = lambda fields: source_settings(fields["name"], profiles=["parse", "lingua", "mongo_ingest"])
     broker.answers["source.status"] = status
     broker.answers["source.progress"] = lambda fields: source_progress(fields["name"], stages=[stage("parse", 3), stage("lingua", 3)])
-    broker.answers["source.size"] = lambda fields: source_size(fields["name"], stages=[{"stage": "dumps", "files": 3, "bytes": 1, "not_readable": None}])
+    broker.answers["source.pending"] = lambda fields: source_pending(fields["name"], steps={"parse": (0, 3), "lingua": (0, 3), "mongo_ingest": (3 - loaded, loaded)})
     broker.answers["run.list"] = lambda fields: run_list(*runs)
 
     def shown(query=""):

@@ -483,7 +483,7 @@ def test_a_task_shows_its_label_on_the_runs_page_its_page_and_the_overview(clien
     assert '<b class="mono">download \u00b7 </b><a href="/sources/demo">demo</a>' in runs_page and '<b class="mono">lingua</b> on <a href="/sources/demo">demo</a>' in runs_page
     assert '<h1 id="facts-title">download \u00b7 demo</h1>' in run_page and "python sdp.py run" not in run_page
     assert '<dd class="mono">source.download</dd>' in run_page and 'name="action" value="run.cancel"' in run_page and "data_type=posts" in run_page
-    assert "<b>download \u00b7 demo</b>" in overview and '<b class="mono">lingua</b> on <a href="/sources/demo">demo</a>' in overview
+    assert '<b class="mono">download \u00b7 </b><a href="/sources/demo">demo</a>' in overview and '<b class="mono">lingua</b> on <a href="/sources/demo">demo</a>' in overview
     assert "python sdp.py run <b>lingua</b>" in client.get("/runs/r20261121T091500-aaaaaa").text
 
 

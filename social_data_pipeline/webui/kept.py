@@ -14,10 +14,10 @@ from typing import NamedTuple
 from social_data_pipeline.webui import pages
 from social_data_pipeline.webui.calls import SESSION_ENDING_CODES, session_ends
 
-KEPT_VERBS = frozenset({"source.list", "source.status", "source.progress", "source.settings", "source.size", "source.error_logs", "db.status", "db.verify", "db.restart_needed", "worker.list"})
+KEPT_VERBS = frozenset({"source.list", "source.status", "source.progress", "source.pending", "source.settings", "source.size", "source.error_logs", "db.status", "db.verify", "db.restart_needed", "worker.list"})
 # What a run changes of its source: read again when a run of it has ended.
-RUN_VERBS = frozenset({"source.status", "source.progress", "source.size", "source.error_logs"})
-# How old a source's finished files may be while a run of it is alive.
+RUN_VERBS = frozenset({"source.status", "source.progress", "source.pending", "source.size", "source.error_logs"})
+# How old a source's finished files and files to run may be while a run of it is alive.
 PROGRESS_SECONDS = 60
 
 
@@ -65,6 +65,11 @@ class Kept:
         with self._lock:
             return self._answers.get(key), self._changes
 
+    def answer(self, verb, **fields):
+        """The kept answer of a verb with these fields, out of date or not, or None: for a page that draws what is kept without asking."""
+        found, _ = self.find((verb, *sorted(fields.items())))
+        return found.answer if found else None
+
     def keep(self, key, answer, at, changes):
         """Keep an answer whose read began at `at`, when nothing was marked out of date since `find` gave `changes`; returns (the `Entry` to show, whether it is the last answer that succeeded in the place of this failed one). The broker's "busy" is not kept."""
         with self._lock:
@@ -82,7 +87,7 @@ class Kept:
             return list(self._alive.values())
 
     def see_runs(self, answer):
-        """Mark what an answer of `run.list` shows to be out of date: the figures (`RUN_VERBS`) of a source of which a run has ended since they were last asked, and the finished files last asked more than PROGRESS_SECONDS ago of a source with a run alive. A run has ended when its row says so (`ended`), or when it was alive in the last answer and is not any more: a run started in a terminal leaves the list without an end, and a lost run has none."""
+        """Mark what an answer of `run.list` shows to be out of date: the figures (`RUN_VERBS`) of a source of which a run has ended since they were last asked, and the finished files and files to run last asked more than PROGRESS_SECONDS ago of a source with a run alive. A run has ended when its row says so (`ended`), or when it was alive in the last answer and is not any more: a run started in a terminal leaves the list without an end, and a lost run has none."""
         if answer[0] != "ok":
             return
         try:
@@ -111,7 +116,7 @@ class Kept:
                 verb, source = key[0], dict(key[1:]).get("name")
                 # A run's end is written in whole seconds.
                 over = verb in RUN_VERBS and (source in gone or (source in ended and ended[source] >= int(entry.tried)))
-                old = verb == "source.progress" and source in alive.values() and now - entry.tried > PROGRESS_SECONDS
+                old = verb in ("source.progress", "source.pending") and source in alive.values() and now - entry.tried > PROGRESS_SECONDS
                 if over or old:
                     self._answers[key] = entry._replace(outdated=True)
 

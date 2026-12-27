@@ -1,4 +1,4 @@
-{#- What the Overview's page and its live part (`/overview/live`) draw alike: a notice of one line, the GPU workers of the services line, and the cells of a source's row (`r`: `overview.source_row`). Each cell holds one element of two lines at most, so that every row has one height; a line that is too long is cut (manage.css) and whole in its title. The live part sends the elements again out of band (`oob`) by the ids the page drew; the name, Run… and the menu stay as they are, so a menu the user opened stays open. -#}
+{#- What the Overview's page, its live part (`/overview/live`) and a row's refresh (`/overview/source`) draw alike: a notice of one line, the GPU workers of the services line, and the cells of a source's row (`r`: `overview.source_row`). Each cell holds one element of two lines at most, so that every row has one height (but for more steps than fit on a line); a line that is too long is cut (manage.css) and whole in its title. Its `data-sort` is what the table is sorted by, empty when it is not known. The parts send the elements again out of band (`oob`, all of a row: `cells`) by the ids the page drew; the refresh button, the name and the menu stay as they are, so a menu the user opened stays open. -#}
 {#- `line` is what is always shown; `more` and `errors` (a command's error output) are folded under Details. -#}
 {% macro notice(label, line, more=none, bad=false, href=none, button=none, errors=none) -%}
 {%- set text %}<span class="st {{ 'bad' if bad else 'wait' }}"><i></i></span><span class="grow"><b>{{ label }}:</b> {{ line }}</span>{% if href %}<a class="btn sm" href="{{ href }}">{{ button }}</a>{% endif %}{% endset %}
@@ -17,6 +17,11 @@
 </span>
 {%- endmacro %}
 
+{#- A column's title, a button that sorts the table by it (app.js). -#}
+{% macro title(key, label, cls, sorted=false) -%}
+<th scope="col" class="{{ cls }}"{% if sorted %} aria-sort="descending"{% endif %}><button type="button" class="sort" data-sort-by="{{ key }}">{{ label }}</button></th>
+{%- endmacro %}
+
 {% macro _at(cell, r, oob) -%}
 {% if r.key %} id="{{ cell }}-{{ r.key }}"{% endif %}{% if oob %} hx-swap-oob="true"{% endif %}
 {%- endmacro %}
@@ -27,24 +32,23 @@
 {%- endmacro %}
 
 {% macro disk(r, oob=false) -%}
-<div{{ _at("rk", r, oob) }}><div class="l1"{% if r.size %} title="{{ r.size.title }}"{% endif %}>{{ r.size.text if r.size else "–" }}</div><div class="l2">{% if r.dumps is not none %}{{ r.dumps }} dump file{{ "s" if r.dumps != 1 }}{% endif %}</div></div>
+<div{{ _at("rk", r, oob) }} data-sort="{{ r.size.bytes if r.size }}"><div class="l1"{% if r.size %} title="{{ r.size.title }}"{% endif %}>{{ r.size.text if r.size else "–" }}</div><div class="l2">{% if r.dumps is not none %}{{ r.dumps }} dump file{{ "s" if r.dumps != 1 }}{% endif %}</div></div>
 {%- endmacro %}
 
-{% macro stages(r, oob=false) -%}
-<div{{ _at("rp", r, oob) }}><div class="track">
-  {%- for stage in r.stages %}{% if stage %}<progress class="bar {{ stage.look }}" value="{{ stage.value }}" max="{{ stage.max }}" title="{{ stage.title }}" aria-label="{{ stage.title }}"></progress>{% else %}<span class="none"></span>{% endif %}{% endfor -%}
-</div><div class="tracklbl">
-  {%- for stage in r.stages %}{% if stage %}<span class="{{ stage.look }}" title="{{ stage.title }}">{{ stage.label }}</span>{% else %}<span></span>{% endif %}{% endfor -%}
-</div></div>
+{#- Each step leads to its panel on the source's page, where it is run. -#}
+{% macro steps(r, oob=false) -%}
+<div{{ _at("rp", r, oob) }} class="steps" data-sort="{{ r.left if r.left is not none }}">
+  {%- for step in r.steps %}<a class="step {{ step.look }}" href="{{ step.href }}" title="{{ step.title }}"><progress class="bar {{ step.look }}" value="{{ step.value }}" max="{{ step.max }}" aria-hidden="true"></progress><div class="l1">{{ step.label }}</div><div class="l2">{{ step.text }}</div></a>{% else %}<span class="muted">–</span>{% endfor -%}
+</div>
 {%- endmacro %}
 
-{% macro now(r, oob=false) -%}
-<div{{ _at("rn", r, oob) }} title="{{ r.now.title }}"><div class="l1 st {{ r.now.look }}"><i></i><span>{{ r.now.now }}</span></div><div class="l2 in">{{ r.now.last }}</div></div>
+{% macro last(r, oob=false) -%}
+<div{{ _at("rn", r, oob) }} data-sort="{{ r.last.at if r.last.at is not none }}" title="{{ r.last.title }}">{% if r.last.what == "–" %}<span class="muted">–</span>{% else %}<div class="l1 st {{ r.last.look }}"><i></i><span>{{ r.last.what }}</span></div><div class="l2 in">{{ r.last.when }}</div>{% endif %}</div>
 {%- endmacro %}
 
 {#- The first problem on its line, every other one on the line under it. -#}
 {% macro problems(r, oob=false) -%}
-<div{{ _at("rx", r, oob) }}>
+<div{{ _at("rx", r, oob) }} data-sort="{{ r.problems | length }}">
 {%- if r.problems %}
 {%- set first, others = r.problems[0], r.problems[1:] %}
 <div class="l1 st {{ {'bad': 'bad', 'warn': 'wait'}.get(first.look, '') }}" title="{{ first.title }}"><i></i>{% if first.href %}<a href="{{ first.href }}">{{ first.text }}</a>{% else %}<span>{{ first.text }}</span>{% endif %}</div>
@@ -52,4 +56,17 @@
 {%- else %}<span class="muted">–</span>
 {%- endif -%}
 </div>
+{%- endmacro %}
+
+{#- What a part sends out of band of one row, and the sources' size together. -#}
+{% macro cells(r) -%}
+{{ origin(r, oob=true) }}
+{{ disk(r, oob=true) }}
+{{ last(r, oob=true) }}
+{{ problems(r, oob=true) }}
+{{ steps(r, oob=true) }}
+{%- endmacro %}
+
+{% macro total(size) -%}
+{% if size %}<span id="ov-total" hx-swap-oob="true"> · <span title="{{ size.title }}">{{ size.text }}</span> on disk</span>{% endif %}
 {%- endmacro %}

@@ -831,3 +831,83 @@ document.addEventListener("click", function (event) {
     }
   });
 })();
+
+// The Overview's table of sources (`table.ovt`) is sorted by a click on a column's title (`button[data-sort-by]`): names from A to Z, everything else the largest or newest first, and a second click turns the order round. A cell's value is the `data-sort` of its element, which the parts swap with the cell; a row without one comes last either way. The choice is kept per browser (localStorage `sdp.overviewSort`, "<column>:<direction>") and applied on load and once `/overview/live` has brought the figures, not after one row's refresh, so that a refreshed row stays where it is.
+(function () {
+  var table = document.querySelector("table.ovt");
+  if (!table) {
+    return;
+  }
+  var KEY = "sdp.overviewSort";
+  var drawn = null;
+
+  function valueOf(row, column) {
+    return row.cells[column].querySelector("[data-sort]").getAttribute("data-sort");
+  }
+
+  function sortBy(button, direction) {
+    var title = button.closest("th");
+    var column = title.cellIndex;
+    var byName = button.getAttribute("data-sort-by") === "name";
+    var turn = direction === "ascending" ? 1 : -1;
+    table.querySelectorAll("th[aria-sort]").forEach(function (other) {
+      other.removeAttribute("aria-sort");
+    });
+    title.setAttribute("aria-sort", direction);
+    var body = table.tBodies[0];
+    Array.from(body.rows).sort(function (a, b) {
+      var names = valueOf(a, 0).localeCompare(valueOf(b, 0));
+      if (byName) {
+        return names * turn;
+      }
+      var first = valueOf(a, column);
+      var second = valueOf(b, column);
+      if (first === "" || second === "") {
+        return (first === "") - (second === "") || names;
+      }
+      return (Number(first) - Number(second)) * turn || names;
+    }).forEach(function (row) {
+      body.appendChild(row);
+    });
+  }
+
+  function applyKept() {
+    var kept = null;
+    try {
+      kept = window.localStorage.getItem(KEY);
+    } catch (error) {}
+    var parts = (kept || "").split(":");
+    var button = Array.from(table.querySelectorAll("[data-sort-by]")).find(function (one) {
+      return one.getAttribute("data-sort-by") === parts[0];
+    });
+    if (button && (parts[1] === "ascending" || parts[1] === "descending")) {
+      sortBy(button, parts[1]);
+    } else {
+      sortBy(table.querySelector('[data-sort-by="size"]'), "descending");
+    }
+  }
+
+  table.addEventListener("click", function (event) {
+    var button = event.target.closest("[data-sort-by]");
+    if (!button) {
+      return;
+    }
+    var column = button.getAttribute("data-sort-by");
+    var now = button.closest("th").getAttribute("aria-sort");
+    var direction = now ? (now === "ascending" ? "descending" : "ascending") : column === "name" ? "ascending" : "descending";
+    sortBy(button, direction);
+    try {
+      window.localStorage.setItem(KEY, column + ":" + direction);
+    } catch (error) {}
+  });
+
+  // The values swapped in are in place once htmx has settled; it says so once per element of the answer.
+  document.addEventListener("htmx:afterSettle", function (event) {
+    var request = event.detail.requestConfig;
+    if (request && request.path.split("?")[0] === "/overview/live" && event.detail.xhr !== drawn) {
+      drawn = event.detail.xhr;
+      applyKept();
+    }
+  });
+  applyKept();
+})();

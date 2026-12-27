@@ -86,6 +86,16 @@ def source_size(name="demo", total_bytes=1_400_000_000, complete=True, found=Tru
     return {"data": {"sources": [data]}}
 
 
+def source_pending(name="demo", steps=None, **entry):
+    """A `source.pending` answer for one source, shaped as `get_source_pending` gives it: `steps` is {step: (files left to run, files done)}, or {step: why it cannot be read}; without it, parse and lingua with nothing left to run."""
+    rows = []
+    for step, figures in ({"parse": (0, 3), "lingua": (0, 3)} if steps is None else steps).items():
+        profile, _, classifier = step.partition(".")
+        pending, done, reason = (None, None, figures) if isinstance(figures, str) else (*figures, None)
+        rows.append({"step": step, "profile": profile, "classifier": classifier or None, "pending": pending, "done": done, "not_readable": reason})
+    return {"data": {"sources": [{"name": name, "found": True, "warnings": [], "not_readable": None, "steps": rows, **entry}]}}
+
+
 def error_logs(profile, files=(), sections=(), name="demo"):
     return {"data": {"name": name, "sources": [{"name": name, "found": True, "warnings": [], "profiles": [{"profile": profile, "files": list(files), "mongoimport_sections": list(sections)}]}]}}
 
@@ -163,7 +173,7 @@ class StandInBroker:
         self.lock = threading.Lock()
         self.answers = {
             "db.status": db_status(), "db.verify": db_verify(), "source.list": source_list(), "run.list": run_list(), "hello": {"protocol": 1, "password_set": True}, "audit.list": {"data": []},
-            "source.status": lambda fields: source_status(fields["name"]), "source.progress": lambda fields: source_progress(fields["name"]), "source.size": lambda fields: source_size(fields["name"]), "source.settings": lambda fields: source_settings(fields["name"]), "source.error_logs": lambda fields: error_logs(fields["profile"], name=fields["name"]),
+            "source.status": lambda fields: source_status(fields["name"]), "source.progress": lambda fields: source_progress(fields["name"]), "source.size": lambda fields: source_size(fields["name"]), "source.pending": lambda fields: source_pending(fields["name"]), "source.settings": lambda fields: source_settings(fields["name"]), "source.error_logs": lambda fields: error_logs(fields["profile"], name=fields["name"]),
             "db.restart_needed": restart_needed(), "db.llm_settings": llm_settings(),
             "source.classifiers": source_classifiers(),
             "worker.list": worker_list(),

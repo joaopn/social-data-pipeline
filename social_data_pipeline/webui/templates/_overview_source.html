@@ -1,0 +1,10 @@
+{#- One source's row of the Overview read again (`GET /overview/source`, `made`: `overview.read_row`), all of it out of band: the row's cells, the runs alive, the sources' size together, and in the page's stamp whether a figure could not be read again. -#}
+{% import "_overview_row.html" as ov %}
+{{ ov.cells(made.row) }}
+{%- with running = made.running, oob = true %}{% include "_overview_running.html" %}{% endwith %}
+{{ ov.total(made.total) }}
+{%- if refresh_failed %}
+{%- include "_stamp_failed.html" %}
+{%- else %}
+<span id="stamp-failed" hx-swap-oob="true"></span>
+{%- endif %}

@@ -48,7 +48,7 @@
 {%- if legend_states | default(false) %}
 <div class="graph">{{ drawing() }}
 </div>
-<p class="glegend"><span class="g done">✓</span>done <span class="g run">▶</span>running <span class="g fail">✕</span>failed <span class="g queued">…</span>waiting <span class="g">○</span>not run · N/M: files done of those from the steps before · dashed: loads into that step's table</p>
+<p class="glegend"><span class="g done">✓</span>done <span class="g run">▶</span>running <span class="g fail">✕</span>failed <span class="g queued">…</span>waiting <span class="g">○</span>not run · N/M: files done of all · dashed: loads into that step's table</p>
 {%- else %}
 <div class="card gcard">
   <div class="row"><h3>Execution graph</h3>{% if graph.caption %}<span class="muted small">{{ graph.caption }}</span>{% endif %}</div>

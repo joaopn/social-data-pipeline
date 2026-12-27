@@ -10,7 +10,8 @@ Routes, each behind the checks of `guard` (host, origin, body, form token):
 - `POST /logout`: the session forgotten, the broker's `logout` asked (under a bound of its own, waiting a few seconds for a place), the cookie cleared.
 - `GET /`: a redirect to the login's Chat window, the address of the top bar's Chat tab (`chat_address`: the chat last opened in this login, else `/chat`); without a session, the login page.
 - `GET /overview`: the Overview, from five read verbs (`overview.READ_VERBS`); a block whose read failed says why, and the others stay. A session the broker no longer knows (`unauthorized`, `session_ended`) or a broker that cannot be reached ends the session here too, and the browser is sent to the login page with a line saying why (an htmx request gets 204 with `HX-Redirect`). The Management window's figures are kept, one set for every login (`kept`): the page is drawn from the answers kept since they were last read (a source's row from what is kept of it, `overview.kept_answers`), only the check of the session (`queue.broker_session_error`) and `run.list` are asked on every view, its head says how old they are, and `?fresh=1` (Refresh) reads everything again.
-- `GET /overview/live`: the Overview's live figures (the queries that wait for approval, whether the GPU workers answer, each source's figures and the states of its stages), a part of the page that the Overview asks once it has loaded, so that a slow scheduler or a large source never slows it: see `overview.read_live`. Its own bound (`Limits.live_workers`); a full bound answers 204, which leaves the page as it is. Its broker reads are kept as the page's are.
+- `GET /overview/live`: the Overview's live figures (the queries that wait for approval, whether the GPU workers answer, each source's figures and the states of its steps, the runs alive), a part of the page that the Overview asks once it has loaded, so that a slow scheduler or a large source never slows it: see `overview.read_live`. Its own bound (`Limits.live_workers`); a full bound answers 204, which leaves the page as it is. Its broker reads are kept as the page's are.
+- `GET /overview/source?name=<source>`: one row of the Overview read again, by the row's refresh button: see `overview.read_row`. On the bound of the live figures.
 - The Management pages (`/sources`, `/sources/<name>`, `/services` with its state part `/workers/state`, `/runs`, `/runs/<run id>`, `/system`), the actions (`POST /pending`, `/pending/<id>`, `POST /pending/<id>/confirm`, `/actions/<id>`) and the output view of a run (`/runs/<run id>/output`): see `management`.
 - The System page's tab Config files (`/config` leads there, `POST /config/save`): the configuration files under config/, an editable one saved with one click: see `config_editor`.
 - The Queue window (`/queue`, `/queue/running-rows`, `/queue/auto-accept`, `/queue/<job id>`, `/queue/<job id>/preview`, `/queue/<job id>/download/<part>`), whose actions go through the same pending, confirm and outcome routes: see `queue`.
@@ -358,19 +359,16 @@ def create_app(settings, *, broker, scheduler=None, assistant=None, clock=time.m
                 return to_login(request, why(value), clear_cookie=True)
         blocks = overview.build(answers)
 
-        def find(verb, **fields):
-            found, _ = session.kept.find((verb, *sorted(fields.items())))
-            return found[0] if found else None
-
         # The rows as far as their figures are kept, and the workers' state of the last ping: the live part brings the rest.
         listed = blocks["source.list"]["rows"] if blocks["source.list"]["ok"] else []
-        known = overview.kept_answers(listed, find)
-        pinged = find("worker.list", ping=True)
+        known = overview.kept_answers(listed, session.kept.answer)
+        pinged = session.kept.answer("worker.list", ping=True)
         workers = overview.build_block("worker.list", pinged) if pinged else blocks["worker.list"]
+        rows = overview.source_rows(listed, known, blocks["run.list"])
         return frame(
             "overview.html", "overview", session, title="Overview", blocks=blocks, stamp=kept.stamp(request, ask),
-            rows=overview.source_rows(listed, known, blocks["run.list"]), total=overview.total_size(listed, known) if all("size" in answers for answers in known.values()) else None,
-            recent=overview.recent_runs(blocks["run.list"]) if blocks["run.list"]["ok"] else None, workers=workers if workers["ok"] else blocks["worker.list"],
+            rows=rows, running=overview.running_rows(blocks["run.list"], rows), total=overview.total_size(listed, known) if all("size" in answers for answers in known.values()) else None,
+            workers=workers if workers["ok"] else blocks["worker.list"],
         )
 
     context = Context(
@@ -486,7 +484,7 @@ def create_app(settings, *, broker, scheduler=None, assistant=None, clock=time.m
 
     @api.get("/overview/live")
     async def overview_live(request: Request):
-        """The Overview's live figures, a part of the page asked by htmx once the page has loaded (see `overview.read_live`): the queue's line, which takes the place of its placeholder, and the GPU workers' states and the cells of each source's row out of band. `?quiet=1`: the page had nothing else that needs attention, so the part says so when the queue has nothing either. A full bound answers 204, which leaves the page as it is. The broker's reads are the kept ones where there are any (`kept`); when reading one again failed, the page's stamp says so, out of band."""
+        """The Overview's live figures, a part of the page asked by htmx once the page has loaded (see `overview.read_live`): the queue's line, which takes the place of its placeholder, and the GPU workers' states, the runs alive and the cells of each source's row out of band. `?quiet=1`: the page had nothing else that needs attention, so the part says so when the queue has nothing either. A full bound answers 204, which leaves the page as it is. The broker's reads are the kept ones where there are any (`kept`); when reading one again failed, the page's stamp says so, out of band."""
         session_id, session = current(request)
         if session is None:
             return to_login(request, clear_cookie=bool(session_id))
@@ -502,7 +500,27 @@ def create_app(settings, *, broker, scheduler=None, assistant=None, clock=time.m
         if isinstance(made, overview.LiveSessionEnded):
             sessions.forget(session_id)
             return to_login(request, why(made.error), clear_cookie=True)
-        return render("_overview_live.html", live=made, quiet=quiet, refresh_failed=ask.failed)
+        return render("_overview_live.html", live=made, quiet=quiet, refresh_failed=ask.failed, form_token=session.form_token)
+
+    @api.get("/overview/source")
+    async def overview_source(request: Request):
+        """One source's row of the Overview read again (`?name=`, one of `source.list`'s; see `overview.read_row`), asked by htmx from the row's refresh button and answered out of band: the row's cells, the runs alive and the total size. When it failed, a full bound included, the page keeps its figures and its stamp says so."""
+        session_id, session = current(request)
+        if session is None:
+            return to_login(request, clear_cookie=bool(session_id))
+
+        def ask_broker(verb, fields):
+            return call_broker(lambda: broker(token=session.token, timeout=overview.ROW_SECONDS), lambda made: actions.call(made, verb, fields))
+
+        ask, fresh = kept.Reader(session.kept, ask_broker, ends=kept.code_ends), kept.Reader(session.kept, ask_broker, fresh=True, ends=kept.code_ends)
+        name = request.query_params.get("name")
+        made = await live.run(lambda: overview.read_row(lambda: queue.broker_session_error(context, session, timeout=overview.LIVE_SECONDS), name, ask, fresh, session.kept.answer))
+        if made is BUSY_GATE or made is None:
+            return render("_stamp_failed.html", refresh_failed=True)
+        if isinstance(made, overview.LiveSessionEnded):
+            sessions.forget(session_id)
+            return to_login(request, why(made.error), clear_cookie=True)
+        return render("_overview_source.html", made=made, refresh_failed=fresh.failed, form_token=session.form_token)
 
     # The Queue's routes first: `/queue/auto-accept` and `/queue/running-rows` before `/queue/<job id>`.
     hooks = queue.install(api, context)

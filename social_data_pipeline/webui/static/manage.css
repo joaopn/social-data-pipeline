@@ -1,4 +1,4 @@
-/* The Management window's own rules, on the kit's tokens of app.css: the Overview (services, notices, the table of sources, recent runs), the left column, a source's page (its execution graph), the Services page, the System page, the Runs, and the confirm, outcome and refusal pages drawn as the mock-up's dialog (a card in the page: no height and no scroll box of its own, so an approval's whole statement stays on the page). The mock-up's inline styles are classes here. */
+/* The Management window's own rules, on the kit's tokens of app.css: the Overview (services, notices, the runs alive, the table of sources), the left column, a source's page (its execution graph), the Services page, the System page, the Runs, and the confirm, outcome and refusal pages drawn as the mock-up's dialog (a card in the page: no height and no scroll box of its own, so an approval's whole statement stays on the page). The mock-up's inline styles are classes here. */
 
 [hidden] { display: none !important; }
 
@@ -191,7 +191,7 @@ ul.notice.bullets { padding-left: 28px; display: flex; flex-direction: column; g
 .copyline code { min-width: 0; }
 
 /* ---------- Overview (`overview.html`, `_overview_row.html`, `_overview_live.html`) ----------
-   The services on one line, the notices, the sources as a table with rows of one height, the newest runs. */
+   The services on one line, the notices, the runs alive, the sources as a table. */
 .vh { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .ov-h { font-size: 11px; font-weight: 650; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); }
 .ov-services { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin-top: 14px; padding: 14px 16px; font-size: 13px; }
@@ -206,18 +206,31 @@ details.att { display: block; }
 .att .fold { color: var(--muted); font-size: 12px; white-space: nowrap; } .att .fold::after { content: " ▾"; } .att[open] .fold::after { content: " ▴"; }
 .att > p, .att > pre { margin: 8px 0 2px 18px; color: var(--ink-2); font-size: 12px; overflow-wrap: anywhere; }
 .ov-sec { display: flex; align-items: baseline; gap: 10px; margin: 26px 0 8px; }
-/* The sources: fixed columns and lines that never wrap, so that no text changes a row's height or a column's width. The Pipeline column gives each of its five stages room for the longest label. */
-.ovt { table-layout: fixed; min-width: 884px; }
-.tbl.ovt td { height: 58px; }
-.ovt .src { width: 20%; } .ovt .disk { width: 114px; } .ovt .stages { width: 294px; } .ovt .prob { width: 140px; } .ovt th.act { width: 114px; }
-.ovt .tracklbl { letter-spacing: 0; }
+/* The runs alive: one line each. */
+.ovr td { width: 1%; white-space: nowrap; } .ovr .what { width: auto; white-space: normal; overflow-wrap: anywhere; } .ovr .what a { color: inherit; }
+/* The sources: fixed columns and lines that never wrap, so that no text changes a row's height or a column's width; Pipeline, the last one, takes the rest. */
+.ovt { table-layout: fixed; }
+.tbl.ovt td { height: 58px; padding: 8px 10px; } .tbl.ovt th { padding-left: 10px; padding-right: 10px; }
+.ovt .src { width: 19%; } .ovt .disk { width: 104px; } .ovt .last { width: 158px; } .ovt .prob { width: 140px; } .ovt .act { width: 46px; }
 .ovt .l1, .ovt .l2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ovt .l2 { min-height: 17.4px; color: var(--muted); font-size: 12px; } .ovt .l2.in { padding-left: 15px; }
+/* The refresh button stands before the name and its line. */
+.ovt .named { display: flex; align-items: center; gap: 8px; } .ovt .named > div { flex: 1; min-width: 0; } .ovt .named > .refresh { flex: none; }
 .ovt .src .l1 { font-size: 13.5px; font-weight: 650; } .ovt .src .l1 a { color: var(--ink); }
 .ovt .l1.st { display: flex; padding-left: 3px; margin-left: -3px; } .ovt .l1.st > :not(i) { min-width: 0; overflow: hidden; text-overflow: ellipsis; } .ovt .l1.st > a { color: inherit; }
-.ovr .what { width: 32%; } .ovr td:first-child { width: 150px; } .ovr .what a { color: inherit; }
-@media (max-width: 1330px) { .tbl.ovt th, .tbl.ovt td { padding-left: 8px; padding-right: 8px; } .ovt .src { width: 17%; } .ovt .disk { width: 108px; } .ovt .stages { width: 284px; } .ovt .prob { width: 134px; } .ovt th.act { width: 104px; } }
-@media (max-width: 1240px) { .tbl.ovt th, .tbl.ovt td { padding-left: 6px; padding-right: 6px; } .tbl.ovt th { letter-spacing: .04em; } .ovt .src { width: 14.5%; } .ovt .disk { width: 104px; } .ovt .stages { width: 279px; } .ovt .prob { width: 130px; } .ovt th.act { width: 102px; } }
+/* A column's title: a button that looks like the title, with the direction beside the one sorted by. */
+.sort { padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; } .sort:hover { color: var(--ink); }
+[aria-sort] > .sort { color: var(--ink); } [aria-sort="ascending"] > .sort::after { content: "▲"; } [aria-sort="descending"] > .sort::after { content: "▼"; }
+/* A source's steps share the column evenly, four on a line; five or six are three on a line, so that no line holds one alone. */
+.steps { display: flex; flex-wrap: wrap; gap: 8px 10px; }
+.steps > .step { flex: 1 1 22%; min-width: 0; font-size: 12px; color: inherit; } .steps > .step:hover { text-decoration: none; } .steps > .step:hover .l1 { text-decoration: underline; } .steps > .step .bar { height: 4px; margin-bottom: 4px; border-radius: 2px; overflow: hidden; }
+.steps:has(> :nth-child(5):last-child) > .step, .steps:has(> :nth-child(6):last-child) > .step { flex-basis: 30%; }
+.steps > .step.run .l2 { color: color-mix(in srgb, var(--accent) 60%, var(--ink)); } .steps > .step.bad .l2 { color: color-mix(in srgb, var(--crit) 60%, var(--ink)); } .steps > .step.wait .l2 { color: color-mix(in srgb, var(--warn) 60%, var(--ink)); }
+/* A row that is being read again: its button turns and takes no second click (`hx-disabled-elt`). */
+.refresh.htmx-request > span { animation: turn 1s linear infinite; } @keyframes turn { to { transform: rotate(360deg); } }
+@media (max-width: 1330px) { .tbl.ovt th, .tbl.ovt td { padding-left: 6px; padding-right: 6px; } .ovt .disk { width: 104px; } .ovt .last { width: 150px; } .ovt .prob { width: 120px; } .ovt .act { width: 38px; } }
+/* Beside the left column in a narrow window: more room for the name, and three steps on a line, four as two and two. */
+@media (min-width: 1151px) and (max-width: 1330px) { .ovt .src { width: 22%; } .steps > .step { flex-basis: 30%; } .steps:has(> :nth-child(4):last-child) > .step { flex-basis: 45%; } }
 
 /* ── The source page (source.html): the head row, the tabs, the graph beside the panel of the selected step (.insp: its details, its run's inputs folded, one button); Files & loads as two cards of tables. ── */
 /* A row of the left column's sources. */
@@ -308,13 +321,7 @@ progress.bar.run { color: var(--accent); } progress.bar.bad { color: var(--crit)
 progress.bar::-webkit-progress-bar { background: var(--surface-3); }
 progress.bar::-webkit-progress-value { background: currentColor; border-radius: 2px; }
 progress.bar::-moz-progress-bar { background: currentColor; border-radius: 2px; }
-/* The track of a source: always the same five stages, each a progress.bar, or `<span class="none"></span>` for one the source has not; under it their names. */
-.track, .tracklbl { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 3px; }
-.track > * { height: 6px; border-radius: 3px; }
-.track > .none { background: repeating-linear-gradient(90deg, var(--surface-3) 0 3px, transparent 3px 6px); }
-.tracklbl { margin-top: 4px; font-size: 10px; letter-spacing: .03em; color: var(--muted); }
-.tracklbl > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tracklbl .run { color: color-mix(in srgb, var(--accent) 60%, var(--ink)); } .tracklbl .bad { color: color-mix(in srgb, var(--crit) 60%, var(--ink)); } .tracklbl .wait { color: color-mix(in srgb, var(--warn) 60%, var(--ink)); }
+progress.bar.later { color: var(--muted); }
 
 /* A notice of one line, its button in .right. */
 .att { display: flex; align-items: center; gap: 10px; margin-top: 8px; padding: 8px 12px; border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent); border-radius: 8px; background: var(--warn-soft); }

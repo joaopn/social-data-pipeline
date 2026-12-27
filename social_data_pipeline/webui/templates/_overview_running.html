@@ -1,0 +1,24 @@
+{#- The runs alive on the Overview (`running`, `overview.running_rows`), one line each: what runs on which source and GPU worker, the files its step has done, when it started and how long it has run, the way to its log and a cancel. Without one the element is empty, so nothing shows, and the live part and a row's refresh send it again whole (`oob`): a run that started or ended since comes and goes. -#}
+{% import "_forms.html" as forms with context %}
+<div id="ov-running"{% if oob | default(false) %} hx-swap-oob="true"{% endif %}>
+{%- if running %}
+<section aria-labelledby="running-title">
+  <div class="ov-sec"><h2 id="running-title" class="ov-h">Running</h2></div>
+  <table class="tbl dense ovr">
+    <tbody>
+      {%- for run in running %}
+      {%- set when = run.started | ago %}
+      <tr>
+        <td><span class="st {{ run.cls }}"{% if run.hint %} title="{{ run.hint }}"{% endif %}><i></i>{{ run.word }}</span></td>
+        <td class="what"><b class="mono">{{ run.what }}</b>{% if run.classifier %} <span class="mono">{{ run.classifier }}</span>{% endif %}{% if run.source != "-" %}{{ run.joint }}{% if run.source_href %}<a href="{{ run.source_href }}">{{ run.source }}</a>{% else %}{{ run.source }}{% endif %}{% endif %}{% if run.worker %} <span class="muted">on GPU worker {{ run.worker }}</span>{% endif %}</td>
+        <td class="ink2">{% if run.files %}{{ run.files }} files{% endif %}</td>
+        <td class="ink2"{% if when.title %} title="{{ when.title }}"{% endif %}>{% if when.title %}started {{ when.text }}{% endif %}</td>
+        <td class="ink2">{% if run.lasted %}running for {{ run.lasted }}{% endif %}</td>
+        <td class="act">{% if run.href %}<a class="btn sm" href="{{ run.href }}#output-title" title="The log of this run">Status</a>{% endif %}{% if run.raw_id %}{{ forms.button("run.cancel", "Cancel…", {"run_id": run.raw_id}, title="Cancel this run") }}{% endif %}</td>
+      </tr>
+      {%- endfor %}
+    </tbody>
+  </table>
+</section>
+{%- endif %}
+</div>

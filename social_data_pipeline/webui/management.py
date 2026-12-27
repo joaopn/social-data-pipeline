@@ -287,7 +287,7 @@ def install(api, ctx, queue_hooks):
     # ── sources ──
 
     def source_plan(chosen):
-        """The reads of a Sources page: the list, then for the source `chosen(list answer)` names (None: none) the runs (before the source's figures: they say which kept ones are out of date), its state, finished files, its settings, its folders' files (in the Overview's time limit: a huge tree costs a missing size and count, never a slow page or the session), the GPU workers (the `ml` form's "Run on") and its error logs, stopping once the session has ended."""
+        """The reads of a Sources page: the list, then for the source `chosen(list answer)` names (None: none) the runs (before the source's figures: they say which kept ones are out of date), its state, finished files, files to run, its settings, its folders' files (in the Overview's time limit: a huge tree costs a missing size and count, never a slow page or the session), the GPU workers (the `ml` form's "Run on") and its error logs, stopping once the session has ended."""
 
         def plan(ask):
             answers = {"list": ask("source.list", {})}
@@ -297,7 +297,7 @@ def install(api, ctx, queue_hooks):
             if name is None:
                 return answers
             answers["name"] = ("ok", name)
-            for key, verb, fields, timeout in (("runs", "run.list", {}, None), ("status", "source.status", {"name": name}, None), ("progress", "source.progress", {"name": name}, None), ("settings", "source.settings", {"name": name}, None), ("size", "source.size", {"name": name}, overview.LIVE_SECONDS), ("workers", "worker.list", {"ping": False}, None)):
+            for key, verb, fields, timeout in (("runs", "run.list", {}, None), ("status", "source.status", {"name": name}, None), ("progress", "source.progress", {"name": name}, None), ("pending", "source.pending", {"name": name}, None), ("settings", "source.settings", {"name": name}, None), ("size", "source.size", {"name": name}, overview.LIVE_SECONDS), ("workers", "worker.list", {"ping": False}, None)):
                 answers[key] = ask(verb, fields, timeout)
                 if _first_ending({key: answers[key]}) is not None:
                     return answers
@@ -332,7 +332,7 @@ def install(api, ctx, queue_hooks):
             error_logs = [{"profile": profile, "block": blocks["errors:" + profile], "command": f"python sdp.py source error-logs {name} --profile={profile}"} for profile in profiles]
             failed = sum(len(state_file["failed"]) for entry in error_logs if entry["block"]["ok"] for state_file in entry["block"]["files"])
             run = request.query_params.get("run")
-            graph_view = graph_model(name, blocks["settings"], status, answers.get("progress"), answers.get("size"), alive, writing, request.query_params.get("step"), run)
+            graph_view = graph_model(name, blocks["settings"], status, answers.get("progress"), answers.get("size"), answers.get("pending"), alive, writing, request.query_params.get("step"), run)
             model.update({
                 "source_name": name, "source_status": status, "progress": blocks["progress"], "error_logs": error_logs, "failed_files": failed,
                 "db_password_kept": session.work.db_password_kept, "workers": blocks["workers"],
@@ -1156,23 +1156,38 @@ def failed_tab(profiles):
     return "errors" if all(profile in actions.ERROR_LOG_PROFILES for profile in profiles) else "files"
 
 
-def graph_model(name, block, status, progress_answer, size_answer, alive, writing, step, asked=None):
-    """The graph of a source's Pipeline tab, of which the Overview draws the steps' states as its stages: `block` (its settings' block: drawn only when it is ok and usable), `layout` (`graph.layout`, None when not drawn), `states` (per node id: `state`, a key of STEP_STATES; `icon`, `word`, `count` and `total` (its files, and those of the steps feeding it; None: not known), `figure` (the short figure drawn at the node's right), `fraction` (of the bar, None for none), `line` (the figures in words), `failed` (how many files a load failed), `note` (None or {"text", "warn", "count"}: the stage's unfinished files), `title`, `href` (the page with the node selected), `worker` (the GPU worker a running classifier step is on, else None)), `selected` (the details of the step whose panel is shown, `chosen_step` of `step` and the profile `asked`, or None) and `feeds` (per node id, the ids of the steps whose files it reads: its solid edges). The states come from the page's reads (the Overview's from its live figures, `overview.read_live`): a run of the profile on this source alive is `run`; failed files, a folder that could not be read or state files of another shape are `fail`; fewer files than the steps feeding it hold is `queued`; some files is `done`; none is `idle`. A step's files are the finished files of `source.progress` (one figure per classifier), a load's the files its state files say were loaded (`pages.load_figure`), the source's files the files in its dumps folder (`source.size`); the steps feeding a node are its solid edges, and their files summed are its total. A run of `ml` marks the step of the classifier it was started for (its `classifier` flag), or every classifier's step when it names none; a run sent to a GPU worker (its `worker` flag) names that worker on those steps."""
+def _waits_for(step, feeds, left):
+    """The nearest step before `step` that has files to run (`left`: `overview.pending_steps`), along the solid edges (`feeds`), or None."""
+    before = feeds[step]
+    while before:
+        found = next((other for other in before if other in left and left[other]["pending"]), None)
+        if found:
+            return found
+        before = [other for passed in before for other in feeds[passed]]
+    return None
+
+
+def graph_model(name, block, status, progress_answer, size_answer, pending_answer, alive, writing, step, asked=None):
+    """The graph of a source's Pipeline tab, of which the Overview draws the steps' states in its table: `block` (its settings' block: drawn only when it is ok and usable), `layout` (`graph.layout`, None when not drawn), `states` (per node id: `state`, a key of STEP_STATES; `icon`, `word`, `count` and `total` (the files it has done, and those with the files left to run; None: not known), `left` (the files a run would take now, None: not read), `after` (the label of the nearest step before it that has files to run, when it has none itself and does not load the dumps itself, else None), `figure` (the short figure drawn at the node's right), `fraction` (of the bar, None for none), `line` (the figures in words), `failed` (how many files a load failed), `note` (None or {"text", "warn", "count"}: the stage's unfinished files), `title`, `href` (the page with the node selected), `worker` (the GPU worker a running classifier step is on, else None)), `selected` (the details of the step whose panel is shown, `chosen_step` of `step` and the profile `asked`, or None) and `feeds` (per node id, the ids of the steps whose files it reads: its solid edges). The states come from the page's reads (the Overview's from its live figures, `overview.read_live`): a run of the profile on this source alive is `run`; failed files, a folder that could not be read or state files of another shape are `fail`; files left to run, its own or those of a step before it, is `queued`; some files is `done`; none is `idle`. A step's files are those of `source.pending` (done, and left to run); where that was not read or counts none, the finished files of `source.progress` (one figure per classifier) or the files a load's state files say were loaded (`pages.load_figure`), with no total and nothing called left to run. The source's files are the files in its dumps folder (`source.size`). A run of `ml` marks the step of the classifier it was started for (its `classifier` flag), or every classifier's step when it names none; a run sent to a GPU worker (its `worker` flag) names that worker on those steps."""
     model = {"block": block, "layout": None, "states": {}, "selected": None, "feeds": {}}
     if not block["ok"] or "unusable" in block:
         return model
     built = block["graph"]
     found = status["ok"] and status["found"]
     paths = dict(status["paths"]) if found else {}
-    running = {row["profile"]: row for row in alive["rows"] if row["source"] == name}
+    running = [row for row in alive["rows"] if row["source"] == name]
     try:
         counts = overview.progress_cells(progress_answer[1], writing) if progress_answer and progress_answer[0] == "ok" else {}
     except Exception:
         counts = {}
+    try:
+        left = overview.pending_steps(pending_answer[1]) or {} if pending_answer and pending_answer[0] == "ok" else {}
+    except Exception:
+        left = {}
     output = paths["output"].rstrip("/") if paths.get("output") else None
     folders = {"dumps": paths.get("dumps"), "parse": paths.get("parsed"), "lingua": output + "/lingua" if output else None}
     feeds = {node["id"]: [edge["source"] for edge in built["edges"] if edge["target"] == node["id"] and not edge["dashed"]] for node in built["nodes"]}
-    states = {}
+    states, labels = {}, {node["id"]: node["label"] for node in built["nodes"]}
     for node in built["nodes"]:
         profile, count, broken, failed, note, title = node["profile"], None, None, 0, None, None
         if node["id"] == "dumps":
@@ -1196,18 +1211,23 @@ def graph_model(name, block, status, progress_answer, size_answer, alive, writin
             elif found:
                 # No state file of the load: nothing was loaded yet.
                 count = 0
-        parents = [states[source]["count"] for source in feeds[node["id"]]]
-        total = count if node["id"] == "dumps" else sum(parents) if parents and None not in parents else None
-        run = running.get(profile) if profile else None
-        if run and node["classifier"] and dict(run["flags"]).get("classifier") not in (None, node["classifier"]):
-            run = None
-        worker = dict(run["flags"]).get("worker") if run and profile == "ml" else None
-        worker = worker if worker and worker != "-" else None
+        total, after, entry = count if node["id"] == "dumps" else None, None, left.get(node["id"])
+        if entry and entry["not_readable"]:
+            broken = entry["not_readable"]
+        elif entry:
+            if entry["done"] + entry["pending"]:
+                count, total = entry["done"], entry["done"] + entry["pending"]
+            # A load that takes the dumps itself has counted them: a step before it holds nothing back from it.
+            takes_dumps = profile in ("mongo_ingest", "postgres_ingest") and "lingua" not in feeds[node["id"]]
+            if not entry["pending"] and not takes_dumps:
+                after = labels.get(_waits_for(node["id"], feeds, left))
+        run = next((row for row in running if row["profile"] == profile and overview.run_flag(row, "classifier") in (None, node["classifier"])), None) if profile else None
+        worker = overview.run_flag(run, "worker") if run and profile == "ml" else None
         if run:
             state = "run"
         elif broken or failed:
             state = "fail"
-        elif total and (count or 0) < total:
+        elif entry and (entry["pending"] or after):
             state = "queued"
         else:
             state = "done" if count else "idle"
@@ -1218,11 +1238,15 @@ def graph_model(name, block, status, progress_answer, size_answer, alive, writin
         else:
             figure = f"{count}/{total}" if count is not None and total else str(count) if count is not None else ""
             line = "; ".join(part for part in (files, broken) if part) or ("nothing loaded yet" if node["kind"] == "db" else "no files yet")
+            if entry is None:
+                line += "; the files left to run were not read"
         icon, word = STEP_STATES[state]
+        if state == "queued" and after:
+            word = f"after {after}"
         if node["id"] == "dumps":
             word = "not counted" if count is None else "files here" if count else "no files yet"
         states[node["id"]] = {
-            "state": state, "icon": icon, "word": word, "count": count, "total": total, "figure": figure, "line": line, "note": note, "title": title,
+            "state": state, "icon": icon, "word": word, "count": count, "total": total, "left": entry["pending"] if entry else None, "after": after, "figure": figure, "line": line, "note": note, "title": title,
             "fraction": min(count / total, 1) if count is not None and total else None, "run_href": run["href"] if run else None, "failed": failed,
             # The GPU worker a running classifier step is on (its run's `worker` flag), else None.
             "worker": worker,

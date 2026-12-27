@@ -1,10 +1,10 @@
-"""The data of the Overview page, made from the answers of its read verbs: `db.status`, `source.list`, `run.list`, `db.restart_needed` and `worker.list`; and its live figures (`read_live`, for `GET /overview/live`): the number of queries that wait for approval, whether the GPU workers answer, and each source's figures.
+"""The data of the Overview page, made from the answers of its read verbs: `db.status`, `source.list`, `run.list`, `db.restart_needed` and `worker.list`; its live figures (`read_live`, for `GET /overview/live`): the number of queries that wait for approval, whether the GPU workers answer, and each source's figures; and one source's figures read again (`read_row`, for `GET /overview/source`).
 
 Each block is made on its own: a failed read, or an answer of a shape this module does not expect, becomes that block's sentence and leaves the other blocks as they are. Every text that came from the broker is passed through `cleaning.clean_log_text` (with line breaks made spaces) before it is shown, and is escaped by the template; a name becomes a link only when it is a plain name (`PLAIN_NAME`, the registry's pattern), and then its URL-encoded form is used.
 
-The page draws one line of services, the notices, the sources as a table (`source_rows`: one row a source, its size, the state of its five pipeline stages, what runs on it, its last run and its problems) and the newest runs (`recent_runs`). A row is made from the source's answers by one function (`source_row`), for the page from the answers the login already keeps, without asking anything, and for the live figures from the answers they asked; a figure whose read is not there yet is drawn empty and never claimed. No state the reads do not give is drawn.
+The page draws one line of services, the notices, the runs alive (`running_rows`) and the sources as a table (`source_rows`: one row a source, its size, its last run, its problems and the steps it has, each with the files left to run). A row is made from the source's answers by one function (`source_row`), for the page from the answers the login already keeps, without asking anything, and for the live figures from the answers they asked; a figure whose read is not there yet is drawn empty and never claimed. No state the reads do not give is drawn.
 
-The live figures are asked after the page has loaded, so that a slow scheduler or a source with many files never slows the page: `read_live` runs in a worker of a bound of its own, asks the broker first whether it still knows the session (as `status` does), then, while the GPU workers are pinged (`worker.list`, in a thread of its own), the scheduler's `queue.counts`, `source.list`, `run.list` and, for at most `LIVE_SOURCES_MAX` sources and `LIVE_TOTAL_SECONDS` in all, `source.settings`, `source.progress`, `source.status` and `source.size` per source, each call with the time limit `LIVE_SECONDS`, each failure confined to its own line or row. A source's stages are the steps of its execution graph (`graph.build`, through `management.graph_model` as the source's page draws it): when its settings cannot be read or used, the row says so and its progress and loads are not asked. The steps' states and figures are the source page's: `source.progress` counts the finished files of the parse and lingua stages and of each classifier folder; it gives no total, so a step's figure is its count, against the files of the steps that feed it when those are counted (never a fraction of a total the read does not give). `source.status` gives the files each database profile loaded and failed (`pages.load_figure`). `source.size` gives the bytes on disk of the source's dumps, extracted, parsed and output folders (`size_figure`, `bytes_text`: decimal units as `sdp source size` writes them, "≥ " before a total of which a folder could not be read whole), and the files of its dumps folder, the graph's first step. A stage's unfinished files (`.temp`) are "being written" only while a run that may write them is alive (`writing_of`); otherwise they were left by a run that ended.
+The live figures are asked after the page has loaded, so that a slow scheduler or a source with many files never slows the page: `read_live` runs in a worker of a bound of its own, asks the broker first whether it still knows the session (as `status` does), then, while the GPU workers are pinged (`worker.list`, in a thread of its own), the scheduler's `queue.counts`, `source.list`, `run.list` and, for at most `LIVE_SOURCES_MAX` sources and `LIVE_TOTAL_SECONDS` in all, `source.settings`, `source.pending`, `source.progress`, `source.status` and `source.size` per source, each call with the time limit `LIVE_SECONDS`, each failure confined to its own line or row. A source's steps are those of its execution graph (`graph.build`, through `management.graph_model` as the source's page draws it): when its settings cannot be read or used, the row says so and its files to run, progress and loads are not asked. The steps' states and figures are the source page's: `source.pending` gives the files a run of each step would take now and the files it has done (`pending_steps`); a step without that answer claims nothing. `source.progress` counts the finished files of the parse and lingua stages and of each classifier folder. `source.status` gives the files each database profile loaded and failed (`pages.load_figure`). `source.size` gives the bytes on disk of the source's dumps, extracted, parsed and output folders (`size_figure`, `bytes_text`: decimal units as `sdp source size` writes them, "≥ " before a total of which a folder could not be read whole), and the files of its dumps folder. A stage's unfinished files (`.temp`) are "being written" only while a run that may write them is alive (`writing_of`); otherwise they were left by a run that ended.
 
 Two notices are made from `db.status`. Databases without authentication: authentication is set once for every database of a setup, and the status names the databases with an admin user; a database counts as without authentication when authentication is off, or when the status names no admin user for it. Ports open beyond this machine: `docker-compose.yml` publishes the ports of the databases, the MCP servers and the scheduler without an address, which Docker opens on every address of the machine, so the notice lists the services that run now with their ports. Standard library and this package only.
 """
@@ -32,17 +32,16 @@ STARROCKS_BE_HTTP_PORT = "8040"
 ERRORS_TEXT_MAX_CHARS = 4000
 SHAPE_SENTENCE = "The broker's answer did not have the expected shape."
 DATABASE_TITLES = {"postgres": "PostgreSQL", "mongo": "MongoDB", "starrocks": "StarRocks"}
-# The stages of a source's row, always these five in this order: the columns of its execution graph after the files (`graph.COLUMNS`).
-STAGES = ("Parse", "Language", "Classify", "Load", "Results")
-# A stage's state is the first of these its steps have (keys of `management.STEP_STATES`), and the kit's class for it.
-STAGE_LOOKS = {"fail": "bad", "run": "run", "queued": "wait", "idle": "", "done": ""}
-RECENT_RUNS = 4
+# How a step's state is shown (keys of `management.STEP_STATES`): the kit's class for it.
+STEP_LOOKS = {"run": "run", "fail": "bad", "queued": "wait", "idle": "", "done": ""}
 # The live figures: the time limit of each call, the most sources asked, the most time all the calls of one request may take.
 LIVE_SECONDS = 5
+# The time limit of each call of one row's refresh (`read_row`): longer, so that a source on a slow share can be read.
+ROW_SECONDS = 30
 LIVE_SOURCES_MAX = 50
 LIVE_TOTAL_SECONDS = 20
 # The reads of a source's row, in the order they are asked: the key of `source_row`'s answers and the verb.
-SOURCE_READS = (("settings", "source.settings"), ("progress", "source.progress"), ("status", "source.status"), ("size", "source.size"))
+SOURCE_READS = (("settings", "source.settings"), ("pending", "source.pending"), ("progress", "source.progress"), ("status", "source.status"), ("size", "source.size"))
 # The time limit of the live part's `worker.list` with a ping, which waits up to 10 s for a worker that does not answer.
 LIVE_WORKERS_SECONDS = 20
 LIVE_TIME_OUT = "Not asked: the time for the figures ran out."
@@ -307,6 +306,23 @@ def _figure(shown, finished, written, readable, writes):
     return {"text": shown, "finished": finished, "readable": readable, "title": title, "unfinished": unfinished}
 
 
+def pending_steps(result):
+    """The files left to run of each step of one source, from its `source.pending` answer: {the step's id in the source's graph (`graph.build`): {"pending" (the files a run would take now), "done" (the files it has done), "not_readable"}}, the first two None for a step that could not be read, whose `not_readable` says why (else None); or None when the source has no usable configuration. Raises ShapeError."""
+    data = _data(result)
+    sources = data.get("sources")
+    _need(isinstance(sources, list) and len(sources) == 1 and isinstance(sources[0], dict))
+    entry = sources[0]
+    if entry.get("not_readable") or entry.get("found") is not True:
+        return None
+    steps = {}
+    _need(isinstance(entry.get("steps"), list))
+    for step in entry["steps"]:
+        _need(isinstance(step, dict))
+        reason = step.get("not_readable")
+        steps[_string(step.get("step"))] = {"pending": None, "done": None, "not_readable": text(reason)} if reason else {"pending": _count(step.get("pending")), "done": _count(step.get("done")), "not_readable": None}
+    return steps
+
+
 def platform_title(platform, hf_dataset):
     """A source's platform as the pages name it, from its settings (`reddit`, `hf` or `custom`) or its status (as setup writes it: `reddit`, or `custom/<name>`, a Hugging Face source's too); any other text as it is."""
     return PLATFORM_TITLES.get("hf" if hf_dataset and platform != "reddit" else platform.split("/")[0], platform)
@@ -333,10 +349,11 @@ def bytes_text(size):
 
 
 def size_view(total, complete):
-    """What the page shows of a source's size: {"text", "title"}; a total that is not complete (a folder could not be read whole) is "≥ " the bytes counted."""
+    """What the page shows of a source's size: {"text", "title", "bytes" (what the table is sorted by, at most `SIZE_SHOWN_MAX`)}; a total that is not complete (a folder could not be read whole) is "≥ " the bytes counted."""
+    size = min(total, SIZE_SHOWN_MAX)
     if complete:
-        return {"text": bytes_text(total), "title": SIZE_TITLE + (f": {total} bytes" if total < SIZE_SHOWN_MAX else "")}
-    return {"text": "≥ " + bytes_text(total), "title": SIZE_AT_LEAST}
+        return {"text": bytes_text(total), "title": SIZE_TITLE + (f": {total} bytes" if total < SIZE_SHOWN_MAX else ""), "bytes": size}
+    return {"text": "≥ " + bytes_text(total), "title": SIZE_AT_LEAST, "bytes": size}
 
 
 def size_figure(result):
@@ -369,111 +386,77 @@ def newest_first(runs):
     return sorted(runs["rows"], key=lambda row: _time(row["started"]) or earliest, reverse=True)
 
 
-def run_state(run):
-    """How a run's state is shown: (the kit's class of `.st`, the word): a run that finished with another exit code than 0 has failed."""
-    if run["alive"]:
-        return "run" if run["state"] in ("starting", "running") else "wait", run["state"]
-    if run["state"] == "finished" and run["exit_code"] == "0":
-        return "ok", "finished"
-    if run["state"] in ("finished", "failed"):
-        return "bad", "failed"
-    return "", run["state"]
+def run_flag(run, key):
+    """The value a run was started with for `key` (a row of `pages.runs_block`), or None when it has none."""
+    value = dict(run["flags"]).get(key)
+    return None if value == "-" else value
 
 
-def lasted(run):
-    """How long a run took, or has taken so far: "45 s", "38 min", "2 h 04 min", "1 d 3 h"; "–" when its times do not say."""
-    start, end = _time(run["started"]), datetime.now(timezone.utc) if run["alive"] else _time(run["ended"])
-    if start is None or end is None or end < start:
-        return "–"
-    seconds = int((end - start).total_seconds())
-    if seconds < 60:
-        return f"{seconds} s"
-    minutes = seconds // 60
-    if minutes < 60:
-        return f"{minutes} min"
-    if minutes < 24 * 60:
-        return f"{minutes // 60} h {minutes % 60:02} min"
-    return f"{minutes // (24 * 60)} d {minutes // 60 % 24} h"
-
-
-def recent_runs(runs):
-    """The `RECENT_RUNS` newest runs of a runs block (ok), each a row of it with `look` and `word` (`run_state`, a failed run's with its exit code) and `lasted`."""
-    rows = []
-    for run in newest_first(runs)[:RECENT_RUNS]:
-        look, word = run_state(run)
-        rows.append({**run, "look": look, "word": f"{word} · exit {run['exit_code']}" if look == "bad" and run["exit_code"] != "-" else word, "lasted": lasted(run)})
-    return rows
-
-
-def _figure_of(states):
-    """The files of some steps together, from their states (`management.graph_model`): (done, expected, the figure as text). `done` is None when a step's files are not known, `expected` when those of the steps before one of them are not."""
-    # A waiting step without a count has no file yet.
-    counts = [0 if state["count"] is None and state["state"] == "queued" else state["count"] for state in states]
-    done = sum(counts) if states and None not in counts else None
-    totals = [state["total"] for state in states]
-    total = sum(totals) if None not in totals else None
-    return done, total, "" if done is None else f"{done}/{total}" if total else str(done)
-
-
-def stage_cells(nodes, states):
-    """The five stages of a source's row (`STAGES`), from the steps of its graph (`graph.build`'s nodes) and the states known of them (`management.graph_model`'s, by node id): per stage None when the source has no step for it, else `label`, `look` (the kit's class), `value` and `max` of its bar and `title`. A stage's state is the worst of its steps' (the order of `STAGE_LOOKS`), its files theirs summed; "not read" while no state of them is known."""
-    from social_data_pipeline.webui import management  # here, not at the top: it imports this module
-
+def step_cells(nodes, states, href):
+    """The steps of a source's row, from the nodes of its graph (`graph.build`, the files left out) and what is known of them (`management.graph_model`'s states, by node id), in the graph's order from the left: each `label`, `text` (the files left to run, "up to date", "after parse", the files done while it runs, what failed), `look` (the kit's class), `value` and `max` of its bar, `title` and `href` (the source's page, `href`, with the step's panel, where it is run). A step whose files to run were not read is "–", unless it runs or failed."""
     cells = []
-    for column, label in enumerate(STAGES, 1):
-        steps = [node["id"] for node in nodes if node["column"] == column]
-        if not steps:
-            cells.append(None)
+    for node in sorted(nodes, key=lambda node: node["column"]):
+        if node["profile"] is None:
             continue
-        known = [states[step] for step in steps if step in states]
-        worst = next((state for state in STAGE_LOOKS if any(step["state"] == state for step in known)), None)
-        if worst is None:
-            cells.append({"label": label, "look": "", "value": 0, "max": 1, "title": f"{label}: not read"})
+        label, step, place = node["label"], states.get(node["id"]), f"{href}?tab=graph&step={node['id']}#run"
+        if step is None or (step["left"] is None and step["state"] not in ("run", "fail")):
+            cells.append({"label": label, "text": "–", "look": "", "value": 0, "max": 1, "title": f"{label}: not read", "href": place})
             continue
-        done, total, figure = _figure_of(known) if len(known) == len(steps) else (None, None, "")
-        value, most = (min(done, total), total) if done is not None and total else (1, 1) if worst == "done" else (0, 1)
-        written = sum(step["note"]["count"] for step in known if step["note"] and not step["note"]["warn"])
-        title = f"{label}: {management.STEP_STATES[worst][1]}" + (f" {figure}" if figure else "") + (f" · {unfinished_words(written, True)}" if written else "")
-        cells.append({"label": label, "look": STAGE_LOOKS[worst], "value": value, "max": most, "title": title})
+        state, count, total = step["state"], step["count"], step["total"]
+        said = {
+            "run": "running", "fail": f"{step['failed']} failed" if step["failed"] else "not readable",
+            "queued": f"{step['left']} to run" if step["left"] else f"after {step['after']}", "done": "up to date", "idle": "no files yet",
+        }[state]
+        title = [f"{label}: {said}"] + ([step["line"]] if state != "idle" else []) + ([f"on GPU worker {step['worker']}"] if step["worker"] else [])
+        if step["note"] and not step["note"]["warn"]:
+            title.append(unfinished_words(step["note"]["count"], True))
+        value, most = (count, total) if total else (int(state == "done"), 1)
+        cells.append({"label": label, "text": f"{count}/{total}" if state == "run" and total else said, "look": "later" if state == "queued" and not step["left"] else STEP_LOOKS[state], "value": value, "max": most, "title": " · ".join(title), "href": place})
     return cells
 
 
-def now_cell(runs, name, nodes, states):
-    """What the "Now and last run" cell of the source `name` says, from the runs block: `look` and `now` (the newest run alive on it, with its worker, classifier and files as far as they are known; "idle" for none; "–" when the runs were not read), `last` (the last run in words, or how many more are alive) and `title` (both, with the exact times)."""
-    from social_data_pipeline.webui.kept import ago  # here, not at the top: `kept` imports this module
+def last_run(runs, name):
+    """What the Last run cell of the source `name` says, from the runs block: `look`, `what` ("running", or the newest run's step), `when` (its result and when it ended, or when it started), `at` (that time in seconds, what the table is sorted by; None: not known) and `title` (with the exact time)."""
+    from social_data_pipeline.webui import kept, management  # here, not at the top: both import this module
 
     if not runs["ok"]:
-        return {"look": "", "now": "–", "last": "", "title": "The runs could not be read."}
+        return {"look": "", "what": "–", "when": "", "at": None, "title": "The runs could not be read."}
+    rows = management.runs_rows([row for row in newest_first(runs) if row["source"] == name], time.time())
+    run = next((row for row in rows if row["alive"]), rows[0] if rows else None)
+    if run is None:
+        return {"look": "", "what": "–", "when": "", "at": None, "title": "no recent run"}
+    ended, started = kept._seconds(run["ended"]), kept._seconds(run["started"])
+    at = started if ended is None else ended
+    # A task's label stands before its source with a dot between them. In a row the exit code is left out, and the day is enough: the title has both.
+    what = run["what"].strip(" ·")
+    word, exact = run["word"].split(" · ")[0], f"{what} {run['word']}"
+    when = word if ended is not None or at is None else "started" if run["cls"] == "run" else f"{word}, started"
+    if at is not None:
+        said = kept.ago(at)
+        when += " " + re.sub(" [0-9]{2}:[0-9]{2}$", "", said["text"])
+        exact += f", {'started' if ended is None else 'ended'} {said['title']}"
+    return {"look": run["cls"], "what": "running" if run["cls"] == "run" else what, "when": when, "at": at, "title": exact}
 
-    def when(word, value):
-        # In a row the day is enough: the exact time is in the title.
-        said = ago(value) if _time(value) else None
-        return (f"{word} {re.sub(' [0-9]{2}:[0-9]{2}$', '', said['text'])}", f"{word} {said['title']}") if said else (word, word)
 
-    rows = [row for row in newest_first(runs) if row["source"] == name]
-    alive = [row for row in rows if row["alive"]]
-    if alive:
-        said = []
-        for run in alive:
-            flags, running = dict(run["flags"]), [states[node["id"]] for node in nodes if node["profile"] == run["profile"] and node["id"] in states and states[node["id"]]["state"] == "run"]
-            on_ml = run["label"] is None and run["profile"] == "ml"
-            worker, classifier = (flags.get(key) if on_ml and flags.get(key) != "-" else None for key in ("worker", "classifier"))
-            detail = " ".join(part for part in (classifier, _figure_of(running)[2] if run["label"] is None else "") if part)
-            look, state = run_state(run)
-            what = (run["label"] if run["label"] is not None else run["profile"]) + (f" on {worker}" if worker else "")
-            said.append(" · ".join(part for part in (what, state if look == "wait" else "", detail) if part))
-        last, exact = when("started", alive[0]["started"])
-        more = f" · {len(alive) - 1} more running" if len(alive) > 1 else ""
-        return {"look": run_state(alive[0])[0], "now": said[0], "last": last + more, "title": "; ".join(said) + f"; {exact}"}
-    if not rows:
-        return {"look": "", "now": "idle", "last": "no recent run", "title": "idle; no recent run"}
-    word = run_state(rows[0])[1]
-    last, exact = when(word, rows[0]["ended"]) if _time(rows[0]["ended"]) else when(f"{word}, started", rows[0]["started"])
-    return {"look": "", "now": "idle", "last": last, "title": f"idle; {exact}"}
+def run_files(run, nodes, states):
+    """The files done by the step a run alive works on, "30/36", from the steps of its source's graph and their states; None when they are not known, or the run has no step (a task)."""
+    steps = [states[node["id"]] for node in nodes if node["profile"] == run["profile"] and node["id"] in states and run_flag(run, "classifier") in (None, node["classifier"])]
+    if not steps or None in [step["total"] for step in steps]:
+        return None
+    return f"{sum(step['count'] for step in steps)}/{sum(step['total'] for step in steps)}"
+
+
+def running_rows(runs, rows):
+    """The runs alive, the newest first, each a row of `management.runs_rows` with `files` (`run_files`, from the sources' rows `rows`), `classifier` and `worker` (the GPU worker it is on), each None when there is none. `runs` is a block of `run.list`; nothing when it was not read."""
+    from social_data_pipeline.webui import management  # here, not at the top: it imports this module
+
+    files = {run: figure for row in rows for run, figure in row["run_files"].items()}
+    alive = [run for run in newest_first(runs) if run["alive"]] if runs["ok"] else []
+    return [{**run, "files": files.get(run["id"]), "classifier": run_flag(run, "classifier"), "worker": run_flag(run, "worker")} for run in management.runs_rows(alive, time.time())]
 
 
 def source_row(row, answers, runs):
-    """One source's row of the Overview: `name`, `href`, `key` (None for a name that is not plain: no link, no figures), `platform` and `detail` (`origin_parts`, None when not known), `size` (`size_figure`, or None), `dumps` (the files in its dumps folder, or None), `stages` (`stage_cells`), `now` (`now_cell`) and `problems` (each `text`, `title`, `look`: `bad`, `warn` or none, and `href` or None): its failed loads, files that cannot be read, unfinished files that no run writes, and each read that failed. `row` is a row of `sources_block`, `runs` a block of `run.list` (`ok`, `docker_available`, `rows`), `answers` what is known of the source: `settings`, `progress`, `status` and `size`, each the answer of its verb, or ("late", why it was not asked), or left out."""
+    """One source's row of the Overview: `name`, `href`, `key` (None for a name that is not plain: no link, no figures), `platform` and `detail` (`origin_parts`, None when not known), `size` (`size_figure`, or None), `dumps` (the files in its dumps folder, or None), `steps` (`step_cells`), `left` (the files left to run in all its steps, None when no step's were read), `last` (`last_run`), `run_files` (per id of a run alive on it, `run_files`) and `problems` (each `text`, `title`, `look`: `bad`, `warn` or none, and `href` or None): its failed loads, files that cannot be read, unfinished files that no run writes, and each read that failed. `row` is a row of `sources_block`, `runs` a block of `run.list` (`ok`, `docker_available`, `rows`), `answers` what is known of the source: `settings`, `pending`, `progress`, `status` and `size`, each the answer of its verb, or ("late", why it was not asked), or left out."""
     from social_data_pipeline.webui import graph, management, pages  # here, not at the top: two of them import this module
 
     name, problems, unread = row["name"], [], []
@@ -501,6 +484,7 @@ def source_row(row, answers, runs):
     if settings and "unusable" in settings:
         unread.append(settings["unusable"])
         settings = None
+    made("pending", "Files to run", pending_steps)
     progress = made("progress", "Finished files", lambda value: progress_cells(value, writing))
     status = made("status", "Loads", found)
     size = made("size", "Size", size_figure)
@@ -509,13 +493,9 @@ def source_row(row, answers, runs):
     if settings:
         nodes = settings["graph"]["nodes"]
         try:
-            states = management.graph_model(name, {"ok": True, **settings}, {"ok": True, **status} if status else {"ok": False}, answers.get("progress"), answers.get("size"), alive, writing, None)["states"]
+            states = management.graph_model(name, {"ok": True, **settings}, {"ok": True, **status} if status else {"ok": False}, answers.get("progress"), answers.get("size"), answers.get("pending"), alive, writing, None)["states"]
         except Exception:
             unread.append(f"The pipeline cannot be drawn: {SHAPE_SENTENCE}")
-    # Only what the reads say: a step's state is known when its files were read (a load's, when those of the steps before were at least asked), or when a run of it is alive.
-    read = {"db": status is not None and "progress" in answers, "cpu": progress is not None, "gpu": progress is not None}
-    states = {node["id"]: states[node["id"]] for node in nodes if node["id"] in states and (read.get(node["kind"]) or states[node["id"]]["state"] == "run")}
-
     failed = sum(pages._number(entry["failed_count"]) or 0 for view in status["ingestion"] for entry in view["entries"]) if status else 0
     if failed:
         line = f"{failed} failed load{'s' if failed != 1 else ''}"
@@ -523,25 +503,26 @@ def source_row(row, answers, runs):
         problems.append({"text": line, "title": line, "look": "bad", "href": f"{row['href']}?tab={management.failed_tab(loads)}" if row["href"] else None})
     for node in nodes:
         state = states.get(node["id"])
-        # A step that failed without a failed load: its files or its state files cannot be read.
-        if state and state["state"] == "fail" and (node["kind"] != "db" or state["count"] is None):
-            problems.append({"text": f"{node['label']}: files not readable", "title": f"{node['label']}: {state['line']}", "look": "bad", "href": None})
-    left = {}
+        # A step that failed without a failed load: its files, its state files or its config cannot be read.
+        if state and state["state"] == "fail" and not state["failed"]:
+            problems.append({"text": f"{node['label']}: not readable", "title": f"{node['label']}: {state['line']}", "look": "bad", "href": None})
+    unfinished = {}
     for cell in (progress or {}).values():
         if cell["unfinished"] and cell["unfinished"]["writing"] is not True:
-            left[cell["unfinished"]["writing"]] = left.get(cell["unfinished"]["writing"], 0) + cell["unfinished"]["count"]
-    problems += [{"text": unfinished_words(count, writes), "title": unfinished_words(count, writes), "look": "warn", "href": None} for writes, count in left.items()]
+            unfinished[cell["unfinished"]["writing"]] = unfinished.get(cell["unfinished"]["writing"], 0) + cell["unfinished"]["count"]
+    problems += [{"text": unfinished_words(count, writes), "title": unfinished_words(count, writes), "look": "warn", "href": None} for writes, count in unfinished.items()]
     problems += [{"text": line, "title": line, "look": "", "href": None} for line in unread]
 
     platform, detail = origin_parts(settings["settings"]) if settings else (None, None)
+    left = [step["left"] for step in states.values() if step["left"] is not None]
     return {
         "name": name, "href": row["href"], "key": cell_key(name) if row["href"] else None, "platform": platform, "detail": detail, "size": size, "dumps": management._dumps_files(answers.get("size")),
-        "stages": stage_cells(nodes, states), "now": now_cell(runs, name, nodes, states), "problems": problems,
+        "steps": step_cells(nodes, states, row["href"]), "left": sum(left) if left else None, "last": last_run(runs, name), "run_files": {run["id"]: run_files(run, nodes, states) for run in alive["rows"] if run["source"] == name}, "problems": problems,
     }
 
 
 def source_rows(listed, answers, runs):
-    """The rows of the sources table (`source_row`) for the rows of `sources_block`; `answers` holds, by its name, what is known of each source. A source beyond the first `LIVE_SOURCES_MAX` with a plain name is not read and says so, as does one whose name is not plain."""
+    """The rows of the sources table (`source_row`) for the rows of `sources_block`, the largest on disk first and those whose size is not known last; `answers` holds, by its name, what is known of each source. A source beyond the first `LIVE_SOURCES_MAX` with a plain name is not read and says so, as does one whose name is not plain."""
     plain = [row["name"] for row in listed if row["href"]]
     rows = []
     for row in listed:
@@ -550,7 +531,7 @@ def source_rows(listed, answers, runs):
         if cut:
             made["problems"].append({"text": cut, "title": cut, "look": "", "href": None})
         rows.append(made)
-    return rows
+    return sorted(rows, key=lambda row: (row["size"] is None, -row["size"]["bytes"] if row["size"] else 0, row["name"].lower()))
 
 
 def total_size(listed, answers):
@@ -578,11 +559,60 @@ class LiveSessionEnded:
         self.error = error
 
 
-def read_live(session_error, scheduler, ask, clock=time.monotonic):
-    """The live figures of the Overview: {"broker": None or the sentence of a broker that did not confirm the session (then nothing else is asked), "queue": None (not set up, or nothing asked) or {"pending"} or {"failed", "why": None or a sentence}, "sources": None or the sentence of a failed `source.list`, "runs": None or the sentence of a failed `run.list` (then no stage says running, and unfinished files are not called "being written"), "rows": per source with a plain name its row (`source_row`), "total": None (no size read) or the sources' size on disk together (`total_size`), "workers": None (nothing asked) or the GPU workers' block (`pages.workers_block`) of `worker.list` with a ping}, or `LiveSessionEnded`. `session_error()` is the broker's check of the session, `scheduler` the way to the scheduler, `ask(verb, fields, timeout=LIVE_SECONDS)` a read of the broker. The workers are pinged in a thread of their own, with LIVE_WORKERS_SECONDS, while the rest is read. Per source it asks SOURCE_READS in their order, each only while the time of all the calls lasts; progress and loads only when the settings can be used. A source beyond `LIVE_SOURCES_MAX` gets a row that says it was not read."""
+def _ended(answer):
+    return answer[0] == "error" and getattr(answer[1], "code", None) in SESSION_ENDING_CODES
+
+
+def read_source(name, ask):
+    """The answers of a source's reads (`SOURCE_READS`, in their order) as `source_row` takes them, asked with `ask(verb, fields)`: all but its size only when its settings can be used; or `LiveSessionEnded`."""
+    from social_data_pipeline.webui import management  # here, not at the top: it imports this module
+
+    answers, usable = {}, True
+    for key, verb in SOURCE_READS:
+        if not usable and key != "size":
+            continue
+        answers[key] = ask(verb, {"name": name})
+        if _ended(answers[key]):
+            return LiveSessionEnded(answers[key][1])
+        if key == "settings":
+            try:
+                usable = answers[key][0] == "ok" and "unusable" not in management._graph_block(answers[key][1], name)
+            except Exception:
+                usable = False
+    return answers
+
+
+def read_row(session_error, name, ask, fresh, find):
+    """One source's row read again: {"row": its `source_row`, "running": the runs alive (`running_rows`), "total": the sources' size together from what is kept, None unless every source's is}; None when that failed as a whole (the broker did not confirm the session, the sources or the runs could not be read, `name` is not one of them): the page keeps what it shows; or `LiveSessionEnded`. `session_error()` is the broker's check of the session, asked first; `ask(verb, fields)` reads the sources, which can be kept ones, and the runs, `fresh(verb, fields)` this source's figures again; `find` is as in `kept_answers`, for the other sources."""
     from social_data_pipeline.webui import pages  # here, not at the top: it imports this module
 
-    model = {"broker": None, "queue": None, "sources": None, "runs": None, "rows": [], "total": None, "workers": None}
+    error = session_error()
+    if error is not None:
+        return LiveSessionEnded(error) if getattr(error, "code", None) in SESSION_ENDING_CODES else None
+    made = {}
+    for key, verb, block in (("list", "source.list", sources_block), ("runs", "run.list", pages.runs_block)):
+        answer = ask(verb, {})
+        if _ended(answer):
+            return LiveSessionEnded(answer[1])
+        made[key] = pages.build({key: answer}, {key: block})[key]
+        if not made[key]["ok"]:
+            return None
+        if key == "list" and name not in [row["name"] for row in made["list"]["rows"] if row["href"]]:
+            return None
+    listed = [row for row in made["list"]["rows"] if row["href"]]
+    answers = read_source(name, fresh)
+    if isinstance(answers, LiveSessionEnded):
+        return answers
+    known = {**kept_answers(listed, find), name: answers}
+    rows = {row["name"]: source_row(row, known[row["name"]], made["runs"]) for row in listed}
+    return {"row": rows[name], "running": running_rows(made["runs"], rows.values()), "total": total_size(listed, known) if all("size" in answers for answers in known.values()) else None}
+
+
+def read_live(session_error, scheduler, ask, clock=time.monotonic):
+    """The live figures of the Overview: {"broker": None or the sentence of a broker that did not confirm the session (then nothing else is asked), "queue": None (not set up, or nothing asked) or {"pending"} or {"failed", "why": None or a sentence}, "sources": None or the sentence of a failed `source.list`, "runs": None or the sentence of a failed `run.list` (then no step says running, and unfinished files are not called "being written"), "running": None (the runs were not read) or the runs alive (`running_rows`), "rows": per source with a plain name its row (`source_row`), "total": None (no size read) or the sources' size on disk together (`total_size`), "workers": None (nothing asked) or the GPU workers' block (`pages.workers_block`) of `worker.list` with a ping}, or `LiveSessionEnded`. `session_error()` is the broker's check of the session, `scheduler` the way to the scheduler, `ask(verb, fields, timeout=LIVE_SECONDS)` a read of the broker. The workers are pinged in a thread of their own, with LIVE_WORKERS_SECONDS, while the rest is read. Per source it asks SOURCE_READS (`read_source`), each only while the time of all the calls lasts. A source beyond `LIVE_SOURCES_MAX` gets a row that says it was not read."""
+    from social_data_pipeline.webui import pages  # here, not at the top: it imports this module
+
+    model = {"broker": None, "queue": None, "sources": None, "runs": None, "running": None, "rows": [], "total": None, "workers": None}
     error = session_error()
     if error is not None:
         if getattr(error, "code", None) in SESSION_ENDING_CODES:
@@ -610,7 +640,7 @@ def read_live(session_error, scheduler, ask, clock=time.monotonic):
 
 def _read_figures(model, scheduler, ask, clock):
     """The queue's line and the sources' rows of `read_live`, written into `model`; returns it, or `LiveSessionEnded`."""
-    from social_data_pipeline.webui import management, pages  # here, not at the top: both import this module
+    from social_data_pipeline.webui import pages  # here, not at the top: it imports this module
     from social_data_pipeline.webui.scheduler import SchedulerUnavailable  # here, not at the top: `scheduler` imports `actions`, which imports this module
 
     kind, value = call_broker(lambda: scheduler, lambda made: made.call("queue.counts", {}, timeout=LIVE_SECONDS))
@@ -647,18 +677,10 @@ def _read_figures(model, scheduler, ask, clock):
 
     known = {}
     for row in listed[:LIVE_SOURCES_MAX]:
-        name, usable = row["name"], False
-        answers = known[name] = {}
-        for key, verb in SOURCE_READS:
-            if key in ("progress", "status") and not usable:
-                continue
-            answers[key] = ask(verb, {"name": name}) if clock() < deadline else ("late", LIVE_TIME_OUT)
-            kind, value = answers[key]
-            if kind == "error" and getattr(value, "code", None) in SESSION_ENDING_CODES:
-                return LiveSessionEnded(value)
-            if key == "settings":
-                block = pages.build(answers, {"settings": lambda result: management._graph_block(result, name)})["settings"] if kind != "late" else {"ok": False}
-                usable = block["ok"] and "unusable" not in block
+        answers = known[row["name"]] = read_source(row["name"], lambda verb, fields: ask(verb, fields) if clock() < deadline else ("late", LIVE_TIME_OUT))
+        if isinstance(answers, LiveSessionEnded):
+            return answers
     model["rows"] = source_rows(listed, known, runs)
+    model["running"] = running_rows(runs, model["rows"]) if runs["ok"] else None
     model["total"] = total_size(listed, known)
     return model

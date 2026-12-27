@@ -1,4 +1,4 @@
-{#- The Overview: the head with the sources' size on disk, one line of the services, the notices of one line each, the sources as a table with rows of one height (the cells: `_overview_row.html`) and the newest runs. The page shows what its five reads say, and of each source what is already kept (`overview.source_rows`); the queue's notice, the GPU workers' states and every source's cells come from `/overview/live` once the page has loaded (`_overview_live.html`). -#}
+{#- The Overview: the head with the sources' size on disk, one line of the services, the notices of one line each, the runs alive while there are any (`_overview_running.html`) and the sources as a table (the cells: `_overview_row.html`), drawn by size and sorted in the browser by a click on a column's title (app.js, by the `data-sort` of each cell). A row's refresh button asks `/overview/source` for that row alone. The page shows what its five reads say, and of each source what is already kept (`overview.source_rows`); the queue's notice, the GPU workers' states, the runs alive and every source's cells come from `/overview/live` once the page has loaded (`_overview_live.html`). -#}
 {% extends "frame.html" %}
 {% import "_forms.html" as forms with context %}
 {% import "_overview_row.html" as ov %}
@@ -60,6 +60,8 @@
   <p class="ov-quiet"{% if not quiet %} hidden{% endif %} hx-get="/overview/live{{ '?quiet=1' if quiet }}" hx-trigger="load" hx-swap="outerHTML">Checking the queue and the workers…</p>
 </section>
 
+{% include "_overview_running.html" %}
+
 <section aria-labelledby="sources-title">
   <div class="ov-sec"><h2 id="sources-title" class="ov-h">Sources</h2></div>
   {%- if not sources.ok %}
@@ -68,17 +70,19 @@
   <p class="muted">No source is configured. Add one with <a href="/add-source">Add source</a>, or in a terminal with <code>python sdp.py source add &lt;name&gt;</code>.</p>
   {%- else %}
   <table class="tbl ovt">
-    <thead><tr><th scope="col" class="src">Source</th><th scope="col" class="disk">On disk</th><th scope="col" class="stages">Pipeline</th><th scope="col">Now and last run</th><th scope="col" class="prob">Problems</th><th scope="col" class="act"></th></tr></thead>
+    <thead><tr>{{ ov.title("name", "Source", "src") }}{{ ov.title("size", "On disk", "disk", sorted=true) }}{{ ov.title("run", "Last run", "last") }}{{ ov.title("problems", "Problems", "prob") }}<th scope="col" class="act"></th>{{ ov.title("left", "Pipeline", "steps-col") }}</tr></thead>
     <tbody>
       {%- for r in rows %}
       <tr>
-        <td class="src"><div class="l1" title="{{ r.name }}">{% if r.href %}<a href="{{ r.href }}">{{ r.name }}</a>{% else %}{{ r.name }}{% endif %}</div>{{ ov.origin(r) }}</td>
+        <td class="src"><div class="named">
+          {%- if r.href %}<button type="button" class="btn sm icon refresh" hx-get="/overview/source?name={{ r.name | urlencode }}" hx-swap="none" hx-disabled-elt="this" title="Refresh {{ r.name }}" aria-label="Refresh {{ r.name }}"><span aria-hidden="true">↻</span></button>{% endif %}
+          <div><div class="l1" data-sort="{{ r.name }}" title="{{ r.name }}">{% if r.href %}<a href="{{ r.href }}">{{ r.name }}</a>{% else %}{{ r.name }}{% endif %}</div>{{ ov.origin(r) }}</div>
+        </div></td>
         <td>{{ ov.disk(r) }}</td>
-        <td>{{ ov.stages(r) }}</td>
-        <td>{{ ov.now(r) }}</td>
+        <td>{{ ov.last(r) }}</td>
         <td>{{ ov.problems(r) }}</td>
         <td class="act">
-          {%- if r.href %}<a class="btn sm" href="{{ r.href }}?tab=graph#run">Run…</a>
+          {%- if r.href %}
           <details class="menu"><summary class="btn ghost sm icon" title="More for {{ r.name }}" aria-label="More for {{ r.name }}">⋯</summary><div class="pop">
             <a href="{{ r.href }}">Open</a>
             <form method="post" action="{{ r.href }}/reconfigure">{{ forms.token() }}<button type="submit">Reconfigure…</button></form>
@@ -88,31 +92,7 @@
           </div></details>
           {%- endif %}
         </td>
-      </tr>
-      {%- endfor %}
-    </tbody>
-  </table>
-  {%- endif %}
-</section>
-
-<section aria-labelledby="runs-title">
-  {%- set running = runs.rows | selectattr("alive") | list | length if runs.ok else 0 %}
-  <div class="ov-sec"><h2 id="runs-title" class="ov-h">Recent runs</h2>{% if running %}<span class="muted small">{{ running }} running</span>{% endif %}<a class="right small" href="/runs">All runs →</a></div>
-  {%- if recent is none %}
-  <p class="muted">The runs could not be read.</p>
-  {%- elif not recent %}
-  <p class="muted">No run yet. Start one with Run… on a source.</p>
-  {%- else %}
-  <table class="tbl dense ovr">
-    <tbody>
-      {%- for run in recent %}
-      {%- set when = run.started | ago %}
-      <tr>
-        <td><span class="st {{ run.look }}"><i></i>{{ run.word }}</span></td>
-        <td class="what">{% if run.label is not none %}<b>{{ run.label }}</b>{% else %}<b class="mono">{{ run.profile }}</b> on {% if run.source_href %}<a href="{{ run.source_href }}">{{ run.source }}</a>{% else %}{{ run.source }}{% endif %}{% endif %}</td>
-        <td class="ink2"{% if when.title %} title="started {{ when.title }}"{% endif %}>{{ when.text }}</td>
-        <td class="ink2" title="how long it {{ 'has run' if run.alive else 'took' }}">{{ run.lasted }}</td>
-        <td class="act">{% if run.alive and run.raw_id %}{{ forms.button("run.cancel", "Cancel…", {"run_id": run.raw_id}, title="Cancel this run") }}{% endif %}{% if run.href %}<a class="btn ghost sm" href="{{ run.href }}" title="The output of {{ run.id }}">Log</a>{% endif %}</td>
+        <td>{{ ov.steps(r) }}</td>
       </tr>
       {%- endfor %}
     </tbody>

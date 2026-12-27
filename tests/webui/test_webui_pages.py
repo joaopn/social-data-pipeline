@@ -22,7 +22,7 @@ pytest.importorskip("fastapi")
 pytest.importorskip("starlette.testclient")
 
 from markupsafe import escape
-from webui_helpers import ORIGIN, a_job, a_run, a_worker, choose, confirm, db_status, form_token, log_in, main_html, pending_path, run_list, session_cookie, source_list, source_progress, source_settings, source_size, source_status, with_cookie, workers_by_ping
+from webui_helpers import ORIGIN, a_job, a_run, a_worker, choose, confirm, db_status, form_token, log_in, main_html, pending_path, run_list, session_cookie, source_list, source_pending, source_progress, source_settings, source_size, source_status, with_cookie, workers_by_ping
 
 from social_data_pipeline.control import client as broker_client
 from social_data_pipeline.control import verbs
@@ -161,9 +161,9 @@ def test_each_read_failing_alone_leaves_the_other_blocks(client, broker, failing
     labels = {"db.status": "Databases", "source.list": "Sources", "run.list": "Runs", "db.restart_needed": "Restart check", "worker.list": "Workers"}
     assert response.text.count(words.CODE_SENTENCES["timeout"]) == 1
     assert f"<b>{labels[failing]}:</b> {words.CODE_SENTENCES['timeout']}" in blocks["Needs attention"]
-    kept = {"db.status": ("Services", "PostgreSQL MongoDB stopped"), "source.list": ("Sources", "demo"), "run.list": ("Recent runs", "parse on demo")}
+    kept = {"db.status": ("Services", "PostgreSQL MongoDB stopped"), "source.list": ("Sources", "demo"), "run.list": ("Running", "parse on demo")}
     for verb, (title, text) in kept.items():
-        assert (text in flat(blocks[title])) == (verb != failing), verb
+        assert (text in flat(blocks.get(title, ""))) == (verb != failing), verb
 
 
 def test_an_answer_of_another_shape_fails_its_block_only(client, broker):
@@ -204,19 +204,6 @@ def test_ports_open_beyond_the_machine_get_one_notice(client, broker):
     assert "postgres (5432), starrocks (9030, 8030, 8040), postgres-mcp (8000), jobs (8050)." in " ".join(notices[0].split())
     broker.answers["db.status"] = db_status(databases=[{"db": "postgres", "port": "5432", "running": False}], configured=["postgres"])
     assert "Open ports" not in client.get("/overview?fresh=1").text
-
-
-def test_the_newest_runs_are_listed_by_their_start_and_only_a_run_alive_can_be_cancelled(client, broker):
-    """Bug class: a run started in a terminal, which `run.list` puts last, left out for older ones; a failed run shown as finished; a run that ended with a Cancel, or one alive without it."""
-    at = "2026-11-2{}T10:15:00Z".format
-    ended = [a_run(id=f"r2026112{day}T101500-aaaaaa", profile=profile, state=state, exit_code=code, started=at(day), ended=f"2026-11-2{day}T12:19:00Z") for day, profile, state, code in ((4, "ml", "cancelled", None), (3, "lingua", "finished", 1), (2, "parse", "finished", 0), (1, "sr_ml", "finished", 0))]
-    broker.answers["run.list"] = run_list(*ended, a_run(id="live-0123456789ab", kind="terminal", profile="mongo_ingest", started=at(5)))
-    section = blocks_of(client.get("/overview").text)["Recent runs"]
-    rows = [flat(row) for row in re.findall(r"<tr>.*?</tr>", section, re.DOTALL)]
-    assert "1 running" in section and len(rows) == 4
-    assert rows[0].startswith("running mongo_ingest on demo") and rows[0].endswith("Cancel… Log")
-    assert [re.sub(r" demo .* (?=2 h)", " demo ", row) for row in rows[1:]] == ["cancelled ml on demo 2 h 04 min Log", "failed · exit 1 lingua on demo 2 h 04 min Log", "finished parse on demo 2 h 04 min Log"]
-    assert section.count('name="action" value="run.cancel"') == 1 and 'name="run_id" value="live-0123456789ab"' in section
 
 
 def test_the_pages_call_nothing_but_read_verbs(client, broker, make_app, make_client):
@@ -287,10 +274,10 @@ def test_the_live_figures_need_a_session_the_broker_still_knows(client, app, bro
 
 
 def live_row(part, key):
-    """The cells of one source that a live part sends out of band: ({stage: its state and figure, as its title says them} of the stages it has, the text of its other cells joined with " | ": origin, size, now, problems)."""
+    """The cells of one source that a live part sends out of band: ({step: what its title says of it} of the steps it has, the text of its other cells joined with " | ": origin, size, last run, problems)."""
     cells = {cell: re.search(rf'<div id="{cell}-{key}" hx-swap-oob="true"[^>]*>(.*?)(?=<div id="|$)', part, re.S)[1] for cell in ("ro", "rk", "rp", "rn", "rx")}
-    stages = dict(html.unescape(title).split(": ", 1) for title in re.findall(r'<progress [^>]*?title="([^"]*)"', cells["rp"]))
-    return stages, " | ".join(flat(cells[cell]) for cell in ("ro", "rk", "rn", "rx"))
+    steps = dict(html.unescape(title).split(": ", 1) for title in re.findall(r'<a class="step [^>]*?title="([^"]*)"', cells["rp"]))
+    return steps, " | ".join(flat(cells[cell]) for cell in ("ro", "rk", "rn", "rx"))
 
 
 def test_the_live_figures_fill_the_queue_line_and_each_sources_graph_from_table_calls_only(client, broker, door, monkeypatch):
@@ -299,6 +286,8 @@ def test_the_live_figures_fill_the_queue_line_and_each_sources_graph_from_table_
     broker.answers["source.list"] = source_list({"name": "demo", "profiles": profiles}, {"name": "b.2", "profiles": ["parse", "sr_ingest"]}, {"name": "third", "profiles": ["parse"]})
     broker.answers["source.settings"] = lambda fields: source_settings(fields["name"], profiles=profiles, ml_classifiers=["toxic_roberta", "go_emotions"]) if fields["name"] == "demo" else source_settings(fields["name"], profiles=["parse", "sr_ingest"])
     broker.answers["run.list"] = run_list(a_run(profile="lingua", source="demo"))
+    left = {"parse": (0, 7), "lingua": (3, 4), "ml.toxic_roberta": (0, 7), "ml.go_emotions": (6, 1), "sr_ingest": (2, 7), "mongo_ingest": "the step's state file cannot be read"}
+    broker.answers["source.pending"] = lambda fields: broker_client.BrokerError("timeout", "x") if fields["name"] == "b.2" else source_pending(fields["name"], steps=left)
     stage = {"not_readable": None, "path": "x", "data_types": [{"data_type": "submissions", "exists": True, "not_readable": None, "finished": 3, "being_written": 1, "newest": None}, {"data_type": "comments", "exists": True, "not_readable": None, "finished": 4, "being_written": 0, "newest": None}]}
     stages = [{**stage, "stage": "parse", "kind": "parse"}, {**stage, "stage": "lingua", "kind": "lingua"}, {**stage, "stage": "toxic_roberta", "kind": "classifier"}, {**stage, "stage": "go_emotions", "kind": "classifier", "data_types": [{**stage["data_types"][0], "finished": 1}]}]
     broker.answers["source.progress"] = lambda fields: broker_client.BrokerError("timeout", "x") if fields["name"] == "b.2" else source_progress(fields["name"], stages=stages)
@@ -307,9 +296,9 @@ def test_the_live_figures_fill_the_queue_line_and_each_sources_graph_from_table_
     broker.answers["source.size"] = lambda fields: broker_client.BrokerError("failed", "x") if fields["name"] == "b.2" else source_size(fields["name"], total_bytes=1_449_950_000, complete=False)
     page = client.get("/overview").text
     demo, other, third = overview.cell_key("demo"), overview.cell_key("b.2"), overview.cell_key("third")
-    # Before the live part: the stages the source has, none of them claimed.
+    # Before the live part: the steps the source has, none of them claimed.
     assert all(f'id="{cell}-{key}"' in page for cell in ("ro", "rk", "rp", "rn", "rx") for key in (demo, other, third))
-    assert 'title="Load: not read"' in page and "done" not in main_html(page)
+    assert 'title="sr_ingest: not read"' in page and "up to date" not in main_html(page)
 
     door.add("pending", a_job())
     door.add("pending", a_job("pg_0123abce"))
@@ -318,24 +307,27 @@ def test_the_live_figures_fill_the_queue_line_and_each_sources_graph_from_table_
     part = client.get("/overview/live", headers=HX)
     assert part.status_code == 200 and not part.text.startswith("<!doctype")
     assert "<b>Queue:</b> 2 queries wait for approval" in part.text and 'href="/queue"' in part.text
-    stages, text = live_row(part.text, demo)
-    assert stages == {"Parse": "done 7/1", "Language": "running 7/7 · 1 being written", "Classify": "waiting 8/14", "Load": "failed 7/14"}
-    assert text.startswith("Custom · submissions | ≥ 1.4 GB 1 dump file | lingua · 7/7 started ") and text.endswith(" | 2 failed loads 3 unfinished files, left by a run that ended")
+    steps, text = live_row(part.text, demo)
+    assert steps == {
+        "parse": "up to date · 7 of 7 files", "lingua": "running · 4 of 7 files · 1 being written", "toxic_roberta": "after lingua · 7 of 7 files", "go_emotions": "6 to run · 1 of 7 files",
+        "sr_ingest": "2 failed · 7 of 9 files", "mongo_ingest": "not readable · 0 files; the step's state file cannot be read",
+    }
+    assert text.startswith("Custom · submissions | ≥ 1.4 GB 1 dump file | running started ") and text.endswith(" | 2 failed loads mongo_ingest: not readable · 3 unfinished files, left by a run that ended")
     assert f'title="{overview.SIZE_AT_LEAST}">≥ 1.4 GB</div>' in part.text and '<span id="ov-total" hx-swap-oob="true"> · <span title="at least: a folder of the source could not be read whole">≥ 1.4 GB</span> on disk</span>' in part.text
     assert 'href="/sources/demo?tab=files">2 failed loads</a>' in part.text
-    stages, text = live_row(part.text, other)
-    # Its finished files were not read, so its parse stage claims nothing.
-    assert stages == {"Parse": "not read", "Load": "done 8"}
-    assert text == f"Custom · submissions | – | idle no recent run | Finished files not read: {words.CODE_SENTENCES['timeout']} Size not read: {words.sentence(broker_client.BrokerError('failed', 'x'))}"
-    assert live_row(part.text, third) == ({"Parse": "not read"}, "– | – | idle no recent run | " + overview.LIVE_CUT.format(2, 3))
+    steps, text = live_row(part.text, other)
+    # Its files to run were not read, so none of its steps claims anything.
+    assert steps == {"parse": "not read", "sr_ingest": "not read"}
+    assert text == f"Custom · submissions | – | – | Files to run not read: {words.CODE_SENTENCES['timeout']} Finished files not read: {words.CODE_SENTENCES['timeout']} · Size not read: {words.sentence(broker_client.BrokerError('failed', 'x'))}"
+    assert live_row(part.text, third) == ({"parse": "not read"}, "– | – | – | " + overview.LIVE_CUT.format(2, 3))
     asked = [(call[2], call[3]) for call in broker.calls if call[0] == "call"]
-    per_source = ["source.settings", "source.progress", "source.status", "source.size"]
+    per_source = ["source.settings", "source.pending", "source.progress", "source.status", "source.size"]
     # The workers are pinged in a thread of their own, alongside the rest, with a time limit above the ping's 10 s.
-    assert asked.count(("worker.list", {"ping": True})) == 1 and {timeout for kind, verb, timeout in broker.timeouts[-10:] if verb == "worker.list"} == {overview.LIVE_WORKERS_SECONDS}
+    assert asked.count(("worker.list", {"ping": True})) == 1 and {timeout for kind, verb, timeout in broker.timeouts[-12:] if verb == "worker.list"} == {overview.LIVE_WORKERS_SECONDS}
     asked.remove(("worker.list", {"ping": True}))
     # The page asked, a moment ago, whether the session lives.
     assert asked == [("run.list", {})] + [(verb, {"name": name}) for name in ("demo", "b.2") for verb in per_source]
-    assert {timeout for kind, verb, timeout in broker.timeouts[-10:] if verb != "worker.list"} == {overview.LIVE_SECONDS}
+    assert {timeout for kind, verb, timeout in broker.timeouts[-12:] if verb != "worker.list"} == {overview.LIVE_SECONDS}
     assert door.ops() == ["counts"] and door.timeouts == [("counts", overview.LIVE_SECONDS)]
 
     door.jobs.clear()
@@ -347,10 +339,10 @@ def test_the_live_figures_fill_the_queue_line_and_each_sources_graph_from_table_
 
     broker.answers["run.list"] = broker_client.BrokerError("timeout", "x")
     part = client.get("/overview/live", headers=HX).text
-    assert "<b>Runs:</b> they could not be read, so no stage says running" in part
-    stages, text = live_row(part, demo)
-    # Runs not read: no stage running, and the row does not say idle.
-    assert stages["Language"].startswith("done 7/7") and " | – | " in text
+    assert "<b>Runs:</b> they could not be read, so no step says running" in part
+    steps, text = live_row(part, demo)
+    # Runs not read: no step running, no last run claimed, and the page keeps the running block it has.
+    assert steps["lingua"].startswith("3 to run") and " | – | " in text and "ov-running" not in part
 
 
 def test_a_source_whose_settings_cannot_be_read_says_so_in_its_row_only(client, broker):
@@ -359,9 +351,9 @@ def test_a_source_whose_settings_cannot_be_read_says_so_in_its_row_only(client, 
     broker.answers["source.settings"] = lambda fields: {"demo": source_settings("demo", profiles=["parse"]), "gone": broker_client.BrokerError("timeout", "x"), "odd": {"data": {**source_settings("odd")["data"], "not_readable": "bad yaml"}}}[fields["name"]]
     broker.calls.clear()
     part = client.get("/overview/live", headers=HX).text
-    assert live_row(part, overview.cell_key("demo"))[0]["Parse"].startswith("done 3/1")
-    assert live_row(part, overview.cell_key("gone")) == ({"Parse": "not read"}, f"– | 1.4 GB 1 dump file | idle no recent run | Settings not read: {words.CODE_SENTENCES['timeout']}")
-    assert live_row(part, overview.cell_key("odd")) == ({"Parse": "not read"}, "– | 1.4 GB 1 dump file | idle no recent run | The graph cannot be drawn: its platform.yaml cannot be read. Look at it in a terminal with python sdp.py source settings odd.")
+    assert live_row(part, overview.cell_key("demo"))[0] == {"parse": "up to date · 3 of 3 files"}
+    assert live_row(part, overview.cell_key("gone")) == ({"parse": "not read"}, f"– | 1.4 GB 1 dump file | – | Settings not read: {words.CODE_SENTENCES['timeout']}")
+    assert live_row(part, overview.cell_key("odd")) == ({"parse": "not read"}, "– | 1.4 GB 1 dump file | – | The graph cannot be drawn: its platform.yaml cannot be read. Look at it in a terminal with python sdp.py source settings odd.")
     asked = [(call[2], call[3]["name"]) for call in broker.calls if call[0] == "call" and call[2].startswith("source.") and call[2] != "source.list"]
     assert [verb for verb, name in asked if name != "demo"] == ["source.settings", "source.size"] * 2
 
@@ -401,7 +393,7 @@ def test_a_run_that_ended_reads_its_source_again_and_no_other(client, broker):
     client.get("/overview")
     client.get("/overview/live")
     asked = [(call[2], call[3]["name"]) for call in broker.calls if call[0] == "call" and "name" in call[3]]
-    assert asked == [("source.progress", "one"), ("source.status", "one"), ("source.size", "one")]
+    assert asked == [("source.pending", "one"), ("source.progress", "one"), ("source.status", "one"), ("source.size", "one")]
 
 
 def test_a_confirmed_action_reads_the_kept_figures_again(client, broker):
@@ -526,7 +518,7 @@ def test_a_size_is_written_as_the_cli_writes_it_and_never_raises(size, shown):
 
 def test_a_size_not_read_whole_is_at_least_and_says_why():
     """Bug class: a lower bound shown as the size (a folder that could not be read counted as empty), or a source with no readable configuration shown as 0 B."""
-    assert overview.size_figure(source_size(total_bytes=1_400_000_000, complete=False)) == {"text": "≥ 1.4 GB", "title": "at least: a folder of the source could not be read whole"}
+    assert overview.size_figure(source_size(total_bytes=1_400_000_000, complete=False)) == {"text": "≥ 1.4 GB", "title": "at least: a folder of the source could not be read whole", "bytes": 1_400_000_000}
     assert overview.size_figure(source_size(total_bytes=1_400_000_000))["text"] == "1.4 GB"
     assert overview.size_figure(source_size(found=False)) is None
 
@@ -555,6 +547,6 @@ def test_a_malformed_size_answer_is_a_shape_failure_of_its_row_only(client, brok
         overview.size_figure(answer)
     broker.answers["source.size"] = answer
     part = client.get("/overview/live", headers=HX)
-    stages, text = live_row(part.text, overview.cell_key("demo"))
-    assert part.status_code == 200 and "ov-total" not in part.text and stages["Parse"].startswith("done 3")
+    steps, text = live_row(part.text, overview.cell_key("demo"))
+    assert part.status_code == 200 and "ov-total" not in part.text and steps["parse"] == "up to date · 3 of 3 files"
     assert text.startswith("Custom · submissions | –") and text.endswith(f"Size not read: {overview.SHAPE_SENTENCE}")

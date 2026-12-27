@@ -58,7 +58,7 @@ Five GitHub Actions workflows:
 | Workflow | File | Runs on | What it runs |
 |---|---|---|---|
 | Tests | `.github/workflows/tests.yml` | Push and pull request touching `**/*.py`, `docker/requirements*.txt`, `tests/**` or `config/**/*.yaml`; manual dispatch | Python 3.13, `pip install -r tests/requirements.txt`, the unit suite with `--ignore=tests/e2e --ignore=tests/benchmark` |
-| Ruff | `.github/workflows/ruff.yml` | Push and pull request touching `**/*.py` or `ruff.toml`; manual dispatch | `ruff check .` with ruff 0.15.12 in its container, against the narrow rule set of `ruff.toml` (F, E9, W6) |
+| Ruff | `.github/workflows/ruff.yml` | Push and pull request touching `**/*.py` or `pyproject.toml`; manual dispatch | `ruff check .` with ruff 0.15.12 in its container, against the narrow rule set of `pyproject.toml` (F, E9, W6) |
 | ShellCheck | `.github/workflows/shellcheck.yml` | Push and pull request touching `**/*.sh`; manual dispatch | ShellCheck (`ludeeus/action-shellcheck` v2.0.0) over the repository's shell scripts, such as the entrypoints in `config/` |
 | Images | `.github/workflows/images.yml` | Push of a tag `v*`; manual dispatch (refused unless run on such a tag) | Builds SDP's eleven published images for `linux/amd64` and pushes each as `ghcr.io/joaopn/<image>:<version>` (the tag without its `v`) and `:latest`, logged in with the workflow's own token (see [Published images](docker.md#published-images)) |
 | docs | `.github/workflows/docs.yml` | Push to `main` touching `docs/**` or the workflow itself; manual dispatch | Builds the site from `docs/` with GitHub's Pages build, checks every internal link and image of the built site, and deploys it to GitHub Pages |

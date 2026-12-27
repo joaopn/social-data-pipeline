@@ -5,11 +5,11 @@ on:
   push:
     paths:
       - '**/*.py'
-      - 'ruff.toml'
+      - 'pyproject.toml'
   pull_request:
     paths:
       - '**/*.py'
-      - 'ruff.toml'
+      - 'pyproject.toml'
 
 jobs:
   ruff:

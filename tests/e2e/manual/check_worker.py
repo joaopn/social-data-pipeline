@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A check of the GPU worker against a real Docker, run by hand: `python tests/e2e/manual/check_worker.py` (an interpreter with PyYAML, a Docker that can build images and reach Docker Hub and download.docker.com for the two builds; Linux only).
 
-It is not collected by pytest. It needs no GPU and no second machine: the "GPU machine" is a throwaway copy of this tree (standing in for a clone there; an empty `.git` file makes it read as no release checkout, so `worker start` builds `sdp-worker:local` from it) whose `python sdp.py worker start` starts the worker as a container on the same Docker, with a throwaway shared folder that the worker sees at another path (a symlink to it, standing in for the GPU machine's own mount point: the worker's setting and bind use that path, the tasks' paths are relative). A stand-in classifier image takes the place of `sdp-gpu`: the CPU image of `Dockerfile` with a tiny `social_data_pipeline.orchestrators.ml` that writes one output file per parsed file and prints a few lines (with the classifier `slow` it prints a line every second until it gets the interrupt signal, then exits with code 3). `worker start` passes it to the worker through `SDP_WORKER_TEST_IMAGE`, with `SDP_WORKER_TEST_NO_GPUS=1`, both set in its environment. Tasks are written by hand with the protocol module; liveness is asked with `dispatch.ping_workers`. What it shows:
+It is not collected by pytest. It needs no GPU and no second machine: the "GPU machine" is a throwaway copy of this tree (standing in for a clone there; an empty `.git` file makes it read as no release checkout, so `worker start` builds `sdp-worker:local` from it) whose `python sdp.py worker start` starts the worker as a container on the same Docker, with a throwaway shared folder that the worker sees at another path (a symlink to it, standing in for the GPU machine's own mount point: the worker's setting and bind use that path, the tasks' paths are relative). A stand-in classifier image takes the place of `sdp-gpu`: the CPU image of `docker/Dockerfile` with a tiny `social_data_pipeline.orchestrators.ml` that writes one output file per parsed file and prints a few lines (with the classifier `slow` it prints a line every second until it gets the interrupt signal, then exits with code 3). `worker start` passes it to the worker through `SDP_WORKER_TEST_IMAGE`, with `SDP_WORKER_TEST_NO_GPUS=1`, both set in its environment. Tasks are written by hand with the protocol module; liveness is asked with `dispatch.ping_workers`. What it shows:
 
 1. `worker start` refuses a worker that was not added (its folder is missing), then starts the added one: it ends with "Worker <name> is running", the container got the two settings for checks by name and not the token's value on its argument list; a second `worker start` says it is running already.
 2. A ping is answered: the worker's version, the stand-in image as built, and no run.
@@ -107,7 +107,8 @@ def gpu_clone():
     shutil.copy(REPO_ROOT / "sdp.py", clone / "sdp.py")
     shutil.copytree(REPO_ROOT / "social_data_pipeline", clone / "social_data_pipeline", ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copytree(REPO_ROOT / "config", clone / "config", ignore=shutil.ignore_patterns("sources", "db", "*.local.*"))
-    for name in ("Dockerfile.worker", "Dockerfile.gpu", "requirements-gpu.txt"):
+    (clone / "docker").mkdir()
+    for name in ("docker/Dockerfile.worker", "docker/Dockerfile.gpu", "docker/requirements-gpu.txt"):
         shutil.copy(REPO_ROOT / name, clone / name)
     (clone / ".git").write_text("")
     return clone
@@ -194,7 +195,7 @@ def main():
         (outside / "submissions").mkdir()
         (shared / "outside-link").symlink_to(outside)
 
-        build(CPU_IMAGE, REPO_ROOT / "Dockerfile", REPO_ROOT)
+        build(CPU_IMAGE, REPO_ROOT / "docker/Dockerfile", REPO_ROOT)
         (standin_context / "ml.py").write_text(STANDIN)
         (standin_context / "Dockerfile").write_text(f"FROM {CPU_IMAGE}\nCOPY ml.py /app/social_data_pipeline/orchestrators/ml.py\n")
         build(STANDIN_IMAGE, standin_context / "Dockerfile", standin_context)

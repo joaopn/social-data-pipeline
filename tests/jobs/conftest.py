@@ -1,11 +1,11 @@
 """Stub DB driver modules, and fastapi where it is not installed, for jobs tests.
 
 The jobs subsystem imports psycopg, mysql.connector, pymongo, and fastapi at
-module load time. The drivers are not in requirements-test.txt; CI installs only
+module load time. The drivers are not in tests/requirements.txt; CI installs only
 the test deps and runs pytest. Stubbing keeps the unit tests light — anything
 that actually needs to call the driver should mock at a higher level.
 
-FastAPI is in requirements-test.txt (the web UI's tests need it), so CI runs the jobs tests against the real one; an environment without it gets the stand-ins below.
+FastAPI is in tests/requirements.txt (the web UI's tests need it), so CI runs the jobs tests against the real one; an environment without it gets the stand-ins below.
 """
 
 from __future__ import annotations

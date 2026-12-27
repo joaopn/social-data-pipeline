@@ -107,7 +107,7 @@ def main():
     folder = protocol.worker_folder(shared, WORKER)
     seen = set()
     try:
-        base.build(base.CPU_IMAGE, REPO_ROOT / "Dockerfile", REPO_ROOT)
+        base.build(base.CPU_IMAGE, REPO_ROOT / "docker/Dockerfile", REPO_ROOT)
         (standin_context / "ml.py").write_text(base.STANDIN)
         (standin_context / "Dockerfile").write_text(f"FROM {base.CPU_IMAGE}\nCOPY ml.py /app/social_data_pipeline/orchestrators/ml.py\n")
         base.build(base.STANDIN_IMAGE, standin_context / "Dockerfile", standin_context)

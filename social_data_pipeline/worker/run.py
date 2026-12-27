@@ -28,7 +28,7 @@ from social_data_pipeline.control.types import FileFilter, Name
 from social_data_pipeline.worker import container, protocol
 
 SDP_VERSION = social_data_pipeline.__version__
-# The folder holding Dockerfile.gpu, requirements-gpu.txt, social_data_pipeline/ and config/: /app in the worker image, the repository in a checkout.
+# The folder holding docker/Dockerfile.gpu, docker/requirements-gpu.txt, social_data_pipeline/ and config/: /app in the worker image, the repository in a checkout.
 BUILD_FOLDER = str(Path(social_data_pipeline.__file__).resolve().parent.parent)
 
 SHARED_FOLDER_ENV = "SDP_WORKER_SHARED_FOLDER"

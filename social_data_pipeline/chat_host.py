@@ -29,8 +29,8 @@ from social_data_pipeline.gateway import table as gateway_table
 
 GATEWAY_IMAGE = "sdp-gateway"
 SANDBOX_IMAGE = "sdp-sandbox"
-GATEWAY_DOCKERFILE = "Dockerfile.gateway"
-SANDBOX_DOCKERFILE = "Dockerfile.sandbox"
+GATEWAY_DOCKERFILE = "docker/Dockerfile.gateway"
+SANDBOX_DOCKERFILE = "docker/Dockerfile.sandbox"
 # The Claude Code version this deployment was tested with: the gateway's model ids and `anthropic-beta` values (CLAUDE_MODEL_IDS, BETA_ALLOWED) were measured with it. It is shown beside the installed version and never installed by itself.
 CLAUDE_CODE_VERSION = "2.1.328"
 

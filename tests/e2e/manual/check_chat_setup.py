@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A check of `sdp chat setup` and `sdp chat unsetup` against a real Docker, run by hand: `python tests/e2e/manual/check_chat_setup.py` (Linux; a Docker that can pull `python:3.13-slim` and reach PyPI).
 
-It is not collected by pytest. It builds a throwaway deployment in a temp folder (a copy of the CLI, the package, the two Dockerfiles with their ignore files and `requirements-sandbox.txt`) and runs the CLI there as a child process without a terminal, the answers and the made-up secrets on its standard input (`getpass` reads them from there when there is no terminal). The two images get throwaway names (`sdp-gateway-check-<hex>`, `sdp-sandbox-check-<hex>`), set on the host module in the child before the CLI runs, so the real `sdp-gateway` and `sdp-sandbox` are never touched. What it shows:
+It is not collected by pytest. It builds a throwaway deployment in a temp folder (a copy of the CLI, the package, the two Dockerfiles with their ignore files and `docker/requirements-sandbox.txt`) and runs the CLI there as a child process without a terminal, the answers and the made-up secrets on its standard input (`getpass` reads them from there when there is no terminal). The two images get throwaway names (`sdp-gateway-check-<hex>`, `sdp-sandbox-check-<hex>`), set on the host module in the child before the CLI runs, so the real `sdp-gateway` and `sdp-sandbox` are never touched. What it shows:
 
 1. `chat setup` with the back end claude-code and a made-up token: exit code 0, both images built, the modes of `.sdp/chat` (folders 0700, files 0600), the settings, the token file holding the token, and the token in none of the output (Docker's build output included).
 2. `chat setup` again with the back end openai-compatible (the default address, a model, a made-up key, which is required without the question of keeping the stored token because the back end changed, a cap of 7): the same checks, and the key in none of the output.
@@ -47,7 +47,8 @@ class Deployment:
         self.gateway = f"sdp-gateway-check-{suffix}"
         self.sandbox = f"sdp-sandbox-check-{suffix}"
         shutil.copy(REPO_ROOT / "sdp.py", self.root / "sdp.py")
-        for name in (host.GATEWAY_DOCKERFILE, host.SANDBOX_DOCKERFILE, f"{host.GATEWAY_DOCKERFILE}.dockerignore", f"{host.SANDBOX_DOCKERFILE}.dockerignore", "requirements-sandbox.txt"):
+        (self.root / "docker").mkdir()
+        for name in (host.GATEWAY_DOCKERFILE, host.SANDBOX_DOCKERFILE, f"{host.GATEWAY_DOCKERFILE}.dockerignore", f"{host.SANDBOX_DOCKERFILE}.dockerignore", "docker/requirements-sandbox.txt"):
             shutil.copy(REPO_ROOT / name, self.root / name)
         shutil.copytree(REPO_ROOT / "social_data_pipeline", self.root / "social_data_pipeline", ignore=shutil.ignore_patterns("__pycache__"))
 

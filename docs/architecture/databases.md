@@ -286,7 +286,7 @@ PostgreSQL indexes are B-tree, built after ingestion with `parallel_index_worker
 3. `mongoimport` ingests the temp NDJSON (the standard path, with the same logging and error handling).
 4. The temp file is deleted on success.
 
-The MongoDB container image (`Dockerfile.mongo`) includes `pyarrow` for this conversion, separately from the CPU and GPU processing containers.
+The MongoDB container image (`docker/Dockerfile.mongo`) includes `pyarrow` for this conversion, separately from the CPU and GPU processing containers.
 
 ### Collection strategies
 

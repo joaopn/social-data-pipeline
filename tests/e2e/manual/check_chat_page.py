@@ -75,7 +75,8 @@ class Deployment(runner_check.Check):
     def __init__(self):
         super().__init__()
         self.name = "sdp-chat-page-check-" + os.urandom(4).hex()
-        for name in ("sdp.py", "Dockerfile.webui", "requirements-webui.txt"):
+        (self.root / "docker").mkdir()
+        for name in ("sdp.py", "docker/Dockerfile.webui", "docker/requirements-webui.txt"):
             shutil.copy(REPO_ROOT / name, self.root / name)
             os.chmod(self.root / name, 0o644)
         shutil.copytree(REPO_ROOT / "social_data_pipeline", self.root / "social_data_pipeline", ignore=shutil.ignore_patterns("__pycache__"))

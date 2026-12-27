@@ -5,13 +5,13 @@ on:
   push:
     paths:
       - '**/*.py'
-      - 'requirements*.txt'
+      - 'docker/requirements*.txt'
       - 'tests/**'
       - 'config/**/*.yaml'
   pull_request:
     paths:
       - '**/*.py'
-      - 'requirements*.txt'
+      - 'docker/requirements*.txt'
       - 'tests/**'
       - 'config/**/*.yaml'
 
@@ -25,7 +25,7 @@ jobs:
         with:
           python-version: '3.13'
       - name: Install dependencies
-        run: pip install -r requirements-test.txt
+        run: pip install -r tests/requirements.txt
       # tests/e2e needs sysbox + Docker-in-Docker; tests/benchmark needs a
       # populated database and takes minutes to hours. Both are run by hand.
       - name: Run tests

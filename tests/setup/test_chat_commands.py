@@ -285,8 +285,8 @@ def test_the_build_argument_lists_are_pinned(root, docker, capsys):
     """Bug class: an image built from the wrong Dockerfile, under the wrong name or with another context; a build argument that could carry a secret."""
     set_up(root)
     assert docker.calls == [
-        ["docker", "build", "-f", f"{root}/Dockerfile.gateway", "-t", "sdp-gateway", str(root)],
-        ["docker", "build", "-f", f"{root}/Dockerfile.sandbox", "-t", "sdp-sandbox", str(root)],
+        ["docker", "build", "-f", f"{root}/docker/Dockerfile.gateway", "-t", "sdp-gateway", str(root)],
+        ["docker", "build", "-f", f"{root}/docker/Dockerfile.sandbox", "-t", "sdp-sandbox", str(root)],
     ]
     out = capsys.readouterr().out
     assert "Building the image sdp-gateway ..." in out and "Building the image sdp-sandbox ..." in out
@@ -303,7 +303,7 @@ def test_a_failed_build_is_said_and_the_settings_stay(root, docker):
 
 def test_the_sandbox_image_bundles_no_claude_code():
     """Bug class: a Claude Code baked into the image again, which would run instead of the version the operator installed or hide that none is installed."""
-    text = (REPO_ROOT / "Dockerfile.sandbox").read_text()
+    text = (REPO_ROOT / "docker/Dockerfile.sandbox").read_text()
     assert "claude-code-releases" not in text and "/usr/local/bin/claude" not in text and "CLAUDE_CODE_VERSION" not in text
 
 
@@ -478,7 +478,7 @@ def test_a_saved_cap_that_cannot_be_used_falls_back_to_the_default(root, docker,
     assert json.loads((root / CHAT / "config.json").read_text())["work_cap_gib"] == host.DEFAULT_CAP_GIB
 
 
-@pytest.mark.parametrize("dockerfile", ["Dockerfile.gateway", "Dockerfile.sandbox"])
+@pytest.mark.parametrize("dockerfile", ["docker/Dockerfile.gateway", "docker/Dockerfile.sandbox"])
 def test_each_build_context_holds_only_what_its_dockerfile_copies(dockerfile):
     """Bug class: the deployment folder (with `.sdp/chat/credential`) sent to Docker as the build context, or a COPY whose file the ignore file leaves out."""
     lines = [line for line in (REPO_ROOT / f"{dockerfile}.dockerignore").read_text().splitlines() if line and not line.startswith("#")]

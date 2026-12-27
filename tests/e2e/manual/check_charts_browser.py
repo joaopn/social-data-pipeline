@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A check of the Chat window's interactive charts (`static/plots.js`, `static/chat.css`) in a real browser, run by hand: `PYTHON tests/e2e/manual/check_charts_browser.py <folder with vega.min.js, vega-lite.min.js and vega-embed.min.js> [<folder for screenshots>]`, where PYTHON has Playwright and its Chromium, and `PLAYWRIGHT_BROWSERS_PATH` is set to the folder of its browsers. The three files must be the pinned ones (their SHA-256 sums are read from Dockerfile.webui).
+"""A check of the Chat window's interactive charts (`static/plots.js`, `static/chat.css`) in a real browser, run by hand: `PYTHON tests/e2e/manual/check_charts_browser.py <folder with vega.min.js, vega-lite.min.js and vega-embed.min.js> [<folder for screenshots>]`, where PYTHON has Playwright and its Chromium, and `PLAYWRIGHT_BROWSERS_PATH` is set to the folder of its browsers. The three files must be the pinned ones (their SHA-256 sums are read from docker/Dockerfile.webui).
 
 It is not collected by pytest (no test can run the page's script). It needs no stack: it serves a page of plot cards (the markup of `_chat_macros.html`) in a column narrower than the wide charts on 127.0.0.1, with the web UI's own static files and content policy (read from `webui/guard.py`), and every spec as `vlspec.check` passes it. In headless Chromium at 1440 x 900:
 
@@ -65,7 +65,7 @@ def specs():
 
 
 def pinned_sums():
-    text = open(os.path.join(REPO, "Dockerfile.webui"), encoding="utf-8").read()
+    text = open(os.path.join(REPO, "docker/Dockerfile.webui"), encoding="utf-8").read()
     return {name: digest for digest, name in re.findall(r"([0-9a-f]{64})\s+(vega[\w.-]*\.min\.js)", text)}
 
 
@@ -94,7 +94,7 @@ def build(root, vendor):
     for name in VENDOR:
         data = open(os.path.join(vendor, name), "rb").read()
         if hashlib.sha256(data).hexdigest() != sums.get(name):
-            raise SystemExit(f"{name} is not the pinned file (its SHA-256 differs from Dockerfile.webui)")
+            raise SystemExit(f"{name} is not the pinned file (its SHA-256 differs from docker/Dockerfile.webui)")
         open(os.path.join(root, "static", "vendor", name), "wb").write(data)
     for name, spec in specs().items():
         text, reason = vlspec.check(json.dumps(spec).encode())

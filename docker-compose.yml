@@ -49,7 +49,7 @@ services:
     image: ghcr.io/joaopn/sdp-core:${SDP_IMAGE_TAG:-local}
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: docker/Dockerfile
     command: ["bash", "-c", "umask 0000 && exec python -m social_data_pipeline.orchestrators.parse"]
     volumes:
       - ${DUMPS_PATH:-./data/dumps}:/data/dumps:ro
@@ -72,7 +72,7 @@ services:
     image: ghcr.io/joaopn/sdp-core:${SDP_IMAGE_TAG:-local}
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: docker/Dockerfile
     command: ["bash", "-c", "umask 0000 && exec python -m social_data_pipeline.orchestrators.ml"]
     environment:
       - PROFILE=lingua
@@ -92,7 +92,7 @@ services:
     profiles: [ml]
     build:
       context: .
-      dockerfile: Dockerfile.gpu
+      dockerfile: docker/Dockerfile.gpu
     command: ["bash", "-c", "umask 0000 && exec python -m social_data_pipeline.orchestrators.ml"]
     ipc: host  # Required for PyTorch/CUDA shared memory
     environment:
@@ -123,7 +123,7 @@ services:
     image: ghcr.io/joaopn/sdp-postgres:${SDP_IMAGE_TAG:-local}
     build:
       context: .
-      dockerfile: Dockerfile.postgres
+      dockerfile: docker/Dockerfile.postgres
     ipc: host  # Fixes 64MB shared memory limit from default Docker IPC
     mem_limit: ${POSTGRES_MEM_LIMIT:-0}
     restart: "no"
@@ -171,7 +171,7 @@ services:
     image: ghcr.io/joaopn/sdp-core:${SDP_IMAGE_TAG:-local}
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: docker/Dockerfile
     command: ["bash", "-c", "umask 0000 && exec python -m social_data_pipeline.orchestrators.postgres_ingest"]
     environment:
       - PYTHONUNBUFFERED=1
@@ -199,7 +199,7 @@ services:
     image: ghcr.io/joaopn/sdp-core:${SDP_IMAGE_TAG:-local}
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: docker/Dockerfile
     command: ["bash", "-c", "umask 0000 && exec python -m social_data_pipeline.orchestrators.postgres_ml"]
     environment:
       - PYTHONUNBUFFERED=1
@@ -324,7 +324,7 @@ services:
     image: ghcr.io/joaopn/sdp-starrocks-ingest:${SDP_IMAGE_TAG:-local}
     build:
       context: .
-      dockerfile: Dockerfile.starrocks
+      dockerfile: docker/Dockerfile.starrocks
     command: ["bash", "-c", "umask 0000 && exec python -m social_data_pipeline.orchestrators.sr_ingest"]
     environment:
       - PYTHONUNBUFFERED=1
@@ -348,7 +348,7 @@ services:
     image: ghcr.io/joaopn/sdp-starrocks-ingest:${SDP_IMAGE_TAG:-local}
     build:
       context: .
-      dockerfile: Dockerfile.starrocks
+      dockerfile: docker/Dockerfile.starrocks
     command: ["bash", "-c", "umask 0000 && exec python -m social_data_pipeline.orchestrators.sr_ml"]
     environment:
       - PYTHONUNBUFFERED=1
@@ -398,7 +398,7 @@ services:
     image: ghcr.io/joaopn/sdp-mongo-mcp:${SDP_IMAGE_TAG:-local}
     build:
       context: .
-      dockerfile: Dockerfile.mcp-mongo
+      dockerfile: docker/Dockerfile.mcp-mongo
     restart: "no"
     environment:
       MCP_MONGODB_URI: mongodb://mongo:27017
@@ -424,7 +424,7 @@ services:
     image: ghcr.io/joaopn/sdp-starrocks-mcp:${SDP_IMAGE_TAG:-local}
     build:
       context: .
-      dockerfile: Dockerfile.mcp-starrocks
+      dockerfile: docker/Dockerfile.mcp-starrocks
     restart: "no"
     environment:
       STARROCKS_HOST: starrocks
@@ -493,7 +493,7 @@ services:
     image: ghcr.io/joaopn/sdp-jobs:${SDP_IMAGE_TAG:-local}
     build:
       context: .
-      dockerfile: Dockerfile.jobs
+      dockerfile: docker/Dockerfile.jobs
     restart: "no"
     entrypoint: ["sh", "/etc/jobs-config/entrypoint.sh"]
     environment:
@@ -529,7 +529,7 @@ services:
     image: ghcr.io/joaopn/sdp-mongo-ingest:${SDP_IMAGE_TAG:-local}
     build:
       context: .
-      dockerfile: Dockerfile.mongo
+      dockerfile: docker/Dockerfile.mongo
     ulimits:
       nofile:
         soft: 64000

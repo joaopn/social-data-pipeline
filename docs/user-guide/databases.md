@@ -26,7 +26,7 @@ Each database is a set of Docker Compose profiles:
 
 | Database | Server profile | Ingest profiles |
 |----------|----------------|-----------------|
-| PostgreSQL | `postgres` (PostgreSQL 18, custom image `Dockerfile.postgres` with the `pg_parquet` extension for native Parquet ingestion) | `postgres_ingest` (main tables), `postgres_ml` (classifier outputs) |
+| PostgreSQL | `postgres` (PostgreSQL 18, custom image `docker/Dockerfile.postgres` with the `pg_parquet` extension for native Parquet ingestion) | `postgres_ingest` (main tables), `postgres_ml` (classifier outputs) |
 | StarRocks | `starrocks` (official `starrocks/allin1-ubuntu` image, FE + BE in one container) | `sr_ingest` (main tables), `sr_ml` (classifier outputs) |
 | MongoDB | `mongo` (MongoDB 8, official image) | `mongo_ingest` (bulk import) |
 

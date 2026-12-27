@@ -37,7 +37,7 @@ CERT_NAME = "cert.pem"
 KEY_NAME = "key.pem"
 NEW_CERT_NAME = "new-cert.pem"
 NEW_KEY_NAME = "new-key.pem"
-DOCKERFILE = "Dockerfile.webui"
+DOCKERFILE = "docker/Dockerfile.webui"
 
 LISTEN_PORT = webui_config.LISTEN_PORT
 LOCAL_PORT = webui_config.LOCAL_PORT

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A check of the web UI against a real Docker, run by hand: `python tests/e2e/manual/check_webui.py [--browser PYTHON]` (an interpreter with PyYAML; a Docker without user-id mapping that can pull `python:3.13-slim` and reach PyPI, unpkg.com and cdn.jsdelivr.net, with a `bridge` network whose gateway address this machine has, and the image `python:3.13-alpine`, which the runs use and which is not pulled). With `--browser`, PYTHON is an interpreter with Playwright and `PLAYWRIGHT_BROWSERS_PATH` must be set in the environment to the folder of its browsers. Linux only: it reads `/proc`.
 
-It is not collected by pytest. It builds a throwaway deployment in a temp folder: a copy of the CLI, the package, `Dockerfile.webui` and `requirements-webui.txt`, one source `demo`, a MongoDB set up by its settings file whose service in the compose file is a program that only sleeps (the web UI and the CLI see a real container of the service `mongo`, running or not; no database is in it), and the settings file of a query scheduler that is never started. The image, the container and the network get throwaway names (`sdp-webui-check-<hex>`), set on the host module before it is used. What it shows:
+It is not collected by pytest. It builds a throwaway deployment in a temp folder: a copy of the CLI, the package, `docker/Dockerfile.webui` and `docker/requirements-webui.txt`, one source `demo`, a MongoDB set up by its settings file whose service in the compose file is a program that only sleeps (the web UI and the CLI see a real container of the service `mongo`, running or not; no database is in it), and the settings file of a query scheduler that is never started. The image, the container and the network get throwaway names (`sdp-webui-check-<hex>`), set on the host module before it is used. What it shows:
 
 1. `sdp.py broker passwd` and `sdp.py broker start` through the CLI; then the host module's setup with scripted answers (a free port, the gateway address of Docker's default `bridge` network and one name as the one answer of addresses and names, a generated certificate): the image is built, the files of `.sdp/webui` are private, the certificate's fingerprint is the SHA-256 of the certificate.
 2. The host module's start: the container is created and started and the broker answers from inside it. The stand-in of MongoDB is started with `docker compose`.
@@ -72,7 +72,8 @@ class Deployment:
         os.chmod(self.root, 0o700)
         self.name = "sdp-webui-check-" + os.urandom(4).hex()
         shutil.copy(REPO_ROOT / "sdp.py", self.root / "sdp.py")
-        for name in ("Dockerfile.webui", "requirements-webui.txt"):
+        (self.root / "docker").mkdir()
+        for name in ("docker/Dockerfile.webui", "docker/requirements-webui.txt"):
             shutil.copy(REPO_ROOT / name, self.root / name)
         shutil.copytree(REPO_ROOT / "social_data_pipeline", self.root / "social_data_pipeline", ignore=shutil.ignore_patterns("__pycache__"))
         os.chmod(self.root / "sdp.py", 0o644)

@@ -19,7 +19,7 @@ CONFIG_TARGET = "/app/config"
 HF_CACHE_TARGET = "/root/.cache/huggingface"
 
 # The files of the repository the GPU image is built from, which the worker image holds in its build folder.
-GPU_DOCKERFILE = "Dockerfile.gpu"
+GPU_DOCKERFILE = "docker/Dockerfile.gpu"
 
 
 def gpu_image_tag(sdp_version):
@@ -75,5 +75,5 @@ def docker_environment(base, hf_token):
 
 
 def build_args(build_folder, tag):
-    """`docker build` of the GPU image from the copy of Dockerfile.gpu, requirements-gpu.txt, social_data_pipeline/ and config/ in build_folder."""
+    """`docker build` of the GPU image from the copy of docker/Dockerfile.gpu, docker/requirements-gpu.txt, social_data_pipeline/ and config/ in build_folder."""
     return ["docker", "build", "-f", os.path.join(build_folder, GPU_DOCKERFILE), "-t", tag, build_folder]

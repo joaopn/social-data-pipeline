@@ -84,7 +84,7 @@ It does NOT defend against a program that runs on the host as the operator: such
 | The broker's client and the web package, and FastAPI, Jinja2 and uvicorn | The CLI, the verb registry, the setup code, PyYAML |
 | The operator's user and group id, no capabilities, no new privileges, at most 256 processes and 512 MiB; two listening ports, 8443 and 8444 | A way out to the internet: its network does no masquerading, so it reaches the machine and nothing beyond |
 
-The image pins four script files and checks each against a SHA-256 sum written in `Dockerfile.webui` when it is built: htmx 2.0.4, and for the Chat window's charts Vega 6.4.0, Vega-Lite 6.5.0 and vega-embed 7.3.0 (which bundles vega-tooltip and Vega's expression interpreter). Only the Chat window's pages load the chart files. The stylesheets are the web UI's own: vega-embed and its tooltip are told not to add their own style elements (the content policy would block them), and their rules are in `chat.css`. Its Python packages (FastAPI, uvicorn, Jinja2) are installed from PyPI with lower bounds in `requirements-webui.txt`, not pinned to versions or checked against hashes, as elsewhere in this project; only those static files are checked against recorded sums.
+The image pins four script files and checks each against a SHA-256 sum written in `docker/Dockerfile.webui` when it is built: htmx 2.0.4, and for the Chat window's charts Vega 6.4.0, Vega-Lite 6.5.0 and vega-embed 7.3.0 (which bundles vega-tooltip and Vega's expression interpreter). Only the Chat window's pages load the chart files. The stylesheets are the web UI's own: vega-embed and its tooltip are told not to add their own style elements (the content policy would block them), and their rules are in `chat.css`. Its Python packages (FastAPI, uvicorn, Jinja2) are installed from PyPI with lower bounds in `docker/requirements-webui.txt`, not pinned to versions or checked against hashes, as elsewhere in this project; only those static files are checked against recorded sums.
 
 Files on the host, in the deployment folder: `.sdp/webui/` (mode 0700) with `config.json` (0600: the port, addresses, names, the certificate's fingerprint and end date) and `tls/` (0700) with `cert.pem` and `key.pem` (0600).
 
@@ -191,10 +191,10 @@ It does not defend against someone who can run programs on the host as you (that
 
 | Image | Built from | What it holds |
 |---|---|---|
-| `sdp-gateway` | `Dockerfile.gateway` | The gateway package on `python:3.13-slim`, as user 65534 |
-| `sdp-sandbox` | `Dockerfile.sandbox` | `python:3.13-slim` with pandas, numpy, matplotlib, pyarrow and the `mcp` package, and the chat's runner and its agent; as user 65534. It holds no Claude Code: the operator installs a version on the host with one click in the web UI's Chat window or Settings (the write verb `chat.claude_code`, also `python sdp.py chat claude-code --install`; checked against the release manifest), whose folder `chat start` mounts read-only at `/run/sdp-claude-code` for the `claude-code` back end |
+| `sdp-gateway` | `docker/Dockerfile.gateway` | The gateway package on `python:3.13-slim`, as user 65534 |
+| `sdp-sandbox` | `docker/Dockerfile.sandbox` | `python:3.13-slim` with pandas, numpy, matplotlib, pyarrow and the `mcp` package, and the chat's runner and its agent; as user 65534. It holds no Claude Code: the operator installs a version on the host with one click in the web UI's Chat window or Settings (the write verb `chat.claude_code`, also `python sdp.py chat claude-code --install`; checked against the release manifest), whose folder `chat start` mounts read-only at `/run/sdp-claude-code` for the `claude-code` back end |
 
-Each image is built from a context cut down by its ignore file (`Dockerfile.gateway.dockerignore`, `Dockerfile.sandbox.dockerignore`) to the files that Dockerfile copies, so `.sdp` and the credential never reach Docker.
+Each image is built from a context cut down by its ignore file (`docker/Dockerfile.gateway.dockerignore`, `docker/Dockerfile.sandbox.dockerignore`) to the files that Dockerfile copies, so `.sdp` and the credential never reach Docker.
 
 ### What chat start makes
 

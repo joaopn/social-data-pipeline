@@ -11,7 +11,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends openssl \
 
 WORKDIR /app
 
-COPY requirements-webui.txt ./
+COPY docker/requirements-webui.txt ./
 RUN pip install --no-cache-dir -r requirements-webui.txt
 
 COPY social_data_pipeline/__init__.py ./social_data_pipeline/

@@ -1,5 +1,5 @@
 # The GPU worker (python -m social_data_pipeline.worker): it runs on the GPU machine with the shared folder and that machine's Docker socket mounted, takes classifier runs from its folder in the shared folder and builds and runs the GPU image there.
-# It holds no NVIDIA layer: the GPU image is built on the worker's machine from the copy of Dockerfile.gpu, requirements-gpu.txt, social_data_pipeline/ and config/ kept in /app. It runs as the uid given by `docker run --user`, with the Docker group added; it needs no root.
+# It holds no NVIDIA layer: the GPU image is built on the worker's machine from the copy of docker/Dockerfile.gpu, docker/requirements-gpu.txt, social_data_pipeline/ and config/ kept in /app. It runs as the uid given by `docker run --user`, with the Docker group added; it needs no root.
 FROM python:3.13-slim
 ENV PYTHONUNBUFFERED=1
 ENV PYTHONDONTWRITEBYTECODE=1
@@ -27,7 +27,7 @@ RUN case "$(dpkg --print-architecture)" in \
 RUN pip install --no-cache-dir "pyyaml==6.0.5"
 
 WORKDIR /app
-COPY Dockerfile.gpu requirements-gpu.txt ./
+COPY docker/Dockerfile.gpu docker/requirements-gpu.txt ./docker/
 COPY social_data_pipeline/ ./social_data_pipeline/
 COPY config/ ./config/
 RUN chmod -R a+rX /app

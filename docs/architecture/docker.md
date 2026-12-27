@@ -48,7 +48,7 @@ flowchart TD
 
 ## Profiles and services
 
-17 services, one per profile. Three images are pulled from their makers; the others are SDP's own, built from the Dockerfiles in the repository or pulled as published by a release (see [Published images](#published-images)).
+17 services, one per profile. Three images are pulled from their makers; the others are SDP's own, built from the Dockerfiles in the repository or pulled as published by a release (see [Published images](#published-images)). The Dockerfiles and the images' requirements files are in `docker/`, and every image is built with the repository root as its context.
 
 | Profile | Service | Image | What it is for | Started by |
 |---|---|---|---|---|
@@ -104,7 +104,7 @@ The databases restart only on request (`restart: "no"`) and get long stop grace 
 | `Dockerfile.gateway` | `python:3.13-slim` | none | The gateway package only |
 | `Dockerfile.sandbox` | `python:3.13-slim` | `requirements-sandbox.txt`: pandas, NumPy, Matplotlib, PyArrow, Altair and vl-convert (pinned), the `mcp` SDK | no Claude Code: the operator installs it from the web UI (one click) into `.sdp/chat/claude-code/`, mounted read-only |
 
-`requirements-test.txt` is for the test suite only. The Python images copy the package code (and a copy of `config/`) in at build time. Configuration is not baked in for use: `./config` is mounted read-only into every pipeline container and the scheduler, so YAML edits apply at the next run. The web UI, gateway and sandbox images copy only the modules they import, each from a build context cut down by its ignore file where it has one.
+`tests/requirements.txt` is for the test suite only. The Python images copy the package code (and a copy of `config/`) in at build time. Configuration is not baked in for use: `./config` is mounted read-only into every pipeline container and the scheduler, so YAML edits apply at the next run. The web UI, gateway and sandbox images copy only the modules they import, each from a build context cut down by its ignore file where it has one.
 
 ## Data folders and mounts
 
@@ -128,7 +128,7 @@ For a pipeline stage, `python sdp.py run` points `DUMPS_PATH`, `EXTRACTED_PATH`,
 
 `social_data_pipeline/setup/mount_sync.py` decides which per-source mounts are needed. When a source is added or removed while a database runs, `python sdp.py source add` and `source remove` warn that the running server no longer matches and print the `db stop` / `db start` line that fixes it; `python sdp.py run` checks the running container's mounts before an ingest and stops with the same advice; `python sdp.py db verify` reports the mismatch.
 
-`docker-compose.override.yml` is generated: `python sdp.py db setup` (and `db setup --add`) sets the PostgreSQL tablespace and StarRocks extra-disk mounts of the databases it sets up there, removing those given up and keeping every other entry; `python sdp.py db setup-jobs` sets the results mount of each database with a target and removes it from the others; and every `python sdp.py db start` of postgres or starrocks rewrites it, keeping only those kinds of entries plus the current per-source mounts of every configured server among the two, whichever is started. Hand edits to other services in it do not survive a `db start`. `docker-compose.override.yml.example` shows the tablespace form.
+`docker-compose.override.yml` is generated: `python sdp.py db setup` (and `db setup --add`) sets the PostgreSQL tablespace and StarRocks extra-disk mounts of the databases it sets up there, removing those given up and keeping every other entry; `python sdp.py db setup-jobs` sets the results mount of each database with a target and removes it from the others; and every `python sdp.py db start` of postgres or starrocks rewrites it, keeping only those kinds of entries plus the current per-source mounts of every configured server among the two, whichever is started. Hand edits to other services in it do not survive a `db start`. `docker/docker-compose.override.yml.example` shows the tablespace form.
 
 The web UI and the chat mount only folders under `.sdp/` in the deployment folder (and, for the web UI's Queue window, the scheduler's control and results folders, read-only); they are listed in [Broker, web UI and chat](control-plane.md).
 

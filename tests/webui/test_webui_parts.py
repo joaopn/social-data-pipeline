@@ -220,7 +220,7 @@ def test_the_web_package_and_the_client_load_nothing_of_the_host_side():
 
 def test_the_image_copies_what_the_package_imports():
     """Bug class: a module of the control package imported by the web UI but not copied into the image (the container fails at its start), or more of the host side copied than it needs."""
-    dockerfile = (REPO_ROOT / "Dockerfile.webui").read_text()
+    dockerfile = (REPO_ROOT / "docker/Dockerfile.webui").read_text()
     copied = set()
     for line in dockerfile.splitlines():
         if line.startswith("COPY ") and "social_data_pipeline/control/" in line:

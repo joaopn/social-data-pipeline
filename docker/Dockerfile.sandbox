@@ -9,7 +9,7 @@ ENV DISABLE_AUTOUPDATER=1
 # A failure anywhere in a pipe fails the step.
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
-COPY requirements-sandbox.txt /tmp/requirements-sandbox.txt
+COPY docker/requirements-sandbox.txt /tmp/requirements-sandbox.txt
 RUN pip install --no-cache-dir -r /tmp/requirements-sandbox.txt && rm /tmp/requirements-sandbox.txt
 
 # The chat's runner (standard library only), the agent of its OpenAI-compatible back end (which uses the mcp package of requirements-sandbox.txt), and the two modules of the control package the runner uses for the frames of its socket.

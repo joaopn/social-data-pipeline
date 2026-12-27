@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """A check of the query scheduler's control socket against a real Docker, run by hand: `python tests/e2e/manual/check_door.py` (Linux; a Docker with the compose plugin and without user-id mapping that can pull `python:3.13-slim` and reach PyPI, unpkg.com and cdn.jsdelivr.net, and the image `python:3.13-alpine`, which is not pulled). Standard library and this package only.
 
-It is not collected by pytest. It builds a throwaway deployment in a temp folder: a copy of `docker-compose.yml`, `Dockerfile.jobs`, `requirements-jobs.txt`, the package and the scheduler's committed configuration, plus a `config/jobs/config.local.yaml` with one PostgreSQL target on a free port and no database at all, and `data/jobs` (with `data/jobs/results`) made by this script as the current user, as `sdp db setup-jobs` makes it. The compose project gets a throwaway name (`sdp-door-check-<hex>`), so the image it builds is `<name>-jobs`. What it shows, from this machine as the current user:
+It is not collected by pytest. It builds a throwaway deployment in a temp folder: a copy of `docker-compose.yml`, `docker/Dockerfile.jobs`, `docker/requirements-jobs.txt`, the package and the scheduler's committed configuration, plus a `config/jobs/config.local.yaml` with one PostgreSQL target on a free port and no database at all, and `data/jobs` (with `data/jobs/results`) made by this script as the current user, as `sdp db setup-jobs` makes it. The compose project gets a throwaway name (`sdp-door-check-<hex>`), so the image it builds is `<name>-jobs`. What it shows, from this machine as the current user:
 
-1. The scheduler's image builds from `Dockerfile.jobs` and its `jobs` service starts (as root, with `umask 0000`); its page answers on its port.
+1. The scheduler's image builds from `docker/Dockerfile.jobs` and its `jobs` service starts (as root, with `umask 0000`); its page answers on its port.
 2. `data/jobs/control` is 0700 and `door.sock` 0600, both of the current user; `hello`, `counts` and `targets` answer through the socket.
 3. A query is submitted through the scheduler's `/mcp` endpoint with plain HTTP (JSON-RPC over streamable HTTP, without the MCP client library); `jobs pending` lists it; `job` returns it with its digest; `approve` with a wrong digest is `changed`; with the right one it is approved, the runner picks it up, and it ends in the history as failed (there is no database), with who approved it in its record.
 4. A second query is rejected with a reason; the history holds the reason and who rejected it.
@@ -82,7 +82,8 @@ class Deployment:
         self.image = f"{self.name}-jobs"
         self.port = free_port()
         self.runs = []
-        for name in ("docker-compose.yml", "Dockerfile.jobs", "requirements-jobs.txt"):
+        (self.root / "docker").mkdir()
+        for name in ("docker-compose.yml", "docker/Dockerfile.jobs", "docker/requirements-jobs.txt"):
             shutil.copy(REPO_ROOT / name, self.root / name)
         shutil.copytree(REPO_ROOT / "social_data_pipeline", self.root / "social_data_pipeline", ignore=shutil.ignore_patterns("__pycache__"))
         (self.root / "config" / "jobs").mkdir(parents=True)
@@ -191,7 +192,7 @@ def check_start(deployment):
     if built.returncode != 0:
         tail = "\n".join(built.stderr.strip().splitlines()[-15:])
         raise AssertionError(f"the image did not build; the build's last lines:\n{tail}")
-    check(True, f"the image {deployment.image} built from Dockerfile.jobs in {time.monotonic() - started:.0f} s")
+    check(True, f"the image {deployment.image} built from docker/Dockerfile.jobs in {time.monotonic() - started:.0f} s")
     up = deployment.compose("up", "-d", "jobs", timeout=300)
     check(up.returncode == 0, "the jobs service started" + ("" if up.returncode == 0 else ": " + up.stderr.strip()[-300:]))
     wait_for("the page", lambda: deployment.page("/pending") == 200)

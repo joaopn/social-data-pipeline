@@ -10,7 +10,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 
 # Install packages from requirements file
 # numpy, scipy, transformers are already in the base image
-COPY requirements-gpu.txt .
+COPY docker/requirements-gpu.txt .
 RUN pip install --no-cache-dir -r requirements-gpu.txt
 
 # Copy application code

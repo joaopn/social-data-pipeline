@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A check of the query scheduler's assistant endpoint and of the gateway's queue listener against a real Docker, run by hand: `python tests/e2e/manual/check_chat_queue.py` (Linux; a Docker with the compose plugin and without user-id mapping that can pull `python:3.13-slim` and reach PyPI, unpkg.com, cdn.jsdelivr.net and the vendor's download of Claude Code, and the image `python:3.13-alpine`, which is not pulled). Standard library and this package only.
 
-It is not collected by pytest. It builds a throwaway deployment in a temp folder as `check_door.py` does (a copy of `docker-compose.yml`, `Dockerfile.jobs`, `requirements-jobs.txt`, the package and the scheduler's committed configuration, a `config/jobs/config.local.yaml` with one PostgreSQL and one MongoDB target on a free port and no database, `data/jobs` made as the current user), under a throwaway compose project name (`sdp-queue-check-<hex>`), and builds the gateway's and the sandbox's images from `Dockerfile.gateway` and `Dockerfile.sandbox` under throwaway names. What it shows:
+It is not collected by pytest. It builds a throwaway deployment in a temp folder as `check_door.py` does (a copy of `docker-compose.yml`, `docker/Dockerfile.jobs`, `docker/requirements-jobs.txt`, the package and the scheduler's committed configuration, a `config/jobs/config.local.yaml` with one PostgreSQL and one MongoDB target on a free port and no database, `data/jobs` made as the current user), under a throwaway compose project name (`sdp-queue-check-<hex>`), and builds the gateway's and the sandbox's images from `docker/Dockerfile.gateway` and `docker/Dockerfile.sandbox` under throwaway names. What it shows:
 
 1. The scheduler's image builds and its `jobs` service starts; its page answers; the control folder is there.
 2. `/mcp` lists its tools as before (`list_mongo_databases` among them), and a query submitted through it (plain HTTP, as before) has no `submitted_by` in its record.
@@ -128,7 +128,8 @@ class Deployment:
         self.gateway, self.network = f"{self.name}-gateway", f"{self.name}-net"
         self.port = free_port()
         self.runs = []
-        for name in ("docker-compose.yml", "Dockerfile.jobs", "requirements-jobs.txt", "requirements-sandbox.txt", host.GATEWAY_DOCKERFILE, host.SANDBOX_DOCKERFILE, f"{host.GATEWAY_DOCKERFILE}.dockerignore", f"{host.SANDBOX_DOCKERFILE}.dockerignore"):
+        (self.root / "docker").mkdir()
+        for name in ("docker-compose.yml", "docker/Dockerfile.jobs", "docker/requirements-jobs.txt", "docker/requirements-sandbox.txt", host.GATEWAY_DOCKERFILE, host.SANDBOX_DOCKERFILE, f"{host.GATEWAY_DOCKERFILE}.dockerignore", f"{host.SANDBOX_DOCKERFILE}.dockerignore"):
             shutil.copy(REPO_ROOT / name, self.root / name)
         shutil.copytree(REPO_ROOT / "social_data_pipeline", self.root / "social_data_pipeline", ignore=shutil.ignore_patterns("__pycache__"))
         (self.root / "config" / "jobs").mkdir(parents=True)
@@ -263,7 +264,7 @@ def check_start(d):
     built = d.compose("build", "jobs")
     if built.returncode != 0:
         raise AssertionError("the image did not build; the build's last lines:\n" + "\n".join(built.stderr.strip().splitlines()[-15:]))
-    check(True, f"the image {d.image} built from Dockerfile.jobs in {time.monotonic() - started:.0f} s")
+    check(True, f"the image {d.image} built from docker/Dockerfile.jobs in {time.monotonic() - started:.0f} s")
     up = d.compose("up", "-d", "jobs", timeout=300)
     check(up.returncode == 0, "the jobs service started" + ("" if up.returncode == 0 else ": " + up.stderr.strip()[-300:]))
     wait_for("the page", lambda: d.http("/pending")[0] == 200)

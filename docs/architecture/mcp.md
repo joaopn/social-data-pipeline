@@ -34,8 +34,8 @@ An AI tool talks to each server on its published host port; each server talks on
 | Profile / service | Built from | Entrypoint | Port (container, host variable, default) | Transport, endpoint |
 |-------------------|------------|------------|------------------------------------------|---------------------|
 | `postgres_mcp` / `postgres-mcp` | Image `crystaldba/postgres-mcp` from Docker Hub, pulled (no tag pinned) | `config/mcp/entrypoint-postgres.sh`, bind-mounted at `/mcp-config` | 8000, `POSTGRES_MCP_PORT`, 8000 | SSE, `/sse` (messages posted to `/messages/`) |
-| `mongo_mcp` / `mongo-mcp` | `Dockerfile.mcp-mongo`: `kiliczsh/mcp-mongo-server` at a pinned commit plus four patches, built with bun, run on `node:22-slim` | `config/mcp/entrypoint-mongo.sh`, copied into the image | 3000, `MONGO_MCP_PORT`, 3000 | Streamable HTTP, `/mcp` |
-| `starrocks_mcp` / `starrocks-mcp` | `Dockerfile.mcp-starrocks`: `mcp-server-starrocks==0.3.0` from PyPI plus one patch, on `python:3.13-slim` | `config/mcp/entrypoint-starrocks.sh`, copied into the image | 9000, `STARROCKS_MCP_PORT`, 9000 | Streamable HTTP, `/mcp` |
+| `mongo_mcp` / `mongo-mcp` | `docker/Dockerfile.mcp-mongo`: `kiliczsh/mcp-mongo-server` at a pinned commit plus four patches, built with bun, run on `node:22-slim` | `config/mcp/entrypoint-mongo.sh`, copied into the image | 3000, `MONGO_MCP_PORT`, 3000 | Streamable HTTP, `/mcp` |
+| `starrocks_mcp` / `starrocks-mcp` | `docker/Dockerfile.mcp-starrocks`: `mcp-server-starrocks==0.3.0` from PyPI plus one patch, on `python:3.13-slim` | `config/mcp/entrypoint-starrocks.sh`, copied into the image | 9000, `STARROCKS_MCP_PORT`, 9000 | Streamable HTTP, `/mcp` |
 
 The container port is fixed; the `*_MCP_PORT` variables change only the host side of the mapping. Compose builds the mongo and starrocks images the first time they are needed. Because their entrypoints are copied into the images, an edit to them takes effect only after the image is rebuilt (`docker compose --profile mongo --profile mongo_mcp build mongo-mcp`, and the same shape for starrocks); `python sdp.py db start` does not rebuild MCP images. The postgres entrypoint is bind-mounted, so an edit to it applies at the next container start.
 
@@ -48,7 +48,7 @@ The four MongoDB patches, applied in order on the pinned commit (there is no pub
 | `config/mcp/mongo-mcp-readonly.patch` | Hides the write tools (`insert`, `update`, `createIndex`) in read-only mode, and names `MCP_MONGODB_READONLY` in the refusal message |
 | `config/mcp/mongo-mcp-query-limit.patch` | When `MCP_QUERY_TIMEOUT_SECONDS` is set, gives `query`, `aggregate`, `count` and `listCollections` a `maxTimeMS` of the smaller of the one asked and that limit, the limit when none is asked; unset, nothing changes |
 
-Moving to a newer upstream means changing the commit in `Dockerfile.mcp-mongo` and checking that the four patches still apply in order; the build fails otherwise.
+Moving to a newer upstream means changing the commit in `docker/Dockerfile.mcp-mongo` and checking that the four patches still apply in order; the build fails otherwise.
 
 The StarRocks image applies `config/mcp/starrocks-mcp-query-limit.patch` to the installed package (`patch` without fuzz, so the build fails when it no longer fits): when `MCP_QUERY_TIMEOUT_SECONDS` is set, every connection the server takes from its pool gets `SET query_timeout = <seconds>` (the pool resets the session when a connection is given back), and a statement that names `query_timeout` is refused, so a hint such as `SET_VAR(query_timeout=...)` cannot lift the limit; unset, nothing changes. Both entrypoints accept the variable only as whole seconds from 1 to 3600 and exit with an error naming it otherwise.
 
@@ -79,7 +79,7 @@ The shared servers above have no time limit of their own, and other MCP clients 
 
 PostgreSQL ignores the limit: the chat uses the shared `postgres-mcp`, which keeps its own limit (30 seconds in its restricted mode, the default).
 
-A copy needs the images built from a version of `Dockerfile.mcp-mongo` and `Dockerfile.mcp-starrocks` that has the query-limit patches; those images carry the label `sdp.query-limit=1`. `chat start` builds an image that is missing (`docker compose --profile <db> --profile <db>_mcp build <db>-mcp` at the deployment's tag) and refuses, naming the build command, when that build fails or an image lacks the label. After updating, rebuild them with `docker compose --profile mongo --profile mongo_mcp build mongo-mcp` and `docker compose --profile starrocks --profile starrocks_mcp build starrocks-mcp`; at a release tag, `python sdp.py db start` pulls that release's images instead (see [Published images](docker.md#published-images)).
+A copy needs the images built from a version of `docker/Dockerfile.mcp-mongo` and `docker/Dockerfile.mcp-starrocks` that has the query-limit patches; those images carry the label `sdp.query-limit=1`. `chat start` builds an image that is missing (`docker compose --profile <db> --profile <db>_mcp build <db>-mcp` at the deployment's tag) and refuses, naming the build command, when that build fails or an image lacks the label. After updating, rebuild them with `docker compose --profile mongo --profile mongo_mcp build mongo-mcp` and `docker compose --profile starrocks --profile starrocks_mcp build starrocks-mcp`; at a release tag, `python sdp.py db start` pulls that release's images instead (see [Published images](docker.md#published-images)).
 
 ## Which credentials a server uses
 

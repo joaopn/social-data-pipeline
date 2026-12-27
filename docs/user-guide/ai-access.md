@@ -22,8 +22,8 @@ Each database can have an MCP (Model Context Protocol) server that exposes it to
 | Database | Server | Transport | Default port | Endpoint |
 |----------|--------|-----------|--------------|----------|
 | PostgreSQL | `crystaldba/postgres-mcp` | SSE | 8000 (`POSTGRES_MCP_PORT`) | `/sse` |
-| MongoDB | Built from `Dockerfile.mcp-mongo` | Streamable HTTP | 3000 (`MONGO_MCP_PORT`) | `/mcp` |
-| StarRocks | Built from `Dockerfile.mcp-starrocks` | Streamable HTTP | 9000 (`STARROCKS_MCP_PORT`) | `/mcp` |
+| MongoDB | Built from `docker/Dockerfile.mcp-mongo` | Streamable HTTP | 3000 (`MONGO_MCP_PORT`) | `/mcp` |
+| StarRocks | Built from `docker/Dockerfile.mcp-starrocks` | Streamable HTTP | 9000 (`STARROCKS_MCP_PORT`) | `/mcp` |
 
 **1. Configure the databases with a read-only user.** Run `python sdp.py db setup` with authentication on and a read-only user. When auth is enabled, the MCP servers connect as that read-only user; without auth they use the default credentials.
 

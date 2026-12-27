@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A check of the web UI's Queue window against a real Docker, run by hand: `python tests/e2e/manual/check_queue.py [--browser PYTHON]` (Linux; an interpreter with PyYAML; a Docker with the compose plugin and without user-id mapping that can pull `python:3.13-slim` and reach PyPI, unpkg.com and cdn.jsdelivr.net, and the image `python:3.13-alpine`, which is not pulled). With `--browser`, PYTHON is an interpreter with Playwright and `PLAYWRIGHT_BROWSERS_PATH` must be set in the environment to the folder of its browsers.
 
-It is not collected by pytest. It builds a throwaway deployment in a temp folder: a copy of the CLI, the package, `docker-compose.yml`, `Dockerfile.jobs`, `Dockerfile.webui`, their requirements and the scheduler's committed configuration, plus a `config/jobs/config.local.yaml` with one PostgreSQL target and no database at all, and `data/jobs` (with `data/jobs/results`) made by this script as the current user, as `sdp db setup-jobs` makes it. The scheduler runs as a compose project of a throwaway name (its image `<name>-jobs`); the web UI's image, container and network get the same throwaway name, set on the host module before it is used. What it shows:
+It is not collected by pytest. It builds a throwaway deployment in a temp folder: a copy of the CLI, the package, `docker-compose.yml`, `docker/Dockerfile.jobs`, `docker/Dockerfile.webui`, their requirements and the scheduler's committed configuration, plus a `config/jobs/config.local.yaml` with one PostgreSQL target and no database at all, and `data/jobs` (with `data/jobs/results`) made by this script as the current user, as `sdp db setup-jobs` makes it. The scheduler runs as a compose project of a throwaway name (its image `<name>-jobs`); the web UI's image, container and network get the same throwaway name, set on the host module before it is used. What it shows:
 
 1. The broker (`sdp.py broker passwd`, `broker start`), the scheduler (its image built, its `jobs` service started, its control socket there) and the web UI (set up and started by the host module) all run; the start prints no line about the Queue and mounts `data/jobs/control` and `data/jobs/results` read-only, with their two settings.
 2. A query holding a U+202E character and a word of the hints is submitted through the scheduler's `/mcp` with plain HTTP. Over HTTPS, with the generated certificate as the only trust root: the Queue page lists it; its page shows the escape and the hint; the approval's pending page shows the statement and the two sentences; confirming approves it, the scheduler's record names `web-<n>`, and it ends in History as failed (there is no database).
@@ -73,7 +73,8 @@ class Deployment:
         self.jobs_image = f"{self.name}-jobs"
         self.port = check_door.free_port()
         self.webui_port = check_door.free_port()
-        for name in ("sdp.py", "docker-compose.yml", "Dockerfile.jobs", "requirements-jobs.txt", "Dockerfile.webui", "requirements-webui.txt"):
+        (self.root / "docker").mkdir()
+        for name in ("sdp.py", "docker-compose.yml", "docker/Dockerfile.jobs", "docker/requirements-jobs.txt", "docker/Dockerfile.webui", "docker/requirements-webui.txt"):
             shutil.copy(REPO_ROOT / name, self.root / name)
         shutil.copytree(REPO_ROOT / "social_data_pipeline", self.root / "social_data_pipeline", ignore=shutil.ignore_patterns("__pycache__"))
         os.chmod(self.root / "sdp.py", 0o644)

@@ -37,7 +37,7 @@ flowchart TD
 ## Running the unit tests
 
 ```bash
-pip install -r requirements-test.txt
+pip install -r tests/requirements.txt
 pytest --override-ini="pythonpath=." --ignore=tests/e2e --ignore=tests/benchmark --ignore=data -v
 ```
 
@@ -49,7 +49,7 @@ pytest --override-ini="pythonpath=." --ignore=tests/e2e --ignore=tests/benchmark
 | `--ignore=data` | Skips the runtime database volumes, which are owned by container users while containers run and unreadable by pytest's collection. CI has no `data/`, so it leaves the flag out |
 | `-m "not slow"` | Skips the slow decompression tests (marker `slow`) |
 
-`requirements-test.txt` holds pytest and pyzstd, the project's light dependencies (pyyaml, polars, pyarrow), FastAPI, Jinja2 and httpx for the web UI's route tests, and python-multipart, which FastAPI needs to read the jobs scheduler's forms. It has no lingua, psycopg, database drivers or torch: tests of code that imports them replace those modules with stand-ins (the scheduler's tests install theirs in `tests/jobs/conftest.py`). The web UI's route tests are skipped (through `pytest.importorskip`) where FastAPI, Starlette or Jinja2 is missing; its tests of pure parts run everywhere.
+`tests/requirements.txt` holds pytest and pyzstd, the project's light dependencies (pyyaml, polars, pyarrow), FastAPI, Jinja2 and httpx for the web UI's route tests, and python-multipart, which FastAPI needs to read the jobs scheduler's forms. It has no lingua, psycopg, database drivers or torch: tests of code that imports them replace those modules with stand-ins (the scheduler's tests install theirs in `tests/jobs/conftest.py`). The web UI's route tests are skipped (through `pytest.importorskip`) where FastAPI, Starlette or Jinja2 is missing; its tests of pure parts run everywhere.
 
 ## CI
 
@@ -57,7 +57,7 @@ Five GitHub Actions workflows:
 
 | Workflow | File | Runs on | What it runs |
 |---|---|---|---|
-| Tests | `.github/workflows/tests.yml` | Push and pull request touching `**/*.py`, `requirements*.txt`, `tests/**` or `config/**/*.yaml`; manual dispatch | Python 3.13, `pip install -r requirements-test.txt`, the unit suite with `--ignore=tests/e2e --ignore=tests/benchmark` |
+| Tests | `.github/workflows/tests.yml` | Push and pull request touching `**/*.py`, `docker/requirements*.txt`, `tests/**` or `config/**/*.yaml`; manual dispatch | Python 3.13, `pip install -r tests/requirements.txt`, the unit suite with `--ignore=tests/e2e --ignore=tests/benchmark` |
 | Ruff | `.github/workflows/ruff.yml` | Push and pull request touching `**/*.py` or `ruff.toml`; manual dispatch | `ruff check .` with ruff 0.15.12 in its container, against the narrow rule set of `ruff.toml` (F, E9, W6) |
 | ShellCheck | `.github/workflows/shellcheck.yml` | Push and pull request touching `**/*.sh`; manual dispatch | ShellCheck (`ludeeus/action-shellcheck` v2.0.0) over the repository's shell scripts, such as the entrypoints in `config/` |
 | Images | `.github/workflows/images.yml` | Push of a tag `v*`; manual dispatch (refused unless run on such a tag) | Builds SDP's eleven published images for `linux/amd64` and pushes each as `ghcr.io/joaopn/<image>:<version>` (the tag without its `v`) and `:latest`, logged in with the workflow's own token (see [Published images](docker.md#published-images)) |
@@ -72,6 +72,7 @@ The local equivalents: `docker run --rm -v "$PWD":/io -w /io ghcr.io/astral-sh/r
 ```
 tests/
 ├── conftest.py                  # Root fixtures (fixture paths, NDJSON helpers) and markers (slow, postgres, mongo)
+├── requirements.txt             # The test dependencies, installed by CI and local runs
 ├── fixtures/                    # NDJSON, CSV, config and state fixtures
 ├── test_cli_help.py             # Smoke: every subcommand's --help exits 0
 ├── test_cli_db_start.py         # db start: the probe for services that exited after up

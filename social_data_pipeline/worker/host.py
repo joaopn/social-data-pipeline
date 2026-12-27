@@ -1,6 +1,6 @@
 """The GPU machine's side of a worker: `sdp worker start <name> --shared-folder <path>` and `sdp worker stop <name>`, run in a clone of SDP on that machine. They act on this machine's Docker only and contact no other machine: the main deployment and the worker talk through files in the shared folder.
 
-`start` checks Docker, the shared folder and the worker's folder in it (made by `worker add` on the main machine), gets the worker image (pulled at a release checkout, else built as `sdp-worker:local` from this clone's `Dockerfile.worker`), replaces a running worker container whose image is another one (so that running `start` again after updating the clone runs the updated code), makes the Hugging Face cache, starts the container `sdp-worker-<name>` and checks that it runs. Every Docker call is an argument list, never a shell line; the Hugging Face token is passed to the container by name only (`--env SDP_WORKER_HF_TOKEN`), so its value stays in the environment of the `docker` process and never reaches an argument list or the shared folder.
+`start` checks Docker, the shared folder and the worker's folder in it (made by `worker add` on the main machine), gets the worker image (pulled at a release checkout, else built as `sdp-worker:local` from this clone's `docker/Dockerfile.worker`), replaces a running worker container whose image is another one (so that running `start` again after updating the clone runs the updated code), makes the Hugging Face cache, starts the container `sdp-worker-<name>` and checks that it runs. Every Docker call is an argument list, never a shell line; the Hugging Face token is passed to the container by name only (`--env SDP_WORKER_HF_TOKEN`), so its value stays in the environment of the `docker` process and never reaches an argument list or the shared folder.
 """
 
 import os
@@ -80,7 +80,7 @@ def _worker_image(root):
         return image
     image = f"{WORKER_IMAGE}:{images.LOCAL_TAG}"
     print(f"  Building the worker image {image} from this clone ...", flush=True)
-    built = _docker(["docker", "build", "-f", os.path.join(str(root), "Dockerfile.worker"), "-t", image, str(root)], capture=False, timeout=3600)
+    built = _docker(["docker", "build", "-f", os.path.join(str(root), "docker/Dockerfile.worker"), "-t", image, str(root)], capture=False, timeout=3600)
     if built.returncode != 0:
         raise Refused(f"The worker image could not be built (docker build ended with exit code {built.returncode}, its output is above): fix what it says, then run this again.")
     return image

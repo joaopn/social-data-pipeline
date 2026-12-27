@@ -19,27 +19,27 @@ jobs:
       matrix:
         include:
           - image: sdp-core
-            dockerfile: Dockerfile
+            dockerfile: docker/Dockerfile
           - image: sdp-starrocks-ingest
-            dockerfile: Dockerfile.starrocks
+            dockerfile: docker/Dockerfile.starrocks
           - image: sdp-mongo-ingest
-            dockerfile: Dockerfile.mongo
+            dockerfile: docker/Dockerfile.mongo
           - image: sdp-postgres
-            dockerfile: Dockerfile.postgres
+            dockerfile: docker/Dockerfile.postgres
           - image: sdp-jobs
-            dockerfile: Dockerfile.jobs
+            dockerfile: docker/Dockerfile.jobs
           - image: sdp-mongo-mcp
-            dockerfile: Dockerfile.mcp-mongo
+            dockerfile: docker/Dockerfile.mcp-mongo
           - image: sdp-starrocks-mcp
-            dockerfile: Dockerfile.mcp-starrocks
+            dockerfile: docker/Dockerfile.mcp-starrocks
           - image: sdp-webui
-            dockerfile: Dockerfile.webui
+            dockerfile: docker/Dockerfile.webui
           - image: sdp-gateway
-            dockerfile: Dockerfile.gateway
+            dockerfile: docker/Dockerfile.gateway
           - image: sdp-sandbox
-            dockerfile: Dockerfile.sandbox
+            dockerfile: docker/Dockerfile.sandbox
           - image: sdp-worker
-            dockerfile: Dockerfile.worker
+            dockerfile: docker/Dockerfile.worker
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
       # The image tag is the release tag without its `v`; a run on anything but a `v*` tag (a manual run from a branch) publishes nothing.

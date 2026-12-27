@@ -498,7 +498,7 @@ NETWORK_INSPECT = ["docker", "network", "inspect", "--format", "{{json .Driver}}
 
 
 def build_call(root):
-    return ["docker", "build", "-f", str(root / "Dockerfile.webui"), "-t", "sdp-webui", str(root)]
+    return ["docker", "build", "-f", str(root / "docker/Dockerfile.webui"), "-t", "sdp-webui", str(root)]
 
 
 def start_calls(root):
@@ -723,7 +723,7 @@ def test_setup_writes_private_files_and_prints_the_fingerprint(root, docker, cap
     assert saved == {"port": 8443, "addresses": ["192.0.2.10", "2001:db8::5"], "names": ["pipeline.example", "ops.example"], "certificate": "generate", "fingerprint": host.certificate_fingerprint(CERT_PEM), "not_after": "Feb 23 19:43:49 2029 GMT"}
     out = capsys.readouterr().out
     assert host.certificate_fingerprint(CERT_PEM) in out and "https://pipeline.example:8443/" in out
-    assert ["docker", "build", "-f", os.path.join(str(root), "Dockerfile.webui"), "-t", "sdp-webui", str(root)] in docker.calls
+    assert ["docker", "build", "-f", os.path.join(str(root), "docker/Dockerfile.webui"), "-t", "sdp-webui", str(root)] in docker.calls
 
 
 def test_with_the_operators_certificate_nothing_is_said_about_the_names_in_it(root, docker, tmp_path, capsys):

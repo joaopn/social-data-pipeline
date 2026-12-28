@@ -411,6 +411,6 @@ def process_csv(input_csv: str, output_csv: str, data_type: str, config: Dict) -
     skipped = total_rows - total_detected
     skip_pct = (skipped / total_rows * 100) if total_rows > 0 else 0
 
-    print(f"[{input_path.stem}] Finished ({skip_pct:.0f}% skipped). detect={detect_time:.1f}s, total={elapsed:.1f}s ({rate:.0f} msg/s)")
+    print(f"[{input_path.stem}] Finished ({skip_pct:.1f}% skipped). detect={detect_time:.1f}s, total={elapsed:.1f}s ({rate:.0f} msg/s)")
 
     return total_rows

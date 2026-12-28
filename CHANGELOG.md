@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- `lingua` and `ml` print the share of skipped rows with one decimal: a share under 0.5% was printed as 0%.
+
 ## [3.3.0]
 
 ### Added

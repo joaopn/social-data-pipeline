@@ -843,6 +843,6 @@ class TransformerClassifier:
         rate = total_classified / elapsed if elapsed > 0 else 0
         skipped = total_rows - total_classified
         skip_pct = (skipped / total_rows * 100) if total_rows > 0 else 0
-        print(f"[{self.name.upper()}] [{input_path.stem}] Finished ({skip_pct:.0f}% skipped). tok={tok_time:.1f}s, inf={inf_time:.1f}s, total={elapsed:.1f}s ({rate:.0f} msg/s){worker_suffix}")
+        print(f"[{self.name.upper()}] [{input_path.stem}] Finished ({skip_pct:.1f}% skipped). tok={tok_time:.1f}s, inf={inf_time:.1f}s, total={elapsed:.1f}s ({rate:.0f} msg/s){worker_suffix}")
         
         return total_classified

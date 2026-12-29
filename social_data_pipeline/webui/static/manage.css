@@ -212,11 +212,13 @@ details.att { display: block; }
 /* The sources: fixed columns and lines that never wrap, so that no text changes a row's height or a column's width; Pipeline, the last one, takes the rest. app.js changes a column's width by the handle on its title's right edge (.col-grip). */
 .ovt { table-layout: fixed; }
 .tbl.ovt td { height: 58px; padding: 8px 10px; } .tbl.ovt th { padding-left: 10px; padding-right: 10px; }
-.ovt .src { width: 200px; } .ovt .disk { width: 100px; } .ovt .last { width: 140px; } .ovt .prob { width: 112px; } .ovt .act { width: 42px; }
+.ovt .src { width: 200px; } .ovt .disk { width: 100px; } .ovt .last { width: 148px; } .ovt .prob { width: 112px; } .ovt .act { width: 42px; }
 .ovt th { position: relative; overflow: hidden; }
 .col-grip { position: absolute; top: 0; bottom: 0; right: 0; width: 8px; cursor: col-resize; touch-action: none; } .col-grip::after { content: ""; position: absolute; top: 0; bottom: 0; right: 0; width: 2px; background: var(--line-2); } .col-grip:hover::after { background: var(--accent); }
 .ovt .l1, .ovt .l2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ovt .l2 { min-height: 17.4px; color: var(--muted); font-size: 12px; } .ovt .l2.in { padding-left: 15px; }
+/* Last run: its usual texts ("finished 59 min ago") fit at the default width, which leaves the steps room for "up to date" with eight on a line at 1440 px; so its right padding is small. */
+.tbl.ovt td:nth-child(3) { padding-right: 4px; }
 /* The refresh button stands before the name and its line. */
 .ovt .named { display: flex; align-items: center; gap: 8px; } .ovt .named > div { flex: 1; min-width: 0; } .ovt .named > .refresh { flex: none; }
 .ovt .src .l1 { font-size: 13.5px; font-weight: 650; } .ovt .src .l1 a { color: var(--ink); }
@@ -230,7 +232,7 @@ details.att { display: block; }
 .steps > .step.run .l2 { color: color-mix(in srgb, var(--accent) 60%, var(--ink)); } .steps > .step.bad .l2 { color: color-mix(in srgb, var(--crit) 60%, var(--ink)); } .steps > .step.wait .l2 { color: color-mix(in srgb, var(--warn) 60%, var(--ink)); }
 /* A row that is being read again: its button turns and takes no second click (`hx-disabled-elt`). */
 .refresh.htmx-request > span { animation: turn 1s linear infinite; } @keyframes turn { to { transform: rotate(360deg); } }
-@media (max-width: 1330px) { .tbl.ovt th, .tbl.ovt td { padding-left: 6px; padding-right: 6px; } .ovt .act { width: 38px; } }
+@media (max-width: 1330px) { .tbl.ovt th, .tbl.ovt td { padding-left: 6px; padding-right: 6px; } .ovt .src { width: 196px; } .ovt .last { width: 144px; } .tbl.ovt td:nth-child(3) { padding-right: 3px; } .ovt .act { width: 38px; } }
 
 /* ── The source page (source.html): the head row, the tabs, the graph beside the panel of the selected step (.insp: its details, its run's inputs folded, one button); Files & loads as two cards of tables. ── */
 /* A row of the left column's sources. */

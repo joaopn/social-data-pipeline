@@ -2,7 +2,7 @@
 
 Pages, each read in one worker of the pages' bound, each block failing on its own; the Sources and Services pages and their parts are drawn from the kept figures (`kept`, one set for every login: read again on `?fresh=1`, after an action that changes them and after a run's end):
 
-- `GET /sources` and `GET /sources/<name>` (a plain name, else not found): one source (of `source.list`), the one named or the first with a plain name: its ingestion state (`source.status`), the finished files per stage (`source.progress`), the runs (`run.list`, for the stages that run now), the error logs (`source.error_logs`, once per profile of the source among `postgres_ingest`, `postgres_ml`, `mongo_ingest`; one too large to send is answered with the terminal command to use instead), its settings (`source.settings`, from which `graph` builds its execution graph) and the files of its folders (`source.size`, with the Overview's short time limit: its size and its dumps folder's file count), shown as a head row (its figures and states, `source_stats`, and a menu: Reconfigure…, Edit the graph…, Add classifiers…, Create indexes…, Remove the source…) and four tabs (`?tab=`: Pipeline, Files & loads, Errors, Configuration; `pipeline`, the old name of the first, is the graph; every tab is rendered, the others hidden, so each read still fails in one place only). Pipeline: the graph's steps with their states drawn from those reads (`graph_model`), and beside it the panel of one step (`chosen_step`: the one of `?step=`, else one of the profile `?run=` names, else the first that needs attention): its details, and its one button, Run with the profile's inputs folded (`run_form`), Follow the run while it runs, or Download for the files of a Hugging Face source not downloaded. Files & loads: `files_matrix` and `loads_rows`. `GET /sources/_rail`: the sizes and dots of the sources in the window's left column (`column`, drawn with every page of the window from what is kept) and the number of runs alive, read after the page has loaded (`read_rail`).
+- `GET /sources` and `GET /sources/<name>` (a plain name, else not found): one source (of `source.list`), the one named or the first with a plain name: its ingestion state (`source.status`), the finished files per stage (`source.progress`), the runs (`run.list`, for the stages that run now), the error logs (`source.error_logs`, once per profile of the source among `postgres_ingest`, `postgres_ml`, `mongo_ingest`; one too large to send is answered with the terminal command to use instead), its settings (`source.settings`, from which `graph` builds its execution graph) and the files of its folders (`source.size`, with the Overview's short time limit: its size and its dumps folder's file count), shown as a head row (its figures and states, `source_stats`, and a menu: Reconfigure…, Edit the graph…, Add classifiers…, Create indexes…, Remove the source…) and four tabs (`?tab=`: Pipeline, Files & loads, Errors, Configuration; `pipeline`, the old name of the first, is the graph; every tab is rendered, the others hidden, so each read still fails in one place only). Pipeline: the graph's steps with their states drawn from those reads (`graph_model`), and beside it the panel of one step (`chosen_step`: the one of `?step=`, else one of the profile `?run=` names, else the first that needs attention): its details, and its one button, Run with the profile's inputs folded (`run_form`), Follow the run while it runs, or Download for the files of a Hugging Face source not downloaded. Files & loads: `files_matrix` and `loads_rows`. `GET /sources/_rail`: the sizes and dots of the sources in the window's left column (`column`, drawn with every page of the window from what is kept), the runs alive and their number, read after the page has loaded (`read_rail`).
 - `GET /services`: the databases, set up or not, with their state (`db.status`) and the setup check's result (`db.verify`), the MCP servers and the query scheduler, and the GPU workers (`worker.list` without a ping, so nothing waits), one row each (`service_rows`) with the actions that apply to it; the inputs of an action (a start's admin password, a worker's fields, the session's database admin password) in side panels. A worker's row says "checking…" until `GET /workers/state` (a part asked once the page has loaded, on a bound of its own) pings the workers and answers each one's state: responding, with its SDP version, GPU image and the run in hand (a link when `run.list` lists it as a recorded run), or not responding and why; the row's Check asks the same address with `?name=<worker>`, which pings that worker alone, past the kept figures, and redraws its row. The outcome of `worker.add` shows the one line to run on the GPU machine with Copy, and Done back to this page. `GET /databases`, `GET /databases/<database>` (one of the three, else not found) and `GET /workers`, the pages it replaced, lead to it. The `ml` form of a source's page offers "Run on" its workers (`run.start`'s `worker`), and while a recorded run of `ml` on a worker is alive the source's classifier steps carry the worker's name.
 - `GET /runs`: `run.list` (`runs_rows`). `GET /runs/<run id>` (either form of a run id, else not found; `?offset=` where a view starts): the run's facts, a cancel form while it is alive, and the output view.
 - `GET /system`: four tabs (`?tab=`, only the open one read and drawn): Health (whether each part of the deployment runs, `health_rows`, and in the head one sentence of it and the figures' age), Activity (the newest 200 lines of the audit log), Config files (`config_editor`) and Permissions (the table of actions by class).
@@ -351,7 +351,7 @@ def install(api, ctx, queue_hooks):
     # Before `/sources/<name>`: `_rail` is no plain name, so it is never a source's page.
     @api.get("/sources/_rail")
     async def sources_rail(request: Request):
-        """The left column's figures, a part every Management page asks once it has loaded (`read_rail`): per source its size and its dot, and the number of runs alive, out of band. `?rows=1`: the page had no rows to draw, so the part is the rows themselves (`open`: the source whose page it is), without the figures of each, which they ask for next. `?stamp=1`: the page's head has a stamp, which then says so when reading a figure again failed. Its own bound; a full bound answers 204, which leaves the column as it is, or the rows' line that they could not be read."""
+        """The left column's figures, a part every Management page asks once it has loaded (`read_rail`): per source its size and its dot, the runs alive and their number, out of band. `?rows=1`: the page had no rows to draw, so the part is the rows themselves (`open`: the source whose page it is), without the figures of each, which they ask for next. `?stamp=1`: the page's head has a stamp, which then says so when reading a figure again failed. Its own bound; a full bound answers 204, which leaves the column as it is, or the rows' line that they could not be read."""
         session_id, session = ctx.current(request)
         if session is None:
             return ctx.to_login(request, clear_cookie=bool(session_id))
@@ -839,7 +839,7 @@ def add_figures(row, status_answer, size_answer):
 
 
 def column(figures, source_name):
-    """The Management window's left column as a page draws it, from what is kept (`figures`, a `kept.Kept`) and without asking anything: `source_name` (the source the page is about, or None), `rows` (`source_rows` with the kept figures; None when no list of sources is kept: `GET /sources/_rail` brings them) and `running`, how many runs were alive in the last list of runs."""
+    """The Management window's left column as a page draws it, from what is kept (`figures`, a `kept.Kept`) and without asking anything: `source_name` (the source the page is about, or None), `rows` (`source_rows` with the kept figures; None when no list of sources is kept: `GET /sources/_rail` brings them) and `running`, the runs alive in the last list of runs (`overview.running_rows`)."""
 
     def answer(verb, **fields):
         found, _ = figures.find((verb, *sorted(fields.items())))
@@ -847,11 +847,16 @@ def column(figures, source_name):
 
     alive, listed = figures.alive(), answer("source.list")
     block = pages.build({"list": listed}, {"list": overview.sources_block})["list"] if listed else {"ok": False}
-    rows = source_rows(block, set(alive)) if block["ok"] else None
+    rows = source_rows(block, {run["source"] for run in alive}) if block["ok"] else None
     for row in rows or []:
         if row["key"]:
             add_figures(row, answer("source.status", name=row["name"]), answer("source.size", name=row["name"]))
-    return {"source_name": source_name, "rows": rows, "running": len(alive)}
+    return {"source_name": source_name, "rows": rows, "running": _running(alive)}
+
+
+def _running(alive):
+    """The runs alive as the left column lists them, from their rows of `pages.runs_block`: `overview.running_rows`, their files done left out."""
+    return overview.running_rows({"ok": True, "rows": alive}, [])
 
 
 def failed_loads(status):
@@ -949,7 +954,7 @@ def run_form(forms, graph_view, settings_block, asked):
 
 
 def read_rail(session_error, ask, rows_only=False, clock=time.monotonic):
-    """The figures of the left column, read after the page was drawn so that a large source never slows it: {"rows": the sources' rows (`source_rows`, a dot None where the page's stays), or None when the list could not be read, "running": how many runs are alive, or None when the runs could not be read}, or `overview.LiveSessionEnded`. The broker's check of the session first (`session_error()`; any other failure of it: nothing is read), then `source.list` and `run.list`, then, unless `rows_only`, `source.status` and `source.size` per source with a plain name (the first `overview.LIVE_SOURCES_MAX`; `rows` holds these alone) with `ask(verb, fields)` (`overview.LIVE_SECONDS` each), while `overview.LIVE_TOTAL_SECONDS` last; a failed read leaves that row without its figure."""
+    """The figures of the left column, read after the page was drawn so that a large source never slows it: {"rows": the sources' rows (`source_rows`, a dot None where the page's stays), or None when the list could not be read, "running": the runs alive (`overview.running_rows`), or None when the runs could not be read}, or `overview.LiveSessionEnded`. The broker's check of the session first (`session_error()`; any other failure of it: nothing is read), then `source.list` and `run.list`, then, unless `rows_only`, `source.status` and `source.size` per source with a plain name (the first `overview.LIVE_SOURCES_MAX`; `rows` holds these alone) with `ask(verb, fields)` (`overview.LIVE_SECONDS` each), while `overview.LIVE_TOTAL_SECONDS` last; a failed read leaves that row without its figure."""
 
     def ended(answer):
         return answer[0] == "error" and getattr(answer[1], "code", None) in SESSION_ENDING_CODES
@@ -963,8 +968,8 @@ def read_rail(session_error, ask, rows_only=False, clock=time.monotonic):
         if ended(answers[key]):
             return overview.LiveSessionEnded(answers[key][1])
     blocks = pages.build(answers, {"list": overview.sources_block, "runs": pages.runs_block})
-    alive = [row["source"] for row in blocks["runs"]["rows"] if row["alive"]] if blocks["runs"]["ok"] else None
-    rows = source_rows(blocks["list"], alive) if blocks["list"]["ok"] else None
+    alive = [row for row in blocks["runs"]["rows"] if row["alive"]] if blocks["runs"]["ok"] else None
+    rows = source_rows(blocks["list"], None if alive is None else {run["source"] for run in alive}) if blocks["list"]["ok"] else None
     if rows and not rows_only:
         rows = [row for row in rows if row["key"]][:overview.LIVE_SOURCES_MAX]
         deadline = clock() + overview.LIVE_TOTAL_SECONDS
@@ -977,7 +982,7 @@ def read_rail(session_error, ask, rows_only=False, clock=time.monotonic):
                 if ended(read[verb]):
                     return overview.LiveSessionEnded(read[verb][1])
             add_figures(row, read.get("source.status"), read.get("source.size"))
-    return {"rows": rows, "running": None if alive is None else len(alive)}
+    return {"rows": rows, "running": None if alive is None else _running(alive)}
 
 
 def lasted(seconds):

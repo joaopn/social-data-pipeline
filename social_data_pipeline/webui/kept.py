@@ -42,7 +42,7 @@ class Kept:
         self._lock = threading.Lock()
         # (verb, *sorted fields) to its `Entry`.
         self._answers = {}
-        # The runs alive in the last `run.list`: run id to source.
+        # The runs alive in the last `run.list`: run id to its row (`pages.run_row`).
         self._alive = {}
         # Counts what made figures out of date: an answer whose read began before the last of them is not kept.
         self._changes = 0
@@ -82,7 +82,7 @@ class Kept:
             return entry, failed
 
     def alive(self):
-        """The source of each run alive in the last answer of `run.list`, one entry per run."""
+        """The row (`pages.run_row`) of each run alive in the last answer of `run.list`."""
         with self._lock:
             return list(self._alive.values())
 
@@ -95,7 +95,8 @@ class Kept:
         except Exception:
             # An answer of another shape: the page says so where it shows the runs.
             return
-        alive = {row["id"]: row["source"] for row in runs["rows"] if row["alive"]}
+        alive = {row["id"]: row for row in runs["rows"] if row["alive"]}
+        running = {row["source"] for row in alive.values()}
         ended = {}
         for row in runs["rows"]:
             at = _seconds(row["ended"])
@@ -104,7 +105,7 @@ class Kept:
         now = time.time()
         with self._lock:
             if runs["docker_available"]:
-                gone = {source for run, source in self._alive.items() if run not in alive}
+                gone = {row["source"] for run, row in self._alive.items() if run not in alive}
                 self._alive = alive
             else:
                 # The runs started in a terminal are not listed: one that is missing may still be alive.
@@ -116,7 +117,7 @@ class Kept:
                 verb, source = key[0], dict(key[1:]).get("name")
                 # A run's end is written in whole seconds.
                 over = verb in RUN_VERBS and (source in gone or (source in ended and ended[source] >= int(entry.tried)))
-                old = verb in ("source.progress", "source.pending") and source in alive.values() and now - entry.tried > PROGRESS_SECONDS
+                old = verb in ("source.progress", "source.pending") and source in running and now - entry.tried > PROGRESS_SECONDS
                 if over or old:
                     self._answers[key] = entry._replace(outdated=True)
 

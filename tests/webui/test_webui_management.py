@@ -117,12 +117,13 @@ def test_hostile_text_is_escaped_everywhere_and_never_an_attribute(client, broke
         assert raw_hostile(page) == [], route
         assert ESCAPED_MARK in page or "&lt;script&gt;" in page, route
         for name, value in attributes(page):
-            assert "<" not in value and SCRIPT not in value, (route, name)
+            # A title holds the whole text of what is cut on the page; `raw_hostile` has checked its escapes.
+            assert name == "title" or ("<" not in value and SCRIPT not in value), (route, name)
             if name == "value":
                 assert value in allowed_values, (route, value)
             if name in ("href", "hx-get", "action"):
                 assert value.startswith("/") and not value.startswith("//"), (route, value)
-        assert [value for name, value in attributes(page) if name == "href" and value.startswith(("/sources/", "/runs/r", "/runs/l"))] == [value for name, value in attributes(page) if name == "href" and re.fullmatch(r"/sources/demo(\?fresh=1|\?tab=[a-z]+(&step=[a-z_]+)?(&run=[a-z_]+#run)?)?|/runs/(r[0-9]{8}T[0-9]{6}-[0-9a-f]{6}|live-[0-9a-f]{12})", value)], route
+        assert [value for name, value in attributes(page) if name == "href" and value.startswith(("/sources/", "/runs/r", "/runs/l"))] == [value for name, value in attributes(page) if name == "href" and re.fullmatch(r"/sources/demo(\?fresh=1|\?tab=[a-z]+(&step=[a-z_]+)?(&run=[a-z_]+#run)?)?|/runs/(r[0-9]{8}T[0-9]{6}-[0-9a-f]{6}|live-[0-9a-f]{12})(#output-title)?", value)], route
     assert pages["/sources"].count(ESCAPED_MARK) >= 2
     assert pages["/sources/demo"].count("&lt;script&gt;") >= 15
     assert pages["/system"].count(ESCAPED_MARK) >= 4 and pages["/system?tab=activity"].count(ESCAPED_MARK) >= 5

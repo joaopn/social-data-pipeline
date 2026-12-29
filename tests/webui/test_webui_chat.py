@@ -1162,7 +1162,7 @@ def test_the_page_and_the_events_part_draw_the_spec_container_only_for_a_listed_
         assert f'<a class="btn sm" href="/chat/{CHAT_ID}/file/a.vl.json">Spec (JSON)</a>' in found
     del scripted.files["a.vl.json"]
     assert spec_boxes(client.get(f"/chat/{CHAT_ID}").text) == []
-    assert '<script src="/static/plots.js" defer></script>' in page and '<script src="/static/vendor/vega-embed.min.js" defer></script>' in page
+    assert re.search(r'<script src="/static/plots\.js\?v=[0-9a-f]{12}" defer></script>', page) and '<script src="/static/vendor/vega-embed.min.js" defer></script>' in page
     assert "plots.js" not in client.get("/overview").text
 
 

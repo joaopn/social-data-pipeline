@@ -20,11 +20,12 @@ Routes, each behind the checks of `guard` (host, origin, body, form token):
 - `GET /settings/deployment`: the settings box's section "This deployment" (the read-only query limit for chats, `chat.settings`, and its form, which goes through `POST /pending` like every action; Claude Code's install form, which posts to `POST /chat/claude-code/install` with one click), a part the box asks the first time it is opened.
 - `GET /settings/prompt`, `POST /settings/prompt`: the floating box of the starting prompt of new chats (`chat.settings`), saved with one click (`chat.prompt`, a write action) or reset to the built-in prompt.
 - `GET /status`: the top bar's live indicators (the broker, scheduler and sandbox pills, the number of queries waiting on the Queue window's tab), a part of the page that the frame asks once the page has loaded and every 30 seconds after, so that a slow or dead service never slows a page: see `status`.
-- `/static/...`: the stylesheets (`app.css`, the mock-up's kit; `chat.css`, `queue.css`, `manage.css`), the scripts (`theme.js`, run before the page is drawn, and `app.js`) and, in the image, htmx.
+- `/static/...`: the stylesheets (`app.css`, the mock-up's kit; `chat.css`, `queue.css`, `manage.css`), the scripts (`theme.js`, run before the page is drawn, and `app.js`) and, in the image, htmx. A browser keeps them for an hour (`guard`), so a template writes their addresses with `static(name)`, which adds a version made from the file's content (`static_versions`): after an update the page asks the new files at once.
 
 Every broker call runs in a worker thread, never on the event loop, under a bound of its kind (pages; logins on the local port, one place; other logins, two places; logouts; the pieces of the output view; Docker's tails of the output view; confirmed actions and, apart, cancels, in threads of their own): a page or a login that finds its bound full is answered at once with a "busy" page instead of waiting, so a slow broker can stall neither the login page nor the health check, and logins from elsewhere cannot make a local login busy. A choice of an action that is taken, a confirmation that is not refused at once, a login and a logout are answered with a redirect to a GET, so a reload never sends them again. The password is read from the form, given to the broker and dropped; no template, log line or answer gets it, and the broker's token never leaves this process but towards the broker.
 """
 
+import hashlib
 import logging
 import os
 import sys
@@ -182,6 +183,12 @@ class Context:
     chat_images: Gate = None
 
 
+def static_versions(static_dir):
+    """The version of each file under `static_dir`, by its path there: the start of the hash of its content."""
+    root = Path(static_dir)
+    return {path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()[:12] for path in root.rglob("*") if path.is_file()}
+
+
 def create_app(settings, *, broker, scheduler=None, assistant=None, clock=time.monotonic, limits=Limits(), templates_dir=TEMPLATES_DIR, static_dir=STATIC_DIR):
     """The web UI as an ASGI application: the FastAPI routes inside the `guard` layer."""
     if scheduler is None:
@@ -202,6 +209,13 @@ def create_app(settings, *, broker, scheduler=None, assistant=None, clock=time.m
     logouts = Gate(limits.logout_workers)
     templates = jinja2.Environment(loader=jinja2.FileSystemLoader(str(templates_dir)), autoescape=True, undefined=jinja2.StrictUndefined)
     templates.filters["ago"] = kept.ago
+    versions = static_versions(static_dir)
+
+    def static_address(name):
+        """The address of a static file with its version; without one when the file is not there (the vendor files outside the image)."""
+        return f"/static/{name}" + (f"?v={versions[name]}" if name in versions else "")
+
+    templates.globals["static"] = static_address
 
     api = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     api.mount("/static", StaticFiles(directory=str(static_dir)), name="static")

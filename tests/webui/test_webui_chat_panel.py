@@ -177,7 +177,7 @@ def test_the_theme_is_drawn_before_the_page_and_light_is_a_palette_of_the_kit(cl
     login = make_client(app).get("/login").text
     for page in (login, client.get("/overview").text):
         head = page[:page.index("</head>")]
-        assert '<script src="/static/theme.js"></script>' in head and head.index("/static/theme.js") < head.index("/static/app.css")
+        assert re.search(r'<script src="/static/theme\.js\?v=[0-9a-f]{12}"></script>', head) and head.index("/static/theme.js") < head.index("/static/app.css")
     served = client.get("/static/theme.js")
     assert served.status_code == 200 and "sdp.theme" in served.text and "sdp.chatPanel" in served.text
     sheet = client.get("/static/app.css").text

@@ -1,4 +1,4 @@
-{#- The Overview: the head with the sources' size on disk, one line of the services, the notices of one line each, the runs alive while there are any (`_overview_running.html`) and the sources as a table (the cells: `_overview_row.html`), drawn by size and sorted in the browser by a click on a column's title (app.js, by the `data-sort` of each cell), the widths of its columns changed by dragging a title's right edge. A row's refresh button asks `/overview/source` for that row alone. The page shows what its five reads say, and of each source what is already kept (`overview.kept_rows`); the queue's notice, the GPU workers' states and the runs alive come from `/overview/live` once the page has loaded (`_overview_live.html`), and while the sources' figures are read in the background the head's stamp asks for them (`_overview_stamp.html`). -#}
+{#- The Overview: the head with the sources' size on disk, one line of the services, the notices of one line each (each hidden in this browser by its ✕ until its text changes), the runs alive while there are any (`_overview_running.html`) and the sources as a table (the cells: `_overview_row.html`), drawn by size and sorted in the browser by a click on a column's title (app.js, by the `data-sort` of each cell), the widths of its columns changed by dragging the line on a column's right edge. A row's refresh button asks `/overview/source` for that row alone. The page shows what its five reads say, and of each source what is already kept (`overview.kept_rows`); the queue's notice, the GPU workers' states and the runs alive come from `/overview/live` once the page has loaded (`_overview_live.html`), and while the sources' figures are read in the background the head's stamp asks for them (`_overview_stamp.html`). -#}
 {% extends "frame.html" %}
 {% import "_forms.html" as forms with context %}
 {% import "_overview_row.html" as ov %}
@@ -42,7 +42,7 @@
   {%- endfor %}
   {%- if restarts.ok and restarts.services %}
   {%- set changed %}{% for row in restarts.services %}{{ row.service }} ({{ row.files | join(", ") }}){% if not loop.last %}, {% endif %}{% endfor %}{% endset %}
-  {{ ov.notice("Restart to apply", "the settings of " ~ restarts.services | map(attribute="service") | join(", ") ~ " changed after " ~ ("they" if restarts.services | length > 1 else "it") ~ " started.", more="Changed: " ~ changed ~ ". Nothing restarts by itself.", href="/restart?services=" ~ restarts.restart | join(","), button="Restart…") }}
+  {{ ov.notice("Restart to apply", "the settings of " ~ restarts.services | map(attribute="service") | join(", ") ~ " changed after " ~ ("they" if restarts.services | length > 1 else "it") ~ " started.", more="Changed: " ~ changed ~ ". Nothing restarts by itself.", named=true, href="/restart?services=" ~ restarts.restart | join(","), button="Restart…") }}
   {%- endif %}
   {%- if databases.ok %}
   {%- for name in databases.unauthenticated %}
@@ -51,7 +51,7 @@
   {%- if databases.open_ports %}
   {%- set count = databases.open_ports | map(attribute="ports") | map("length") | sum %}
   {%- set listed %}{% for service in databases.open_ports %}{{ service.service }} ({{ service.ports | join(", ") }}){% if not loop.last %}, {% endif %}{% endfor %}{% endset %}
-  {{ ov.notice("Open ports", count ~ (" port is" if count == 1 else " ports are") ~ " published on every address of this machine.", more="Other machines can reach " ~ listed ~ ".") }}
+  {{ ov.notice("Open ports", count ~ (" port is" if count == 1 else " ports are") ~ " published on every address of this machine.", more="Other machines can reach " ~ listed ~ ".", named=true) }}
   {%- endif %}
   {%- endif %}
   {%- if runs.ok and not runs.docker_available %}

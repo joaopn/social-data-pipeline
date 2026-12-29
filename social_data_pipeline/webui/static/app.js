@@ -960,7 +960,7 @@ document.addEventListener("click", function (event) {
   applyKept();
 })();
 
-// The widths of the Overview's table of sources (`table.ovt`): the handle on the right edge of a column's title (`.col-grip`) is dragged with a mouse, a pen or a finger (pointer capture on the handle, the width drawn live) and Pipeline, which has none, takes the difference; a double-click gives the column its default width again. A column keeps at least 60 px (Source 120), Pipeline 160. The widths are kept per browser (localStorage `sdp.overviewWidths`, a JSON object of a column's `data-sort-by` to its whole pixels; anything else in it is ignored) and drawn on load and when the window's size changes, in a window too narrow for them less wide than kept, so that Pipeline keeps its minimum; what is kept is not rewritten then.
+// The widths of the Overview's table of sources (`table.ovt`): the handle on a column's right edge (`.col-grip`, in the column's title and as high as the table: its height is kept in the property --ovt-height, since the rows' height changes with what is drawn) is dragged with a mouse, a pen or a finger (pointer capture on the handle, the width drawn live) and Pipeline, which has none, takes the difference; a double-click gives the column its default width again. A column keeps at least 60 px (Source 120), Pipeline 160. The widths are kept per browser (localStorage `sdp.overviewWidths`, a JSON object of a column's `data-sort-by` to its whole pixels; anything else in it is ignored) and drawn on load and when the window's size changes, in a window too narrow for them less wide than kept, so that Pipeline keeps its minimum; what is kept is not rewritten then.
 (function () {
   var table = document.querySelector("table.ovt");
   if (!table) {
@@ -1020,6 +1020,7 @@ document.addEventListener("click", function (event) {
       var width = drag.drawn;
       drag = null;
       document.documentElement.classList.remove("col-dragging");
+      grip.classList.remove("dragged");
       if (width !== null) {
         kept[column.name] = width;
         sdpStore.set(KEY, JSON.stringify(kept));
@@ -1035,6 +1036,7 @@ document.addEventListener("click", function (event) {
       drag = { pointer: event.pointerId, x: event.clientX, width: width, most: width + pipeline.offsetWidth - PIPELINE, drawn: null };
       grip.setPointerCapture(event.pointerId);
       document.documentElement.classList.add("col-dragging");
+      grip.classList.add("dragged");
     });
     grip.addEventListener("pointermove", function (event) {
       if (drag && event.pointerId === drag.pointer && (drag.drawn !== null || event.clientX !== drag.x)) {
@@ -1052,6 +1054,71 @@ document.addEventListener("click", function (event) {
     });
   });
 
+  new ResizeObserver(function () {
+    table.style.setProperty("--ovt-height", table.offsetHeight + "px");
+  }).observe(table);
   window.addEventListener("resize", draw);
   draw();
+})();
+
+// The Overview's notices (`.ov-notices [data-notice]`): the ✕ of one hides it in this browser until its text changes or it has gone from the page: its line, and where `data-notice` is "whole" the text folded under it too. The texts are kept in localStorage `sdp.overviewDismissed`, a JSON list with the newest last and at most 50 (anything else in it is ignored), and hidden on load and once `/overview/live` has brought its notices.
+(function () {
+  var box = document.querySelector(".ov-notices");
+  if (!box) {
+    return;
+  }
+  var KEY = "sdp.overviewDismissed";
+  var MOST = 50;
+
+  function read() {
+    var found = null;
+    try {
+      found = JSON.parse(sdpStore.get(KEY));
+    } catch (error) {}
+    return Array.isArray(found) ? found.filter(function (text) { return typeof text === "string"; }).slice(-MOST) : [];
+  }
+
+  function textOf(notice) {
+    var folded = notice.getAttribute("data-notice") === "whole" ? notice.querySelector("p") : null;
+    return notice.querySelector(".grow").textContent + (folded ? " " + folded.textContent : "");
+  }
+
+  function hide(texts) {
+    box.querySelectorAll("[data-notice]").forEach(function (notice) {
+      if (texts.indexOf(textOf(notice)) !== -1) {
+        notice.hidden = true;
+      }
+    });
+  }
+
+  box.addEventListener("click", function (event) {
+    var button = event.target.closest(".dismiss");
+    if (!button) {
+      return;
+    }
+    // The button may stand in a <summary>, which must not open or close.
+    event.preventDefault();
+    var text = textOf(button.closest("[data-notice]"));
+    var texts = read().filter(function (other) { return other !== text; }).concat(text).slice(-MOST);
+    sdpStore.set(KEY, JSON.stringify(texts));
+    hide(texts);
+  });
+
+  // Once the page has all its notices, a text that is not among them is forgotten: the same trouble coming back later is shown again.
+  function forget(texts) {
+    if (box.querySelector("[hx-get^='/overview/live']")) {
+      return texts;
+    }
+    var shown = Array.from(box.querySelectorAll("[data-notice]")).map(textOf);
+    var left = texts.filter(function (text) { return shown.indexOf(text) !== -1; });
+    if (left.length !== texts.length) {
+      sdpStore.set(KEY, JSON.stringify(left));
+    }
+    return left;
+  }
+
+  document.addEventListener("htmx:afterSwap", function () {
+    hide(forget(read()));
+  });
+  hide(read());
 })();

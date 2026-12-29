@@ -205,19 +205,22 @@ ul.notice.bullets { padding-left: 28px; display: flex; flex-direction: column; g
 details.att { display: block; }
 .att > summary { display: flex; align-items: center; gap: 10px; cursor: pointer; list-style: none; } .att > summary::-webkit-details-marker { display: none; }
 .att .fold { color: var(--muted); font-size: 12px; white-space: nowrap; } .att .fold::after { content: " ▾"; } .att[open] .fold::after { content: " ▴"; }
+/* The ✕ of an Overview's notice (app.js), no higher than the line. */
+.att .dismiss { flex: none; margin: -3px -6px -3px 0; }
 .att > p, .att > pre { margin: 8px 0 2px 18px; color: var(--ink-2); font-size: 12px; overflow-wrap: anywhere; }
 .ov-sec { display: flex; align-items: baseline; gap: 10px; margin: 26px 0 8px; }
 /* The runs alive: one line each. */
 .ovr td { width: 1%; white-space: nowrap; } .ovr .what { width: auto; white-space: normal; overflow-wrap: anywhere; } .ovr .what a { color: inherit; }
-/* The sources: fixed columns and lines that never wrap, so that no text changes a row's height or a column's width; Pipeline, the last one, takes the rest. app.js changes a column's width by the handle on its title's right edge (.col-grip). */
+/* The sources: fixed columns and lines that never wrap, so that no text changes a row's height or a column's width; Pipeline, the last one, takes the rest. app.js changes a column's width by the handle on its right edge (.col-grip). */
 .ovt { table-layout: fixed; }
 .tbl.ovt td { height: 58px; padding: 8px 10px; } .tbl.ovt th { padding-left: 10px; padding-right: 10px; }
 .ovt .src { width: 200px; } .ovt .disk { width: 100px; } .ovt .last { width: 148px; } .ovt .prob { width: 112px; } .ovt .act { width: 42px; }
-.ovt th { position: relative; overflow: hidden; }
-.col-grip { position: absolute; top: 0; bottom: 0; right: 0; width: 8px; cursor: col-resize; touch-action: none; } .col-grip::after { content: ""; position: absolute; top: 0; bottom: 0; right: 0; width: 2px; background: var(--line-2); } .col-grip:hover::after { background: var(--accent); }
+.ovt th { position: relative; } .ovt .sort { max-width: 100%; overflow: hidden; vertical-align: bottom; }
+/* A handle: a line on the column's edge from the titles to the last row (app.js keeps the table's height in --ovt-height) in a strip of 9 px that takes the pointer, over the cells' padding and under an open menu (.pop). */
+.col-grip { position: absolute; z-index: 1; top: 0; right: -4px; width: 9px; height: var(--ovt-height, 100%); cursor: col-resize; touch-action: none; } .col-grip::after { content: ""; position: absolute; top: 0; bottom: 0; left: 4px; width: 2px; background: color-mix(in srgb, var(--muted) 55%, var(--line)); } .col-grip:hover::after, .col-grip.dragged::after { background: var(--accent); }
 .ovt .l1, .ovt .l2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ovt .l2 { min-height: 17.4px; color: var(--muted); font-size: 12px; } .ovt .l2.in { padding-left: 15px; }
-/* Last run: its usual texts ("finished 59 min ago") fit at the default width, which leaves the steps room for "up to date" with eight on a line at 1440 px; so its right padding is small. */
+/* Last run: its usual texts ("finished 59 min ago") fit at the default width, which leaves the steps their room; so its right padding is small. */
 .tbl.ovt td:nth-child(3) { padding-right: 4px; }
 /* The refresh button stands before the name and its line. */
 .ovt .named { display: flex; align-items: center; gap: 8px; } .ovt .named > div { flex: 1; min-width: 0; } .ovt .named > .refresh { flex: none; }
@@ -226,9 +229,9 @@ details.att { display: block; }
 /* A column's title: a button that looks like the title, with the direction beside the one sorted by. */
 .sort { padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; } .sort:hover { color: var(--ink); }
 [aria-sort] > .sort { color: var(--ink); } [aria-sort="ascending"] > .sort::after { content: "▲"; } [aria-sort="descending"] > .sort::after { content: "▼"; }
-/* A source's steps are short, so that as many as fit stand on a line. */
-.steps { display: flex; flex-wrap: wrap; gap: 8px 6px; }
-.steps > .step { flex: 1 1 60px; min-width: 0; max-width: 110px; font-size: 12px; color: inherit; } .steps > .step:hover { text-decoration: none; } .steps > .step:hover .l1 { text-decoration: underline; } .steps > .step .bar { height: 4px; margin-bottom: 4px; border-radius: 2px; overflow: hidden; }
+/* A source's steps: each as wide as the longer of its name and its line, its bar exactly that wide (it adds nothing to the width itself), as many on a line as fit. Only a step wider than the whole column is cut. */
+.steps { display: flex; flex-wrap: wrap; gap: 8px 12px; }
+.steps > .step { flex: 0 0 auto; max-width: 100%; display: grid; grid-template-columns: minmax(0, max-content); font-size: 12px; color: inherit; } .steps > .step:hover { text-decoration: none; } .steps > .step:hover .l1 { text-decoration: underline; } .steps > .step .bar { width: 0; min-width: 100%; height: 4px; margin-bottom: 4px; border-radius: 2px; overflow: hidden; }
 .steps > .step.run .l2 { color: color-mix(in srgb, var(--accent) 60%, var(--ink)); } .steps > .step.bad .l2 { color: color-mix(in srgb, var(--crit) 60%, var(--ink)); } .steps > .step.wait .l2 { color: color-mix(in srgb, var(--warn) 60%, var(--ink)); }
 /* A row that is being read again: its button turns and takes no second click (`hx-disabled-elt`). */
 .refresh.htmx-request > span { animation: turn 1s linear infinite; } @keyframes turn { to { transform: rotate(360deg); } }

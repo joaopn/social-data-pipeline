@@ -175,8 +175,8 @@
 </main>
 {% endblock %}
 {% block scripts %}
-  <script src="/static/vendor/vega.min.js" defer></script>
-  <script src="/static/vendor/vega-lite.min.js" defer></script>
-  <script src="/static/vendor/vega-embed.min.js" defer></script>
-  <script src="/static/plots.js" defer></script>
+  <script src="{{ static('vendor/vega.min.js') }}" defer></script>
+  <script src="{{ static('vendor/vega-lite.min.js') }}" defer></script>
+  <script src="{{ static('vendor/vega-embed.min.js') }}" defer></script>
+  <script src="{{ static('plots.js') }}" defer></script>
 {%- endblock %}

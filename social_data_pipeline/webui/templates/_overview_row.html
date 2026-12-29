@@ -1,11 +1,12 @@
 {#- What the Overview's page, its live part (`/overview/live`) and a row's refresh (`/overview/source`) draw alike: a notice of one line, the GPU workers of the services line, and the cells of a source's row (`r`: `overview.source_row`). Each cell holds one element of two lines at most, so that every row has one height (but for more steps than fit on a line); a line that is too long is cut (manage.css) and whole in its title. Its `data-sort` is what the table is sorted by, empty when it is not known. The parts send the elements again out of band (`oob`, all of a row: `cells`) by the ids the page drew; the refresh button, the name and the menu stay as they are, so a menu the user opened stays open. -#}
-{#- `line` is what is always shown; `more` and `errors` (a command's error output) are folded under Details. -#}
-{% macro notice(label, line, more=none, bad=false, href=none, button=none, errors=none) -%}
+{#- `line` is what is always shown; `more` and `errors` (a command's error output) are folded under Details. The ✕ hides the notice in this browser until its line changes (app.js), or with `named` what is folded too (`data-notice="whole"`): for a notice whose `more` names what it is about. -#}
+{% macro notice(label, line, more=none, bad=false, href=none, button=none, errors=none, named=false) -%}
 {%- set text %}<span class="st {{ 'bad' if bad else 'wait' }}"><i></i></span><span class="grow"><b>{{ label }}:</b> {{ line }}</span>{% if href %}<a class="btn sm" href="{{ href }}">{{ button }}</a>{% endif %}{% endset %}
+{%- set dismiss %}<button type="button" class="btn ghost sm icon dismiss" title="Dismiss until it changes" aria-label="Dismiss">✕</button>{% endset %}
 {%- if more or errors %}
-<details class="att{{ ' bad' if bad }}"><summary>{{ text }}<span class="fold">Details</span></summary>{% if more %}<p>{{ more }}</p>{% endif %}{% if errors %}<pre class="output">{{ errors }}</pre>{% endif %}</details>
+<details class="att{{ ' bad' if bad }}" data-notice="{{ 'whole' if named else 'line' }}"><summary>{{ text }}<span class="fold">Details</span>{{ dismiss }}</summary>{% if more %}<p>{{ more }}</p>{% endif %}{% if errors %}<pre class="output">{{ errors }}</pre>{% endif %}</details>
 {%- else %}
-<div class="att{{ ' bad' if bad }}">{{ text }}</div>
+<div class="att{{ ' bad' if bad }}" data-notice="line">{{ text }}{{ dismiss }}</div>
 {%- endif %}
 {%- endmacro %}
 
@@ -17,7 +18,7 @@
 </span>
 {%- endmacro %}
 
-{#- A column's title, a button that sorts the table by it, and with `grip` the handle on its right edge that changes the column's width (both app.js). -#}
+{#- A column's title, a button that sorts the table by it, and with `grip` the handle on the column's right edge, as high as the table, that changes the column's width (both app.js). -#}
 {% macro title(key, label, cls, sorted=false, grip=true) -%}
 <th scope="col" class="{{ cls }}"{% if sorted %} aria-sort="descending"{% endif %}><button type="button" class="sort" data-sort-by="{{ key }}">{{ label }}</button>{% if grip %}<span class="col-grip" title="Drag to change the width, double-click to reset"></span>{% endif %}</th>
 {%- endmacro %}

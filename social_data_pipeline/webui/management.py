@@ -358,7 +358,7 @@ def install(api, ctx, queue_hooks):
 
         ask = kept.Reader(session.kept, lambda verb, fields: call_broker(lambda: ctx.broker(token=session.token, timeout=overview.LIVE_SECONDS), lambda made: actions.call(made, verb, fields)), ends=kept.code_ends)
         whole = request.query_params.get("rows") == "1"
-        made = await rail_gate.run(lambda: read_rail(lambda: queue.broker_session_error(ctx, session, timeout=overview.LIVE_SECONDS), ask, rows_only=whole))
+        made = await rail_gate.run(lambda: read_rail(lambda: queue.broker_session_error(ctx, session, timeout=overview.LIVE_SECONDS), ask, session.kept.alive, rows_only=whole))
         if made is BUSY_GATE:
             if not whole:
                 return Response(status_code=204)
@@ -970,8 +970,8 @@ def run_form(forms, graph_view, settings_block, asked):
     return {**form, "label": selected["label"] if selected else form["profile"], "description": graph.DESCRIPTIONS[form["profile"]], "classifiers": classifiers, "preset": selected["classifier"] if selected else None}
 
 
-def read_rail(session_error, ask, rows_only=False, clock=time.monotonic):
-    """The figures of the left column, read after the page was drawn so that a large source never slows it: {"rows": the sources' rows (`source_rows`, a dot None where the page's stays), or None when the list could not be read, "running": the runs alive (`overview.running_rows`), or None when the runs could not be read}, or `overview.LiveSessionEnded`. The broker's check of the session first (`session_error()`; any other failure of it: nothing is read), then `source.list` and `run.list`, then, unless `rows_only`, `source.status` and `source.size` per source with a plain name (the first `overview.LIVE_SOURCES_MAX`; `rows` holds these alone) with `ask(verb, fields)` (`overview.LIVE_SECONDS` each), while `overview.LIVE_TOTAL_SECONDS` last; a failed read leaves that row without its figure."""
+def read_rail(session_error, ask, kept_alive, rows_only=False, clock=time.monotonic):
+    """The figures of the left column, read after the page was drawn so that a large source never slows it: {"rows": the sources' rows (`source_rows`, a dot None where the page's stays), or None when the list could not be read, "running": the runs alive (`overview.running_rows`), or None when the runs could not be read}, or `overview.LiveSessionEnded`. The runs alive are those kept once `run.list` has answered (`kept_alive()`, `kept.Kept.alive`), as the page draws them: while Docker cannot be asked, a run started in a terminal is missing from the answer and may still be alive. The broker's check of the session first (`session_error()`; any other failure of it: nothing is read), then `source.list` and `run.list`, then, unless `rows_only`, `source.status` and `source.size` per source with a plain name (the first `overview.LIVE_SOURCES_MAX`; `rows` holds these alone) with `ask(verb, fields)` (`overview.LIVE_SECONDS` each), while `overview.LIVE_TOTAL_SECONDS` last; a failed read leaves that row without its figure."""
 
     def ended(answer):
         return answer[0] == "error" and getattr(answer[1], "code", None) in SESSION_ENDING_CODES
@@ -985,7 +985,7 @@ def read_rail(session_error, ask, rows_only=False, clock=time.monotonic):
         if ended(answers[key]):
             return overview.LiveSessionEnded(answers[key][1])
     blocks = pages.build(answers, {"list": overview.sources_block, "runs": pages.runs_block})
-    alive = [row for row in blocks["runs"]["rows"] if row["alive"]] if blocks["runs"]["ok"] else None
+    alive = kept_alive() if blocks["runs"]["ok"] else None
     rows = source_rows(blocks["list"], None if alive is None else {run["source"] for run in alive}) if blocks["list"]["ok"] else None
     if rows and not rows_only:
         rows = [row for row in rows if row["key"]][:overview.LIVE_SOURCES_MAX]

@@ -17,6 +17,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Web UI: the steps in the Overview's **Pipeline** column are shorter, so that more of them fit on a line. Run `python sdp.py webui rebuild` to pick it up.
 - `lingua` and `ml` print the share of skipped rows with one decimal: a share under 0.5% was printed as 0%.
 
+### Fixed
+
+- Web UI: while Docker cannot be asked, a run started in a terminal stays in the Management window's left column, in the list and in the number beside **Runs**; it was taken out as soon as the page had loaded. Run `python sdp.py webui rebuild` to pick it up.
+
 ## [3.3.0]
 
 ### Added

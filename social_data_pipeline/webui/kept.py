@@ -82,7 +82,7 @@ class Kept:
             return entry, failed
 
     def alive(self):
-        """The row (`pages.run_row`) of each run alive in the last answer of `run.list`."""
+        """The row (`pages.run_row`) of each run alive in the last answer of `run.list`, with the runs of the answers before it that may still be alive when Docker could not be asked."""
         with self._lock:
             return list(self._alive.values())
 
@@ -108,9 +108,9 @@ class Kept:
                 gone = {row["source"] for run, row in self._alive.items() if run not in alive}
                 self._alive = alive
             else:
-                # The runs started in a terminal are not listed: one that is missing may still be alive.
-                gone = set()
-                self._alive = {**self._alive, **alive}
+                # The runs started in a terminal are not listed: one that is missing may still be alive; one that is listed is what its row says.
+                gone, listed = set(), {row["id"] for row in runs["rows"]}
+                self._alive = {**{run: row for run, row in self._alive.items() if run not in listed}, **alive}
             if gone:
                 self._changes += 1
             for key, entry in list(self._answers.items()):

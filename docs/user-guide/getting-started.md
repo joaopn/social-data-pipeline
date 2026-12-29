@@ -81,7 +81,7 @@ python sdp.py webui start
 
 Agents submit heavy queries over the scheduler's MCP endpoint. Approve or reject each one in **Queue → Pending**. An approved query runs with the database's admin login: read each statement before you approve it.
 
-![The Queue window's Pending tab: three queries with Approve, Reject, SQL and EXPLAIN, one from the chat's assistant with its SQL open, and the auto-accept panel](../assets/webui/queue.png)
+![The Queue window with a query of the chat's assistant opened: its target, output file and description, the whole SQL statement, and Approve, Reject and EXPLAIN](../assets/webui/queue.png)
 
 ## Ask the chat
 

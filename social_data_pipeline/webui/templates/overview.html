@@ -1,6 +1,5 @@
-{#- The Overview: the head with the sources' size on disk, one line of the services, the notices of one line each (each hidden in this browser by its ✕ until its text changes), the runs alive while there are any (`_overview_running.html`) and the sources as a table (the cells: `_overview_row.html`), drawn by size and sorted in the browser by a click on a column's title (app.js, by the `data-sort` of each cell), the widths of its columns changed by dragging the line on a column's right edge. A row's refresh button asks `/overview/source` for that row alone. The page shows what its five reads say, and of each source what is already kept (`overview.kept_rows`); the queue's notice, the GPU workers' states and the runs alive come from `/overview/live` once the page has loaded (`_overview_live.html`), and while the sources' figures are read in the background the head's stamp asks for them (`_overview_stamp.html`). -#}
+{#- The Overview: the head with the sources' size on disk, one line of the services, the notices of one line each (each hidden in this browser by its ✕ until its text changes), the runs alive while there are any (`_overview_running.html`) and the sources as a table (the cells: `_overview_row.html`), drawn by size and sorted in the browser by a click on a column's title (app.js, by the `data-sort` of each cell), the widths of its columns changed by dragging the line on a title's right edge. A row's refresh button asks `/overview/source` for that row alone. The page shows what its five reads say, and of each source what is already kept (`overview.kept_rows`); the queue's notice, the GPU workers' states and the runs alive come from `/overview/live` once the page has loaded (`_overview_live.html`), and while the sources' figures are read in the background the head's stamp asks for them (`_overview_stamp.html`). -#}
 {% extends "frame.html" %}
-{% import "_forms.html" as forms with context %}
 {% import "_overview_row.html" as ov %}
 {% block shell %}
 {%- set databases = blocks["db.status"] %}
@@ -70,7 +69,7 @@
   <p class="muted">No source is configured. Add one with <a href="/add-source">Add source</a>, or in a terminal with <code>python sdp.py source add &lt;name&gt;</code>.</p>
   {%- else %}
   <table class="tbl ovt">
-    <thead><tr>{{ ov.title("name", "Source", "src") }}{{ ov.title("size", "On disk", "disk", sorted=true) }}{{ ov.title("run", "Last run", "last") }}{{ ov.title("problems", "Problems", "prob") }}<th scope="col" class="act"></th>{{ ov.title("left", "Pipeline", "steps-col", grip=false) }}</tr></thead>
+    <thead><tr>{{ ov.title("name", "Source", "src") }}{{ ov.title("size", "On disk", "disk", sorted=true) }}{{ ov.title("run", "Last run", "last") }}{{ ov.title("problems", "Problems", "prob") }}{{ ov.title("left", "Pipeline", "steps-col", grip=false) }}</tr></thead>
     <tbody>
       {%- for r in rows %}
       <tr>
@@ -81,17 +80,6 @@
         <td>{{ ov.disk(r) }}</td>
         <td>{{ ov.last(r) }}</td>
         <td>{{ ov.problems(r) }}</td>
-        <td class="act">
-          {%- if r.href %}
-          <details class="menu"><summary class="btn ghost sm icon" title="More for {{ r.name }}" aria-label="More for {{ r.name }}">⋯</summary><div class="pop">
-            <a href="{{ r.href }}">Open</a>
-            <form method="post" action="{{ r.href }}/reconfigure">{{ forms.token() }}<button type="submit">Reconfigure…</button></form>
-            <a href="/indexes?source={{ r.name | urlencode }}">Create indexes…</a>
-            <hr>
-            <form method="post" action="/pending">{{ forms.token() }}<input type="hidden" name="action" value="source.remove"><input type="hidden" name="name" value="{{ r.name }}"><button type="submit" class="danger">Remove the source…</button></form>
-          </div></details>
-          {%- endif %}
-        </td>
         <td>{{ ov.steps(r) }}</td>
       </tr>
       {%- endfor %}

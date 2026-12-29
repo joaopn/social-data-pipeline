@@ -960,7 +960,7 @@ document.addEventListener("click", function (event) {
   applyKept();
 })();
 
-// The widths of the Overview's table of sources (`table.ovt`): the handle on a column's right edge (`.col-grip`, in the column's title and as high as the table: its height is kept in the property --ovt-height, since the rows' height changes with what is drawn) is dragged with a mouse, a pen or a finger (pointer capture on the handle, the width drawn live) and Pipeline, which has none, takes the difference; a double-click gives the column its default width again. A column keeps at least 60 px (Source 120), Pipeline 160. The widths are kept per browser (localStorage `sdp.overviewWidths`, a JSON object of a column's `data-sort-by` to its whole pixels; anything else in it is ignored) and drawn on load and when the window's size changes, in a window too narrow for them less wide than kept, so that Pipeline keeps its minimum; what is kept is not rewritten then.
+// The widths of the Overview's table of sources (`table.ovt`): the handle on the right edge of a column's title (`.col-grip`) is dragged with a mouse, a pen or a finger (pointer capture on the handle, the width drawn live) and Pipeline, which has none, takes the difference; a double-click gives the column its default width again. A column keeps at least 60 px (Source 120), Pipeline 160. The widths are kept per browser (localStorage `sdp.overviewWidths`, a JSON object of a column's `data-sort-by` to its whole pixels; anything else in it is ignored) and drawn on load and when the window's size changes, in a window too narrow for them less wide than kept, so that Pipeline keeps its minimum; what is kept is not rewritten then.
 (function () {
   var table = document.querySelector("table.ovt");
   if (!table) {
@@ -969,7 +969,6 @@ document.addEventListener("click", function (event) {
   var KEY = "sdp.overviewWidths";
   var PIPELINE = 160;
   var pipeline = table.querySelector("th.steps-col");
-  var menu = table.querySelector("th.act");
   var columns = Array.from(table.querySelectorAll(".col-grip")).map(function (grip) {
     var title = grip.closest("th");
     var name = title.querySelector("[data-sort-by]").getAttribute("data-sort-by");
@@ -995,8 +994,8 @@ document.addEventListener("click", function (event) {
   var kept = read();
 
   function draw() {
-    // How far the widths are over the room beside the menu's column and Pipeline's minimum, and how much of it the kept ones can give.
-    var over = menu.offsetWidth + PIPELINE - table.parentNode.clientWidth;
+    // How far the widths are over the room beside Pipeline's minimum, and how much of it the kept ones can give.
+    var over = PIPELINE - table.parentNode.clientWidth;
     var spare = 0;
     columns.forEach(function (column) {
       over += kept[column.name] || column.standard;
@@ -1054,9 +1053,6 @@ document.addEventListener("click", function (event) {
     });
   });
 
-  new ResizeObserver(function () {
-    table.style.setProperty("--ovt-height", table.offsetHeight + "px");
-  }).observe(table);
   window.addEventListener("resize", draw);
   draw();
 })();

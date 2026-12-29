@@ -1048,7 +1048,7 @@ def test_the_stop_button_is_never_inside_the_send_form(client, scripted):
     parsed = nesting(page)
     assert "Stop the turn" in page and "form" not in parsed.above["chat-controls"]
     assert page.count("<form") == page.count("</form>")
-    sends = [match.start() for match in re.finditer(r'<form class="send"', page)]
+    sends = [match.start() for match in re.finditer(r'<form class="send box"', page)]
     stops = [match.start() for match in re.finditer(r'<form class="stop"', page)]
     assert len(sends) == 1 and len(stops) == 1 and page.index("</form>", sends[0]) < stops[0]
 

@@ -1,4 +1,4 @@
-"""The Chat window's data in reach (`GET /chat/reach`, `webui.reach`) and the model of a chat (the header's picker, the new-chat form's default, `hello`'s allow-list), through the whole application with the stand-in broker and the scripted stand-in of the runner (`webui_helpers.ScriptedRunner`).
+"""The Chat window's data in reach (`GET /chat/reach`, `webui.reach`) and the model of a chat (the answer box's picker, the new-chat form's default, `hello`'s allow-list), through the whole application with the stand-in broker and the scripted stand-in of the runner (`webui_helpers.ScriptedRunner`).
 
 The contracts pinned here, each test naming the bug class it catches: a database is listed with sources only when the chat attaches it, it runs and its read-only MCP server runs, each condition alone excludes it with its line; a source only under a database that holds data loaded from it; every failure confined to the block; the broker asked before anything else; the picker's model sent to the runner exactly; `hello`'s new fields checked with bounds.
 """
@@ -333,8 +333,8 @@ def test_the_picker_shows_the_allow_list_with_the_chats_model_chosen(client, scr
     scripted.answers["hello"] = HELLO
     scripted.chats = [{**scripted.chats[0], "model": "haiku"}]
     page = client.get(f"/chat/{CHAT_ID}").text
-    picker = re.search(r'<select id="chat-model" name="model" form="chat-send"[^>]*>(.*?)</select>', page, re.DOTALL)
-    assert picker and 'id="chat-send"' in page
+    picker = re.search(r'<select class="mdl" id="chat-model" name="model"[^>]*>(.*?)</select>', page.split('id="chat-send"')[1].split("</form>")[0], re.DOTALL)
+    assert picker
     assert re.findall(r'<option value="([^"]*)"( selected)?>', picker.group(1)) == [("", ""), ("opus", ""), ("sonnet", ""), ("haiku", " selected")]
 
 
@@ -378,8 +378,8 @@ def test_the_new_chat_form_carries_the_offered_models_for_app_js(client, scripte
 def test_an_openai_compatible_back_end_shows_its_one_model_not_choosable(client, scripted):
     scripted.answers["hello"] = {**HELLO, "backend": "openai-compatible", "models": ["vendor/m-1"], "model_default": "vendor/m-1"}
     page = client.get(f"/chat/{CHAT_ID}").text
-    aside = page.split('<aside class="rightp"')[1].split("</aside>")[0]
-    assert 'id="chat-model"' not in page and 'name="model"' not in page and "<dt>Model</dt><dd>vendor/m-1</dd>" in aside
+    box = page.split('id="chat-send"')[1].split("</form>")[0]
+    assert 'id="chat-model"' not in page and 'name="model"' not in page and re.search(r'<span class="mdl"[^>]*>vendor/m-1</span>', box) and page.count("vendor/m-1") == 1
 
 
 HOSTILE_HELLOS = [

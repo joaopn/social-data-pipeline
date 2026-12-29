@@ -50,6 +50,10 @@
 .cw .chat details.tool.result { margin-left: 22px; max-width: 738px; }
 .cw .chat details.tool.bad { border-color: var(--crit); }
 .cw .chat details.tool.bad .nm { color: var(--serious); }
+/* neighbouring tool calls and results folded into one line ("4 steps") by app.js, which opens to their rows */
+.cw .chat details.tool.fold > summary::after { content: "▸"; margin-left: auto; color: var(--muted); }
+.cw .chat details.tool.fold[open] > summary::after { content: "▾"; }
+.cw .chat details.tool.fold > details.tool { margin-top: 8px; }
 .cw .chat .plot { margin: 4px 0; }
 .cw .chat .plot .chat-image { display: block; margin-top: 4px; }
 .cw .chat .chat-end, .cw .chat .chat-note, .cw .chat .chat-unknown { margin: 2px 0 6px; }
@@ -59,13 +63,20 @@
 /* the notice of Claude Code above the answer box (_claude_code_install.html, asked by .cc-slot): nothing while the slot is empty */
 .cw .cc-slot:empty { display: none; }
 .cw .mid .composer { margin-top: auto; padding: 4px max(16px, calc((100% - 820px) / 2)) 20px; flex: none; flex-wrap: wrap; border-top: 0; background: none; }
-.cw .composer .send { display: flex; gap: 8px; align-items: flex-end; flex: 1 1 420px; min-width: 0; }
-.cw .composer .send button { height: 32px; }
-.cw .composer > button { height: 32px; }
+/* the answer box (.box: the send form, or a disabled one with no chat open): one rounded box, the text without a border of its own, under it the chat's model (`_chat_model.html`: the picker, or the one model's name) and Send at the right end */
+.cw .composer .box { flex: 1 1 420px; min-width: 0; padding: 8px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--page); }
+.cw .composer .box:focus-within { border-color: var(--accent); }
+.cw .composer .box textarea { display: block; height: auto; min-height: 44px; padding: 2px 4px 6px; border: 0; outline: 0; background: none; }
+.cw .composer .box .row { justify-content: flex-end; }
+.cw .composer .box button { flex: none; }
+.cw .composer .mdl { min-width: 0; font-size: 12px; color: var(--ink-2); overflow-wrap: anywhere; }
+.cw .composer select.mdl { padding: 3px 22px 3px 6px; border-color: transparent; background: none; text-align-last: right; }
+.cw .composer select.mdl:hover { border-color: var(--line-2); }
+.cw .composer select.mdl:focus-visible { border-color: var(--accent); }
 .cw #chat-controls:empty { display: none; }
 .cw #chat-controls .stop { display: flex; align-items: center; gap: 8px; height: 40px; }
 
-/* right: "This chat" (its title, backend, model picker, turn totals and Export, the sandbox's line, files, queries, delete). Each side column is hidden by its button, and the handle over the conversation's top corner on its side shows it again (theme.js and app.js set data-chat-panel and data-chat-left on the root); the grid then drops the column */
+/* right: "This chat" (its title, backend, turn totals and Export, the sandbox's line, files, queries, delete). Each side column is hidden by its button, and the handle over the conversation's top corner on its side shows it again (theme.js and app.js set data-chat-panel and data-chat-left on the root); the grid then drops the column */
 .cw { position: relative; }
 :root[data-chat-panel="closed"] .cw { grid-template-columns: var(--chat-left-w, 236px) minmax(0, 1fr); }
 :root[data-chat-left="closed"] .cw { grid-template-columns: minmax(0, 1fr) var(--chat-right-w, 330px); }
@@ -101,10 +112,6 @@
 .cw .rightp .chat-title-form:focus-within .title-save, .cw .rightp .chat-title-form.changed .title-save { display: inline-flex; }
 .cw .rightp .chat-title[aria-invalid="true"] { border-color: var(--crit); }
 .cw .rightp .title-line { margin: 4px 0 0; color: var(--crit); }
-/* the model picker (`_chat_model.html`), the Model row of the backend's lines */
-.cw .rightp .chat-model { align-items: center; }
-.cw .rightp .chat-model dt label { display: inline; font-size: inherit; color: inherit; }
-.cw .rightp .model-pick select { padding: 2px 24px 2px 7px; font-size: 12px; max-width: 100%; }
 .cw .rightp details.sandbox > summary { list-style: none; font-size: 12.5px; color: var(--ink); }
 .cw .rightp details.sandbox > summary::-webkit-details-marker { display: none; }
 .cw .rightp details.sandbox > summary::after { content: "▸"; color: var(--muted); margin-left: 4px; }

@@ -210,21 +210,25 @@ def test_the_right_column_is_this_chat_with_its_controls(client, scripted):
     assert "/totals" not in page and "<dt>Backend</dt>" not in page
 
 
-def test_the_right_column_names_the_chats_model_once_as_the_picker_or_as_text(client, scripted):
-    """Bug class: a second field named `model` in the send form (the guard refuses a repeated name, so every question would be refused), a repeated id, the model shown twice (as text beside the picker), or the picker choosing another model than the chat's."""
+def test_the_answer_box_names_the_chats_model_once_as_the_picker_or_as_text(client, scripted):
+    """Bug class: a second field named `model` in the send form (the guard refuses a repeated name, so every question would be refused), a repeated id, the model shown twice (as text beside the picker, or in the right column too), the picker choosing another model than the chat's, or a model shown when the sandbox did not answer."""
     scripted.answers["hello"] = {**HELLO, "models": ["opus", "sonnet", "haiku"], "model_default": None}
     scripted.chats[0]["model"] = "sonnet"
     page = client.get(f"/chat/{CHAT_ID}").text
     aside = re.search(r'<aside class="rightp" id="chat-panel"[^>]*>(.*?)</aside>', page, re.DOTALL).group(1)
-    lines = re.search(r'<dl class="kv chat-model">(.*?)</dl>', aside, re.DOTALL).group(1)
-    assert lines.count("<dt") == 2 and '<dt><label for="chat-model">Model</label></dt><dd class="model-pick">' in lines and "<dd>sonnet</dd>" not in aside
-    assert page.count('id="chat-model"') == 1 and page.count('form="chat-send"') == 1
-    assert re.search(r'<option value="sonnet" selected>sonnet</option>', aside)
+    box = page.split('<div class="composer">')[1].split("</form>")[0]
+    assert "<dt>Backend</dt><dd>Claude Code</dd>" in aside and "Model</" not in aside and "sonnet" not in aside
+    assert page.count('id="chat-model"') == 1 and page.count('class="mdl"') == 1 and 'form="chat-send"' not in page
+    assert '<option value="sonnet" selected>sonnet</option>' in box
     scripted.chats[0]["model"] = None
     assert '<option value="" selected>backend default</option>' in client.get(f"/chat/{CHAT_ID}").text
     scripted.answers["hello"] = {**HELLO, "backend": "openai-compatible", "models": ["vendor/m-1"], "model_default": "vendor/m-1"}
     page = client.get(f"/chat/{CHAT_ID}").text
-    assert "<dt>Backend</dt><dd>OpenAI-compatible</dd>" in page and "<dt>Model</dt><dd>vendor/m-1</dd>" in page and 'id="chat-model"' not in page
+    box = page.split('<div class="composer">')[1].split("</form>")[0]
+    assert "<dt>Backend</dt><dd>OpenAI-compatible</dd>" in page and page.count("vendor/m-1") == 1 and ">vendor/m-1</span>" in box and 'id="chat-model"' not in page
+    scripted.answers["hello"] = refuse("internal")
+    assert 'class="mdl"' not in client.get(f"/chat/{CHAT_ID}").text
+    assert 'class="mdl"' not in client.get("/chat").text
 
 
 # ── the layout without a conversation header (PLAN_CHAT_LAYOUT) ──
@@ -391,13 +395,13 @@ def test_a_form_with_another_field_is_refused_and_sends_nothing(client, scripted
     assert answer.status_code == 400 and renames(scripted) == []
 
 
-def test_the_picker_is_in_this_chat_and_the_one_model_field_of_the_send_form(client, scripted):
-    """Bug class: the picker left outside the right column, a second field that posts `model` with the question (the guard refuses a repeated name), or the picker cut from the send form."""
+def test_the_picker_is_in_the_answer_box_and_the_one_model_field_of_the_send_form(client, scripted):
+    """Bug class: the picker drawn outside the answer box, a second field that posts `model` with the question (the guard refuses a repeated name), or the picker outside the send form (the question would go without its model)."""
     scripted.answers["hello"] = {**HELLO, "models": ["opus", "sonnet", "haiku"], "model_default": None}
     page = client.get(f"/chat/{CHAT_ID}").text
     found = elements(page)
     picker = [chain for element, chain in found if element[1].get("id") == "chat-model"]
-    assert len(picker) == 1 and inside(picker[0], "aside", "rightp")
+    assert len(picker) == 1 and inside(picker[0], "div", "composer")
     sent = [element for element, chain in found if element[1].get("name") == "model" and (element[1].get("form") == "chat-send" or any(outer[0] == "form" and outer[1].get("id") == "chat-send" for outer in chain))]
     assert len(sent) == 1 and sent[0][0] == "select"
 

@@ -15,6 +15,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Web UI: a chat's model is chosen in the answer box, beside **Send**, instead of in **This chat**. Run `python sdp.py webui rebuild` to pick it up.
+- Web UI: neighbouring tool calls and results of a chat are folded into one line ("4 steps") that opens to them and says when a result is an error. Run `python sdp.py webui rebuild` to pick it up.
 - Web UI: the Overview opens at once from the figures last read, however slow the disks are. The figures of the sources are read in the background, one source after the other and without a limit on their number, while the page's head says how far it is and the rows fill in; **Refresh from disk** reads them all again, and figures older than a day are read again by themselves. The left column of the other Management pages is filled the same way. Run `python sdp.py webui rebuild` to pick it up.
 - Web UI: an action marks only the figures it changes: one on a source, or a save of one of its configuration files, those of that source; starting and stopping services and the MCP servers', scheduler's, workers', chat's and session's actions no source's. A source's **↻** has up to 75 seconds for each figure instead of 30. Run `python sdp.py webui rebuild` to pick it up.
 - Web UI: a run's page opens at the end of its log (the last 64 KiB, with **Show from the start** for the rest) and stays at the bottom as output arrives, until you scroll up. Run `python sdp.py webui rebuild` to pick it up.

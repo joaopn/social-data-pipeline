@@ -8,6 +8,70 @@ document.addEventListener("htmx:configRequest", function (event) {
   }
 });
 
+// Neighbouring tool calls and results of the Chat window's conversation (the rows details.tool that are children of .cw .chat, with nothing else between them) are folded into one closed line, details.tool.fold: "4 steps" (its tool calls; results are not counted), with the red dot and "1 error" when a result in it is one. It opens to the rows as they are. Rows that a later part of the events brings beside a fold (htmx puts them where #chat-next was, right after it) join it, and it stays open or closed as the user left it. Results without a call (a view that starts between them) stay as they are. This runs before the scroller's own listeners below, so that the view is kept at the bottom of what is folded.
+(function () {
+  function line(fold) {
+    var steps = fold.querySelectorAll(".call").length;
+    var errors = fold.querySelectorAll(".result.bad").length;
+    var summary = fold.firstElementChild;
+    summary.querySelector(".nm").textContent = steps === 1 ? "1 step" : steps + " steps";
+    summary.querySelector(".dot").hidden = errors === 0;
+    summary.querySelector(".errors").textContent = errors === 0 ? "" : errors === 1 ? "1 error" : errors + " errors";
+  }
+
+  function newFold(call) {
+    var fold = document.createElement("details");
+    fold.className = "tool fold";
+    var summary = document.createElement("summary");
+    ["gl", "nm", "dot bad", "errors"].forEach(function (name) {
+      var part = document.createElement("span");
+      part.className = name;
+      summary.appendChild(part);
+    });
+    var glyph = summary.querySelector(".gl");
+    glyph.setAttribute("aria-hidden", "true");
+    glyph.textContent = call.querySelector(".gl").textContent;
+    fold.appendChild(summary);
+    return fold;
+  }
+
+  // `run`: neighbours, all of them details.tool; a fold among them is the first.
+  function foldRun(run) {
+    var fold = run.length && run[0].matches(".fold") ? run.shift() : null;
+    var call = run.find(function (row) {
+      return row.matches(".call");
+    });
+    if (!run.length || (!fold && !call)) {
+      return;
+    }
+    if (!fold) {
+      fold = newFold(call);
+      run[0].before(fold);
+    }
+    run.forEach(function (row) {
+      fold.appendChild(row);
+    });
+    line(fold);
+  }
+
+  function foldAll() {
+    var chat = document.querySelector(".cw .chat");
+    var run = [];
+    Array.from(chat ? chat.children : []).forEach(function (part) {
+      if (part.matches("details.tool")) {
+        run.push(part);
+      } else {
+        foldRun(run);
+        run = [];
+      }
+    });
+    foldRun(run);
+  }
+
+  foldAll();
+  document.addEventListener("htmx:afterSwap", foldAll);
+})();
+
 // The Chat window's scroller (.cw .convo: the conversation and, after it, the answer box) opens scrolled to its bottom, so the newest event and the answer box are in view, and follows new events (an htmx swap inside it, an image that loads) only while the view is at the bottom (within 40 px), so that scrolling up to read is not interrupted. Nothing is focused.
 (function () {
   var NEAR = 40;

@@ -6,11 +6,12 @@ It is not collected by pytest (no test can run the page's script). In headless C
 - the settings box: the gear opens it (`aria-expanded`, the focus inside), Escape closes it and gives the focus back to the gear, a click outside closes it; the theme is dark by default, light once chosen and after a reload, and follows the browser's scheme when "Follow the browser" is chosen; the default model is kept in `sdp.defaultModel`;
 - every page (the Overview, a source page, Queue, Chat, a chat, a confirm page and the login) in both themes: no Content-Security-Policy violation, no console error, no failed request of the page's own origin; a screenshot of each when a folder is given;
 - the conversation's scroller: only `.convo` scrolls, it opens at its bottom with the answer box (which follows the conversation) in view, and a view scrolled up stays where it is;
-- the answer box: a box of blanks and Enter sends nothing, Shift+Enter makes a new line, an Enter while an input method composes (`isComposing`, and `keyCode` 229) does nothing, Enter sends the question, and the turn totals of the right column are asked again once the turn has ended;
+- the answer box: a box of blanks and Enter sends nothing, Shift+Enter makes a new line, an Enter while an input method composes (`isComposing`, and `keyCode` 229) does nothing, Enter sends the question, and the turn totals of the right column are asked again once the turn has ended; the model picker, when the back end offers a choice, is in the box and posts the model once;
+- the folded steps: made-up tool calls and results, swapped in by htmx as a part of the events is, are one closed line with their count, which opens to the rows; a later part joins it, an opened one stays open, and an error in it is said in words;
 - a generated title: after a new chat's first question, the chat list's label and the title's field change to the generated title without a reload, the conversation shows nothing of it (no "not understood" line) and the turn totals' Cost says it includes the title; while the field has the focus, or holds an edit, it is left as it is (the list still changes), and a reload shows the generated title in the field;
 - the chat's title (the first line of the right column, a field of its own form): idle it has no box and no Save button, focused it shows Save; Enter saves it (one POST to `/title`, none to `/send`) and after the reload the field and the open chat's entry in the left list show it; Escape puts the saved title back, takes the focus away and hides Save again; a title of blanks is refused with the sentence under the field and what was typed kept; an empty field is stopped by the browser (nothing posted); screenshots of the column idle, focused and refused when a folder is given;
 - the data in reach: once read, a reload of the page draws it from this browser and sends no request for it; a click on its refresh icon sends one;
-- the right column: the model picker is in it; Hide gives the conversation its width (two grid columns), the handle covers no part of the conversation or the answer box, the state survives a reload (and a click elsewhere on the page does not show it again), the handle shows it again; the sandbox's facts stay open after a reload once opened;
+- the right column: Hide gives the conversation its width (two grid columns), the handle covers no part of the conversation or the answer box, the state survives a reload (and a click elsewhere on the page does not show it again), the handle shows it again; the sandbox's facts stay open after a reload once opened;
 - the side columns' edges: a mouse drag of the left edge by +80 px and of the right one by -80 px widens each by about that, kept after a reload; a double-click gives the default width back; a drag past the maximum stops at it; a drag that would leave the conversation under 400 px stops there; the arrow keys change a focused edge's width by 16 px;
 - the left column: Hide gives the conversation its width, the handle "Chats" covers no part of the conversation and shows it again, the state survives a reload; both columns hidden at once leave one grid column; at 1000 px wide no edge, no left Hide button and no left handle is shown and the left column is drawn although hidden above.
 
@@ -35,6 +36,12 @@ COMPOSING = """(mode) => {
   if (mode === '229') { Object.defineProperty(event, 'keyCode', {get: () => 229}); }
   box.dispatchEvent(event);
   return event.defaultPrevented;
+}"""
+PART = """([kinds, more]) => {
+  const rows = kinds.map(function (kind) {
+    return kind === 'text' ? '<div class="msg bot prose"><p>made up</p></div>' : '<details class="tool ' + kind + '"><summary><span class="gl" aria-hidden="true">▣</span><span class="nm">made up</span></summary><pre class="chat-code">made up</pre></details>';
+  });
+  window.htmx.swap('#chat-next', rows.join('') + (more ? '<div id="chat-next"></div>' : ''), {swapStyle: 'outerHTML', swapDelay: 0, settleDelay: 20});
 }"""
 RIGHT_HANDLE = ".panel-handle[data-chat-panel]"
 LEFT_HANDLE = ".panel-handle[data-chat-left]"
@@ -177,7 +184,7 @@ def main():
         expect(page.evaluate("window.__sdpMark") == "not reloaded", "nothing was sent while composing")
         totals_before = page.inner_text("#chat-totals")
         picker = page.locator("#chat-model")
-        expect(picker.count() == page.locator("aside.rightp #chat-model").count(), "the model picker is in This chat")
+        expect(picker.count() == page.locator("form#chat-send #chat-model").count() and page.locator("aside.rightp select").count() == 0, "the model picker is in the answer box")
         if picker.count():
             picker.select_option("haiku")
         with page.expect_navigation(), page.expect_request(lambda request: request.method == "POST" and request.url.endswith("/send")) as sent:
@@ -185,7 +192,7 @@ def main():
         fields = urllib.parse.parse_qs(sent.value.post_data or "", keep_blank_values=True)
         expect(fields.get("text") == ["first line\nsecond line"] or fields.get("text") == ["first line\r\nsecond line"], "the question was sent whole")
         if picker.count():
-            expect(fields.get("model") == ["haiku"], f"the picker of This chat posts the model once ({fields.get('model')})")
+            expect(fields.get("model") == ["haiku"], f"the picker posts the model once ({fields.get('model')})")
         page.wait_for_load_state("networkidle")
         expect(page.evaluate("window.__sdpMark") is None and page.locator(".cw .chat .msg.user").count() == before + 1, "Enter sent the question (the page was posted and shows it)")
         ends = page.locator(".cw .chat .chat-end").count()
@@ -194,6 +201,28 @@ def main():
         expect(page.evaluate("document.querySelector('.cw .convo').scrollTop") == 0, "new events did not move a view scrolled up")
         changed = wait_until("(old) => { const part = document.getElementById('chat-totals'); return part !== null && part.innerText !== old && !part.innerText.includes('Adding up'); }", totals_before)
         expect(changed, f"the turn totals were asked again once the turn ended ({totals_before!r} -> {page.inner_text('#chat-totals')!r})")
+        violations()
+
+        # ── the folded steps ──
+        def part(*rows, more=True):
+            """Swap made-up rows in as a part of the events is: in the place of #chat-next, which the next part replaces."""
+            page.evaluate(PART, [list(rows), more])
+
+        folds = page.locator(".cw .chat > details.fold")
+        last, line, rows = folds.last, folds.last.locator("> summary"), folds.last.locator("details.tool")
+        page.evaluate("() => { const next = document.createElement('div'); next.id = 'chat-next'; document.querySelector('.cw .chat').append(next); }")
+        part("call")
+        expect("1 step" in line.inner_text(), "one tool call is one closed line: 1 step")
+        expect(last.get_attribute("open") is None and rows.count() == 1 and rows.first.is_hidden(), "it is closed over its row")
+        line.click()
+        expect(rows.first.is_visible() and rows.first.get_attribute("open") is None, "a click opens it to the row, itself still closed")
+        total = folds.count()
+        part("result", "call", "result bad")
+        expect(folds.count() == total and rows.count() == 4 and page.locator(".cw .chat > details.call, .cw .chat > details.result").count() == 0, "a later part joins it")
+        expect(last.get_attribute("open") is not None, "opened, it stays open")
+        expect("2 steps" in line.inner_text() and "1 error" in line.inner_text() and line.locator(".dot.bad").is_visible(), "it counts the calls and says the error")
+        part("text", "call", more=False)
+        expect(folds.count() == total + 1 and "1 step" in line.inner_text(), "a call after a text starts another line")
         violations()
 
         # ── a generated title ──

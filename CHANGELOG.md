@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Web UI: the chat builds a document: each question that leads to a figure or a finding becomes an entry with the question, its figures and a few bullets, updated by later questions and rewritten as a report when asked. A figure's queries are kept with it, and the last 20 versions can be restored together with their figures. In a chat from before, ask for the document to have it built. Run `python sdp.py chat rebuild` and `python sdp.py webui rebuild` to pick it up.
 - Web UI: the Management window's left column lists the runs alive above the sources, each with its step, its source and where it runs (a GPU worker or this machine), and a click opens its log. The list is read when a page loads. Run `python sdp.py webui rebuild` to pick it up.
 - Web UI: the widths of the Overview's columns can be changed by dragging the line at the right edge of a column's title, and are kept in the browser; a double-click gives a column its default width again. Run `python sdp.py webui rebuild` to pick it up.
 - Web UI: each notice of the Overview has a ✕ that hides it in this browser until its text changes. Run `python sdp.py webui rebuild` to pick it up.

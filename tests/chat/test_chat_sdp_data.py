@@ -1,6 +1,7 @@
 """`sdp_data`, the module the assistant's scripts query with: against a stand-in MCP server behind the real gateway (SSE for postgres, streamable HTTP for starrocks and mongo), as in the sandbox. The calls through the gateway are skipped when the `mcp` package is not installed, `as_frame` when pandas is not."""
 
 import importlib.util
+import json
 import shutil
 import socket
 import subprocess
@@ -26,6 +27,12 @@ def starrocks_result(columns, rows):
 
 def text_result(text, error=False):
     return {"content": [{"type": "text", "text": text}], **({"isError": True} if error else {})}
+
+
+@pytest.fixture(autouse=True)
+def unrecorded(monkeypatch):
+    """Under `python -m pytest` the running script is pytest's own `__main__.py`: nothing is recorded beside it."""
+    monkeypatch.setattr(sdp_data, "_SCRIPT", None, raising=False)
 
 
 @pytest.fixture
@@ -59,6 +66,49 @@ def test_the_table_is_the_runners_and_the_module_stands_alone(tmp_path):
     shutil.copy(sdp_data.__file__, tmp_path / "sdp_data.py")
     done = subprocess.run([sys.executable, "-I", "-c", "import sys; sys.path.insert(0, sys.argv[1]); import sdp_data; print(sdp_data.read_query.__name__)", str(tmp_path)], capture_output=True, text=True, timeout=60)
     assert done.returncode == 0 and done.stdout.strip() == "read_query", done.stderr
+
+
+def test_a_scripts_queries_are_recorded_beside_it_and_replaced_by_its_next_run(tmp_path):
+    """Bug class: a figure shown with the queries of an earlier run, a failed query recorded as one of its own, a record that grows without a bound or lands in the folder the script changed to, or a piped script's queries put under some other name."""
+    shutil.copy(sdp_data.__file__, tmp_path / "sdp_data.py")
+    (tmp_path / "elsewhere").mkdir()
+    # The call to the server is replaced: it answers two rows, or a refusal for a query that says so.
+    script = """
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+import sdp_data
+os.chdir(sys.argv[2])
+os.environ.update(SDP_CHAT_GATEWAY="127.0.0.1", SDP_CHAT_DATABASES="starrocks,mongo")
+for server, query in json.loads(sys.argv[3]):
+    query = "x" * 300_000 if query == "large" else query
+    good = {"content": [{"type": "text", "text": "[{}, {}]"}], "structuredContent": {"success": True, "column_names": ["n"], "rows": [[1], [2]]}}
+    sdp_data._run = lambda make: {"isError": True} if query == "bad" else good
+    try:
+        sdp_data.read_query(server, query)
+    except sdp_data.QueryError:
+        pass
+"""
+    (tmp_path / "volume.py").write_text(script)
+    record = tmp_path / "volume.query.json"
+
+    def run(queries, piped=False):
+        done = subprocess.run([sys.executable, "-I", "-" if piped else "volume.py", str(tmp_path), "elsewhere", json.dumps(queries)], cwd=tmp_path, input=script if piped else None, capture_output=True, text=True, timeout=60)
+        assert done.returncode == 0, done.stderr
+        return done.stderr
+
+    run([["starrocks", f"SELECT {i}"] for i in range(25)])
+    first = json.loads(record.read_text())
+    assert [entry["query"] for entry in first["queries"]] == [f"SELECT {i}" for i in range(20)] and first["more"] == 5
+    find = {"collection": "c", "filter": {"a": "\u00e9"}}
+    run([["mongo", find], ["starrocks", "bad"], ["starrocks", "large"]])
+    second = json.loads(record.read_text())
+    assert [(entry["server"], entry["query"], entry["rows"]) for entry in second["queries"]] == [("mongo", find, 2)] and second["more"] == 1
+    assert set(second["queries"][0]) == {"server", "query", "seconds", "rows", "at"}
+    record.unlink()
+    run([["starrocks", "SELECT 1"]], piped=True)
+    assert sorted(path.name for path in tmp_path.iterdir() if path.name != "__pycache__") == ["elsewhere", "sdp_data.py", "volume.py"] and list((tmp_path / "elsewhere").iterdir()) == []
+    record.mkdir()
+    assert run([["starrocks", "SELECT 1"]]).startswith("sdp_data: the query was not recorded in volume.query.json")
 
 
 @needs_mcp

@@ -21,7 +21,7 @@ from social_data_pipeline.chat import claude, runner
 
 SAY = ["out", {"type": "assistant", "message": {"content": [{"type": "text", "text": "hello there"}]}}]
 SLEEP = ["sleep", 30]
-CHAT_OPS = [("chat.send", {"text": "hi"}), ("chat.events", {"offset": 0, "limit": 1}), ("chat.stop", {}), ("chat.delete", {}), ("chat.files", {}), ("chat.file", {"name": "a.png", "offset": 0, "limit": 1}), ("chat.rename", {"title": "t"})]
+CHAT_OPS = [("chat.send", {"text": "hi"}), ("chat.events", {"offset": 0, "limit": 1}), ("chat.stop", {}), ("chat.delete", {}), ("chat.files", {}), ("chat.file", {"name": "a.png", "offset": 0, "limit": 1}), ("chat.rename", {"title": "t"}), ("chat.document", {}), ("chat.document_restore", {"version": 1})]
 
 
 def error_of(reply):

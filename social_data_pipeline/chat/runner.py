@@ -2,11 +2,12 @@
 
 - Where: `SDP_CHAT_SOCKET` (default `/run/sdp-chat/runner.sock`), mode 0600; a leftover socket in its place is removed, anything else there refuses the start.
 - How much: at most 8 connections at a time (the rest closed at once); one request and one reply per connection, each a `control.framing` frame; a request of at most 64 KiB within 10 seconds; a reply of at most 1 MiB (else `too_large`). A reply is `{"ok": true, "result": ...}` or `{"ok": false, "error": {"code", "message"}}` with a constant message. An unexpected exception is logged by the name of its kind only and answered `internal`.
-- The chats: one folder per chat in the work folder (`SDP_CHAT_WORK`, default `/work`): `<id>/` with `home/` (the back end's home), `files/` (the assistant's working folder), `events.jsonl` and `meta.json` (`created`, `title`, `title_by`: who set the title, `question` (its first question, also when the field is missing or of another value), `model` (a generated title) or `user` (`chat.rename`), `session`, `turns`, `resume`, `model`: the chat's model, null for the back end's default). A chat may also hold `prompt.json`, its starting prompt (below). A chat id is `c_` and 12 hex digits, checked before it is used for anything. At most 200 chats; at most 2 turns at a time in the sandbox, one per chat. Every file of a chat is opened relative to the folder above it without following a link.
-- The requests (`op`; every listed field is required, a field in brackets may be left out, nothing else is taken): `hello` -> `{"version", "backend", "databases", "queue", "models", "model_default"}` (`queue`: whether the query queue is attached; `models`: the models a chat may be given, the back end's allow-list; `model_default`: the model a chat without one runs on, null when it is the back end's own default); `chat.list` -> `{"chats": [{"id", "title", "created", "running", "model"}]}`, newest first; `chat.new {[model]}` -> `{"chat"}` (refused `prompt_unreadable` when the deployment's starting prompt is there but cannot be read or is not one: no chat is made); `chat.send {chat, text, [model]}` -> `{"offset"}` (the index of its `user` event; refused `busy`, `too_many`, `over_cap`, `chat_full`); a `model` is one of `models`, or null for the back end's default (anything else is refused `model_not_allowed`): the chat keeps it, and this turn and the next ones run on it until a send gives another; `chat.events {chat, offset, limit}` -> `{"events", "next", "running"}`; `chat.stop {chat}` -> `{"stopping"}`; `chat.delete {chat}` -> `{}` (refused `busy` while a turn runs); `chat.rename {chat, title}` -> `{"title"}` (the title stored, `title_by` `user`: its runs of whitespace, line breaks included, made one space and its ends trimmed; 1 to 80 characters that UTF-8 can hold, else refused `bad_title`; taken while a turn runs; a later question never changes a title that is set); `chat.files {chat}` -> `{"files": [{"name", "size", "mtime"}], "left_out", "unlisted", "more"}` (a name is a path relative to `files/`, its parts joined by `/`: every regular file directly in `files/`, and those of its subfolders up to three folders down whose names end in one of `LISTED_ENDINGS`, folders whose names start with `.` not looked into; `left_out`: the names that are not of the rule; `unlisted`: the files of subfolders left out by their ending); `chat.file {chat, name, offset, limit}` -> `{"data" (base64), "size", "next", "end"}` (`name` a path of the same rule, of any ending); `chat.transcript {chat, offset, limit}` -> `{"found": false}` when the back end keeps no transcript (OpenAI-compatible) or the chat has none yet, else `{"found": true, "data" (base64), "size", "next", "end"}`: a piece of Claude Code's own session file of this chat (`transcript`), read-only.
-- The events (one JSON object per line, each at most 64 KiB, the log at most 16 MiB and 1 line per 32 bytes of that, then one `error` event says the chat is full and the turn's `end` follows): `user {text}`, `text {text}`, `tool {name, input}`, `tool_result {text, is_error}`, `file {name, size}`, `end {is_error, cost_usd, duration_ms, turns}`, `error {message}`, `title {text, cost_usd}` (a generated title was stored; `cost_usd` a finite number of at least 0 or null; it belongs to no turn and may come between a turn's events); each has `n` (its index) and `t` (seconds since the epoch). Every turn ends with exactly one `end`.
+- The chats: one folder per chat in the work folder (`SDP_CHAT_WORK`, default `/work`): `<id>/` with `home/` (the back end's home), `files/` (the assistant's working folder), `events.jsonl` and `meta.json` (`created`, `title`, `title_by`: who set the title, `question` (its first question, also when the field is missing or of another value), `model` (a generated title) or `user` (`chat.rename`), `session`, `turns`, `resume`, `model`: the chat's model, null for the back end's default). A chat may also hold `prompt.json`, its starting prompt, and `document/`, the kept versions of its document (both below). A chat id is `c_` and 12 hex digits, checked before it is used for anything. At most 200 chats; at most 2 turns at a time in the sandbox, one per chat. Every file of a chat is opened relative to the folder above it without following a link.
+- The requests (`op`; every listed field is required, a field in brackets may be left out, nothing else is taken): `hello` -> `{"version", "backend", "databases", "queue", "models", "model_default"}` (`queue`: whether the query queue is attached; `models`: the models a chat may be given, the back end's allow-list; `model_default`: the model a chat without one runs on, null when it is the back end's own default); `chat.list` -> `{"chats": [{"id", "title", "created", "running", "model"}]}`, newest first; `chat.new {[model]}` -> `{"chat"}` (refused `prompt_unreadable` when the deployment's starting prompt is there but cannot be read or is not one: no chat is made); `chat.send {chat, text, [model]}` -> `{"offset"}` (the index of its `user` event; refused `busy`, `too_many`, `over_cap`, `chat_full`); a `model` is one of `models`, or null for the back end's default (anything else is refused `model_not_allowed`): the chat keeps it, and this turn and the next ones run on it until a send gives another; `chat.events {chat, offset, limit}` -> `{"events", "next", "running"}`; `chat.stop {chat}` -> `{"stopping"}`; `chat.delete {chat}` -> `{}` (refused `busy` while a turn runs); `chat.rename {chat, title}` -> `{"title"}` (the title stored, `title_by` `user`: its runs of whitespace, line breaks included, made one space and its ends trimmed; 1 to 80 characters that UTF-8 can hold, else refused `bad_title`; taken while a turn runs; a later question never changes a title that is set); `chat.files {chat}` -> `{"files": [{"name", "size", "mtime"}], "left_out", "unlisted", "more"}` (a name is a path relative to `files/`, its parts joined by `/`: every regular file directly in `files/`, and those of its subfolders up to three folders down whose names end in one of `LISTED_ENDINGS`, folders whose names start with `.` not looked into; `left_out`: the names that are not of the rule; `unlisted`: the files of subfolders left out by their ending); `chat.file {chat, name, offset, limit}` -> `{"data" (base64), "size", "next", "end"}` (`name` a path of the same rule, of any ending); `chat.transcript {chat, offset, limit}` -> `{"found": false}` when the back end keeps no transcript (OpenAI-compatible) or the chat has none yet, else `{"found": true, "data" (base64), "size", "next", "end"}`: a piece of Claude Code's own session file of this chat (`transcript`), read-only; `chat.document {chat}` -> `{"text", "cut", "questions": [{"n", "text"}], "version", "versions": [{"version", "t", "added", "updated", "text", "restored"}]}` (`text`: the chat's document, null when it has none, at most 64 KiB, cut at a line's end with `cut` true; `questions`: the `user` events its numbered marks name, each once, at most 100; `versions`: the kept ones, newest first; `version`: the newest one's number, null without any; when the reply would be too large, long questions are cut to an ending `…` and the older versions' lists of names are empty); `chat.document_restore {chat, version}` -> `{"version"}`, the number of the new version (refused `busy` while a turn runs or another restore does, `no_such_version` when it is not kept).
+- The events (one JSON object per line, each at most 64 KiB, the log at most 16 MiB and 1 line per 32 bytes of that, then one `error` event says the chat is full and the turn's `end` follows): `user {text}`, `text {text}`, `tool {name, input}`, `tool_result {text, is_error}`, `file {name, size}`, `end {is_error, cost_usd, duration_ms, turns}`, `error {message}`, `title {text, cost_usd}` (a generated title was stored; `cost_usd` a finite number of at least 0 or null; it belongs to no turn and may come between a turn's events), `document {version, added, updated, text, restored}` (a version of the chat's document was saved, below); each has `n` (its index) and `t` (seconds since the epoch). Every turn ends with exactly one `end`.
 - Generated titles (`auto_title`, the sandbox's `SDP_CHAT_AUTO_TITLE`): the first question of a chat that has no title makes its start the title (`title_by` `question`) and starts a title job on a thread of its own: at most 2 run at a time (one that cannot start is skipped), and they are not turns. A job asks the back end's `title(text, seconds)` with the question's first 2,000 characters and a limit of 30 seconds; a failure, or an answer after the limit, is logged by its kind only and the title stays. The answer is model output: its first line that is not empty once cleaned (control characters made spaces, format characters such as direction marks dropped, runs of whitespace made one space, quotes, backticks, `*` and `#` taken off its ends), cut to 80 characters and written only when UTF-8 can hold it. It is stored only while `title_by` is still `question`, the chat is still listed and the runner is not stopping (all checked under the runner's lock, then the chat's): `title_by` becomes `model`, `meta.json` is written and a `title` event appended. `close` does not wait for a job.
 - The starting prompt (`chat.prompt`: `{"instructions", "queue"}`, the two editable parts of the role text, each 0 to 10,000 bytes of UTF-8 with no control character but tab and `\n`): the deployment's saved one is `prompt.json` in the folder `SDP_CHAT_PROMPT_DIR` (default `/run/sdp-chat-prompt`, `.sdp/chat/prompt` mounted read-only). `chat.new` reads it (at most 64 KiB, the last part not followed if a link, the exact shape checked) and stores it in the new chat's folder as `prompt.json` before the chat is listed; when there is no such folder or file the chat gets no `prompt.json` and runs on the built-in prompt. So a change of the saved prompt applies to chats made afterwards, and each chat keeps the prompt it was made with. Every turn reads the chat's `prompt.json` the same way (relative to the chat's folder) and passes the pair to the back end (`turn(..., prompt=)`: Claude Code's role text, the OpenAI-compatible agent's `--prompt-file`); one that cannot be read or is not a starting prompt ends the turn before the back end starts, with the `error` event "the chat's starting prompt cannot be read" and its `end`. The sandbox may write a chat's `prompt.json` like any file of its folders: what it puts there is what that chat's next turns run with.
+- The document: a chat's `files/document.md`, UTF-8 Markdown the assistant writes. A line that is, once trimmed, `{{question}}`, `{{question: <opening words>}}`, `{{question <n>}}`, or `{{figure <name>: <title>}}` (with ` <job id>` after the name when its data came from the query queue; the title may be missing) is a mark; a figure's files are `<name>` with each of FIGURE_ENDINGS. After a turn (`_document_turn`) the first form becomes the third with the index of the turn's `user` event, and the second with that of the newest earlier `user` event (else the turn's own) whose text starts with these words (whitespace runs made one space, compared without case; without a match it stays). When the turn changed `document.md` or a file of one of its figures, a version is saved and one `document` event takes the place of the `file` events of these files: `added` names the figures the version before did not hold, `updated` the others of which a file changed (at most 50 names each), `text` whether `document.md` itself changed, `restored` null. A version is `<id>/document/<k>/`: `document.md`, the figures' files under their relative paths (none larger than 64 MiB, 512 MiB in all) and `version.json` (the event's fields and `t`), made under a temporary name and renamed; the last 20 are kept, and they count towards the work folder's cap. `chat.document_restore` puts a version's `document.md` and figure files back (a figure file that version did not have is left alone) and saves the result as a new version, with `restored` in its event; no turn starts meanwhile. A document larger than 1 MiB, or one that is not a regular file, is left as any other file. At most 100 marks are numbered in a turn and at most 100 figures looked at; whatever fails here is logged by its kind and never keeps a turn from its `end`.
 
 Standard library, `control.framing`/`errors` and `chat.prompt` only. The runner is not a security boundary: it keeps itself useful and bounded against what the sandbox may do to its folders.
 """
@@ -63,6 +64,28 @@ REMOVE_ENTRIES_MAX = 1_000_000
 CHAT_OLD = re.compile(r"c_[0-9a-f]{12}\.old-[0-9a-f]{8}")
 SCRATCH_OLD = re.compile(r"sdp-chat-c_[0-9a-f]{12}\.old-[0-9a-f]{8}")
 SCRATCH = re.compile(r"sdp-chat-(c_[0-9a-f]{12})")
+# A chat's document in `files/`, the folder of its versions beside `files/`, and a version's own facts; a version's folder is named by its number.
+DOCUMENT_NAME = "document.md"
+VERSIONS_NAME = "document"
+VERSION_META = "version.json"
+VERSION_META_MAX = 128 * 1024
+VERSION_NAME = re.compile(r"[1-9][0-9]{0,8}")
+VERSION_NEW = re.compile(r"\.new-[0-9a-f]{8}")
+VERSION_MAX = 10**9 - 1
+VERSIONS_KEPT = 20
+# The most entries of one version's folder removed at a time, so that a folder filled by the sandbox does not hold a turn's end.
+VERSION_ENTRIES_MAX = 10000
+# The document's marks (a line of its own, trimmed), and what a figure's files end in.
+QUESTION_NEW = "{{question}}"
+QUESTION_QUOTED = re.compile(r"\{\{question:(.*)\}\}")
+QUESTION_NUMBERED = re.compile(r"\{\{question ([0-9]{1,9})\}\}")
+FIGURE = re.compile(r"\{\{figure ([^\s:]+)(?: (?:sr|mg|pg)_[0-9a-f]{8})?(?::.*)?\}\}")
+FIGURE_ENDINGS = (".vl.json", ".png", ".jpg", ".jpeg", ".svg", ".csv", ".tsv", ".parquet", ".py", ".query.json")
+MARKS_MAX = 100
+FIGURES_MAX = 100
+# The most names in each list of a `document` event, and the most bytes of the document's text in a reply.
+NAMES_MAX = 50
+DOCUMENT_TEXT_MAX = 64 * 1024
 _DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 # The most entries of the back end's folder of projects looked at for a chat's transcript when it is not in the folder its working folder names.
 TRANSCRIPT_SCAN = 64
@@ -86,6 +109,8 @@ OPS = {
     "chat.file": frozenset({"chat", "name", "offset", "limit"}),
     "chat.transcript": frozenset({"chat", "offset", "limit"}),
     "chat.rename": frozenset({"chat", "title"}),
+    "chat.document": frozenset({"chat"}),
+    "chat.document_restore": frozenset({"chat", "version"}),
 }
 # The fields a request may leave out.
 OPTIONAL = {"chat.new": frozenset({"model"}), "chat.send": frozenset({"model"})}
@@ -95,6 +120,7 @@ MESSAGES = {
     "request_too_large": "the request is larger than a request may be",
     "not_found": "there is no chat with this id",
     "no_such_file": "there is no such file in the chat's folder",
+    "no_such_version": "this version of the chat's document is not kept",
     "busy": "a turn of this chat is running",
     "too_many": "two turns are running in the sandbox already: try again when one has ended",
     "over_cap": "the work folder is over its soft cap: delete chats to make room",
@@ -147,6 +173,9 @@ class Limits:
     titles_max: int = 2
     title_seconds: float = 30.0
     title_text_max: int = 2000
+    document_bytes: int = 1024 * 1024
+    figure_bytes: int = 64 * 1024 * 1024
+    version_bytes: int = 512 * 1024 * 1024
 
 
 class BackendUnavailable(Exception):
@@ -210,14 +239,52 @@ def _read_at_most(fd, limit, offset=0):
     return b"".join(parts)
 
 
+def _pieces(fd, size):
+    """The first `size` bytes of the file `fd`, in pieces."""
+    offset = 0
+    while offset < size:
+        piece = os.pread(fd, min(size - offset, 1 << 20), offset)
+        if not piece:
+            return
+        yield piece
+        offset += len(piece)
+
+
 def _replace(parent_fd, name, data):
+    """Put `data` (bytes, or an iterable of them) in the file `name`, written under a temporary name (removed when that fails) and renamed."""
     temporary = f".{name}.{os.urandom(4).hex()}.tmp"
     fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=parent_fd)
     try:
-        _write_all(fd, data)
+        try:
+            for piece in (data,) if isinstance(data, bytes) else data:
+                _write_all(fd, piece)
+        finally:
+            os.close(fd)
+        os.replace(temporary, name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temporary, dir_fd=parent_fd)
+        raise
+
+
+@contextlib.contextmanager
+def _folder_of(root_fd, path, *, create=False):
+    """(a descriptor of the folder that holds the file `path`, one of `is_file_path`, under the folder `root_fd`; the file's own name): opened folder by folder, no link followed; with `create` a missing folder is made."""
+    *folders, last = path.split("/")
+    fd = os.dup(root_fd)
+    try:
+        for folder in folders:
+            try:
+                child = _open_folder(fd, folder)
+            except FileNotFoundError:
+                if not create:
+                    raise
+                child = _open_folder(fd, folder, create=True)
+            os.close(fd)
+            fd = child
+        yield fd, last
     finally:
         os.close(fd)
-    os.replace(temporary, name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
 
 
 def scan(fd, limit):
@@ -442,6 +509,114 @@ def listing(files_fd, limits):
     return found, counts[0], counts[1], more
 
 
+# ── the document ──────────────────────────────────────────────────────────
+
+
+def _document_bytes(folder_fd, limits):
+    """The bytes of `document.md` in the folder `folder_fd`; None when it is missing, not a regular file or larger than `limits.document_bytes`."""
+    try:
+        fd = _open_regular(folder_fd, DOCUMENT_NAME, os.O_RDONLY)
+    except OSError:
+        return None
+    try:
+        data = _read_at_most(fd, limits.document_bytes + 1)
+    finally:
+        os.close(fd)
+    return data if len(data) <= limits.document_bytes else None
+
+
+def _is_figure_name(name):
+    return is_file_path(name) and " " not in name
+
+
+def figures_of(data):
+    """The names of the figures the document `data` (bytes) marks, each once in the document's order, at most FIGURES_MAX."""
+    names = {}
+    for line in data.decode("utf-8", "replace").split("\n"):
+        found = FIGURE.fullmatch(line.strip())
+        if found is not None and _is_figure_name(found[1]):
+            names[found[1]] = None
+            if len(names) == FIGURES_MAX:
+                break
+    return list(names)
+
+
+def figure_paths(name):
+    return [path for path in (name + ending for ending in FIGURE_ENDINGS) if is_file_path(path)]
+
+
+def _figure_files(root_fd, figures, limits):
+    """(figure, path, descriptor, size) of each file of `figures` that is there under the folder `root_fd`, no link followed; one larger than `limits.figure_bytes`, or that would take the sum over `limits.version_bytes`, is left out. The descriptor is closed once the next is asked for."""
+    left = limits.version_bytes
+    for figure in figures:
+        for path in figure_paths(figure):
+            try:
+                with _folder_of(root_fd, path) as (folder_fd, last):
+                    fd = _open_regular(folder_fd, last, os.O_RDONLY)
+            except OSError:
+                continue
+            try:
+                size = os.fstat(fd).st_size
+                if size <= min(limits.figure_bytes, left):
+                    left -= size
+                    yield figure, path, fd, size
+            finally:
+                os.close(fd)
+
+
+def _holds(folder_fd, name, source_fd, size):
+    """Whether the file `name` of the folder `folder_fd` holds the same `size` bytes as `source_fd`."""
+    try:
+        fd = _open_regular(folder_fd, name, os.O_RDONLY)
+    except OSError:
+        return False
+    try:
+        return os.fstat(fd).st_size == size and all(ours == theirs for ours, theirs in itertools.zip_longest(_pieces(fd, size), _pieces(source_fd, size)))
+    finally:
+        os.close(fd)
+
+
+def _version_numbers(versions_fd, limits):
+    """The numbers of the versions' folders, newest first."""
+    return sorted((int(name) for name in scan(versions_fd, limits.listing_max)[0] if VERSION_NAME.fullmatch(name)), reverse=True)
+
+
+def _version_entry(version_fd, number):
+    """A version's entry as `chat.document` lists it, from its `version.json`; None when that is not one of the version `number`."""
+    try:
+        fd = _open_regular(version_fd, VERSION_META, os.O_RDONLY)
+    except OSError:
+        return None
+    try:
+        doc = framing.decode(_read_at_most(fd, VERSION_META_MAX))
+    except (OSError, ControlError):
+        return None
+    finally:
+        os.close(fd)
+
+    def whole(value):
+        return isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= VERSION_MAX
+
+    def names(value):
+        return isinstance(value, list) and len(value) <= NAMES_MAX and all(_is_figure_name(name) for name in value)
+
+    t = doc.get("t")
+    if set(doc) != {"version", "t", "added", "updated", "text", "restored"} or not whole(doc["version"]) or doc["version"] != number or isinstance(t, bool) or not isinstance(t, (int, float)) or not 0 <= t <= 1 << 40:
+        return None
+    if not names(doc["added"]) or not names(doc["updated"]) or not isinstance(doc["text"], bool) or not (doc["restored"] is None or whole(doc["restored"])):
+        return None
+    return doc
+
+
+def _json_bytes(document):
+    return len(json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+
+
+def _opening(text):
+    """`text` as the opening words of a question are compared."""
+    return " ".join(text.split()).casefold()
+
+
 # ── the chats ─────────────────────────────────────────────────────────────
 
 
@@ -463,6 +638,8 @@ class _Chat:
         # The log's last line has no line end (a write that failed half-way, or someone else's): the next event starts on a new line.
         self.partial = False
         self.running = False
+        # A version of its document is being put back (under the runner's lock, as `running`): no turn starts and it is not deleted.
+        self.restoring = False
         self.process = None
         self.stop_asked = False
         self.thread = None
@@ -674,7 +851,7 @@ class Runner:
         except (ValueError, TypeError, RecursionError):
             event = {"n": event["n"], "t": event["t"], "type": "error", "message": UNREADABLE}
             line = dumps(event)
-        field = "text" if "text" in event else "input" if "input" in event else None
+        field = "text" if isinstance(event.get("text"), str) else "input" if "input" in event else None
         while len(line) > self.limits.event_bytes and field is not None and event[field]:
             event[field] = event[field][: len(event[field]) * 3 // 4]
             line = dumps(event)
@@ -776,7 +953,128 @@ class Runner:
             os.close(files_fd)
         return {name: (info.st_size, info.st_mtime_ns, info.st_ino) for name, info in found.items()}
 
-    def _turn(self, chat, text, token, model=None):
+    def _questions(self, chat, chat_fd, numbers=None):
+        """{index: text} of the `user` events of the chat's log among the indexes `numbers` (None: all of them)."""
+        with chat.lock:
+            self._index(chat, chat_fd)
+            bounds = [*chat.offsets, chat.size]
+        found = {}
+        try:
+            fd = _open_regular(chat_fd, EVENTS_NAME, os.O_RDONLY)
+        except OSError:
+            return found
+        try:
+            for n in range(len(bounds) - 1) if numbers is None else numbers:
+                if n >= len(bounds) - 1 or bounds[n + 1] - bounds[n] > self.limits.event_bytes:
+                    continue
+                raw = _read_at_most(fd, bounds[n + 1] - bounds[n], bounds[n])
+                # The runner writes an event's type among its first fields: the other lines are not parsed.
+                if b'"user"' not in raw[:200]:
+                    continue
+                try:
+                    event = framing.decode(raw)
+                except ControlError:
+                    continue
+                if event.get("type") == "user" and isinstance(event.get("text"), str) and _encodable(event["text"]):
+                    found[n] = event["text"]
+        finally:
+            os.close(fd)
+        return found
+
+    def _number_marks(self, chat, chat_fd, data, n):
+        """The document `data` with its new and quoted question marks numbered (at most MARKS_MAX looked at), `n` the index of the turn's `user` event; every other byte as it was."""
+        lines = data.decode("utf-8", "surrogateescape").split("\n")
+        looked, questions = 0, None
+        for i, line in enumerate(lines):
+            mark = line.strip()
+            number = n
+            if mark != QUESTION_NEW:
+                quoted = QUESTION_QUOTED.fullmatch(mark)
+                if quoted is None:
+                    continue
+                if questions is None:
+                    # The turn's own question last: an earlier one that starts with the same words is the one quoted.
+                    questions = [(k, _opening(text)) for k, text in sorted(self._questions(chat, chat_fd).items(), key=lambda item: (item[0] < n, item[0]), reverse=True)]
+                words = _opening(quoted[1])
+                number = next((k for k, text in questions if words and text.startswith(words)), None)
+            if number is not None:
+                lines[i] = line.replace(mark, f"{{{{question {number}}}}}", 1)
+            looked += 1
+            if looked == MARKS_MAX:
+                break
+        return "\n".join(lines).encode("utf-8", "surrogateescape")
+
+    def _document_turn(self, chat, chat_fd, n, before, after):
+        """After a turn (`n` the index of its `user` event, `before` and `after` its snapshots of `files/`): number the document's marks, and when the turn changed `document.md` or a file of one of its figures, save a version and write the `document` event. Returns the paths that get no `file` event. Whatever fails is logged by its kind and leaves the files to their `file` events."""
+        try:
+            files_fd = _open_folder(chat_fd, "files")
+            try:
+                data = _document_bytes(files_fd, self.limits)
+                if data is None:
+                    return frozenset()
+                numbered = self._number_marks(chat, chat_fd, data, n)
+                if numbered != data:
+                    _replace(files_fd, DOCUMENT_NAME, numbered)
+                changed = {path for path in {*before, *after} if before.get(path) != after.get(path)}
+                figures = figures_of(numbered)
+                moved = [figure for figure in figures if not changed.isdisjoint(figure_paths(figure))]
+                text = DOCUMENT_NAME in changed
+                if not text and not moved:
+                    return frozenset()
+                fields = self._save_version(chat_fd, files_fd, numbered, moved, text)
+            finally:
+                os.close(files_fd)
+            self._append(chat, "document", fields)
+            return frozenset([DOCUMENT_NAME, *(path for figure in figures for path in figure_paths(figure))])
+        except Exception as error:
+            _log(f"a chat's document could not be kept after a turn ({type(error).__name__})")
+            return frozenset()
+
+    def _save_version(self, chat_fd, files_fd, data, moved, text, restored=None):
+        """Save the document `data` and its figures' files under `files_fd` as the chat's next version, and remove the versions past the last VERSIONS_KEPT. `moved`: the figures of which a file changed; `text`: whether the document's text did. Returns the `document` event's fields."""
+        try:
+            versions_fd = _open_folder(chat_fd, VERSIONS_NAME)
+        except FileNotFoundError:
+            versions_fd = _open_folder(chat_fd, VERSIONS_NAME, create=True)
+        try:
+            kept = _version_numbers(versions_fd, self.limits)
+            number = kept[0] + 1 if kept else 1
+            if number > VERSION_MAX:
+                raise OSError(errno.EOVERFLOW, "no number is left for a version")
+            held = ()
+            if kept:
+                with contextlib.suppress(OSError):
+                    last_fd = _open_folder(versions_fd, str(kept[0]))
+                    try:
+                        held = figures_of(_document_bytes(last_fd, self.limits) or b"")
+                    finally:
+                        os.close(last_fd)
+            figures = figures_of(data)
+            fields = {"version": number, "added": [figure for figure in figures if figure not in held][:NAMES_MAX], "updated": [figure for figure in moved if figure in held][:NAMES_MAX], "text": text, "restored": restored}
+            temporary = f".new-{os.urandom(4).hex()}"
+            try:
+                version_fd = _open_folder(versions_fd, temporary, create=True)
+                try:
+                    _replace(version_fd, DOCUMENT_NAME, data)
+                    _replace(version_fd, VERSION_META, json.dumps({**fields, "t": round(time.time(), 3)}).encode("utf-8"))
+                    for _, path, fd, size in _figure_files(files_fd, figures, self.limits):
+                        with _folder_of(version_fd, path, create=True) as (folder_fd, last):
+                            _replace(folder_fd, last, _pieces(fd, size))
+                finally:
+                    os.close(version_fd)
+                os.rename(temporary, str(number), src_dir_fd=versions_fd, dst_dir_fd=versions_fd)
+                kept.insert(0, number)
+            finally:
+                # The versions past the last ones, and what a save that failed (this one or an earlier one) left.
+                old = [str(k) for k in kept[VERSIONS_KEPT:]] + [name for name in scan(versions_fd, self.limits.listing_max)[0] if VERSION_NEW.fullmatch(name)]
+                for name in old[:VERSIONS_KEPT]:
+                    with contextlib.suppress(OSError):
+                        remove_tree(versions_fd, name, entries_max=VERSION_ENTRIES_MAX)
+        finally:
+            os.close(versions_fd)
+        return fields
+
+    def _turn(self, chat, text, token, n, model=None):
         started = time.monotonic()
         process = translator = None
         try:
@@ -815,8 +1113,9 @@ class Runner:
                 if process.dropped:
                     _log(f"a turn dropped {process.dropped} lines of the back end's output that were not JSON objects")
                 after = self._snapshot(chat_fd)
+                held = self._document_turn(chat, chat_fd, n, before, after)
                 for name in sorted(after):
-                    if before.get(name) != after[name]:
+                    if before.get(name) != after[name] and name not in held:
                         self._append(chat, "file", {"name": name, "size": after[name][0]})
         except BackendUnavailable as unavailable:
             self._append(chat, "error", {"message": unavailable.message})
@@ -1073,7 +1372,7 @@ class Runner:
         with self._lock:
             if self._stopping:
                 raise _Refusal("unavailable")
-            if chat.running:
+            if chat.running or chat.restoring:
                 raise _Refusal("busy")
             if self._running >= self.limits.turns_max:
                 raise _Refusal("too_many")
@@ -1105,7 +1404,7 @@ class Runner:
                 with contextlib.suppress(OSError):
                     self._save_meta(chat, chat_fd)
             token = chat.token = object()
-            chat.thread = threading.Thread(target=self._turn, args=(chat, text, token, chat.model), name=f"turn-{chat.id}", daemon=True)
+            chat.thread = threading.Thread(target=self._turn, args=(chat, text, token, offset, chat.model), name=f"turn-{chat.id}", daemon=True)
             chat.thread.start()
         except BaseException:
             with self._lock:
@@ -1192,10 +1491,10 @@ class Runner:
         return {"stopping": self._stop(self._chat_of(request))}
 
     def _op_chat_delete(self, request):
-        """Refused while a turn runs. The chat's work folder and its scratch folder are renamed away (`<id>.old-<8 hex>`, relative to their roots' descriptors, never following a link) and the chat leaves the list at once; `sweep` removes them in the background. When the work folder cannot be renamed, the chat stays as it is (`not_usable`)."""
+        """Refused while a turn or a restore runs. The chat's work folder and its scratch folder are renamed away (`<id>.old-<8 hex>`, relative to their roots' descriptors, never following a link) and the chat leaves the list at once; `sweep` removes them in the background. When the work folder cannot be renamed, the chat stays as it is (`not_usable`)."""
         chat = self._chat_of(request)
         with self._lock:
-            if chat.running:
+            if chat.running or chat.restoring:
                 raise _Refusal("busy")
             with chat.lock:
                 suffix = f".old-{os.urandom(4).hex()}"
@@ -1265,28 +1564,129 @@ class Runner:
             raise _Refusal("bad_request")
         offset = self._whole(request, "offset", 0, 1 << 50)
         limit = self._whole(request, "limit", 1, self.limits.piece_bytes)
-        *folders, last = name.split("/")
         with self._files_fd(chat) as files_fd:
-            folder_fd = files_fd
             try:
-                # Folder by folder, no link followed; each descriptor closed once the next is open.
-                for folder in folders:
-                    child = _open_folder(folder_fd, folder)
-                    if folder_fd != files_fd:
-                        os.close(folder_fd)
-                    folder_fd = child
-                fd = _open_regular(folder_fd, last, os.O_RDONLY)
+                with _folder_of(files_fd, name) as (folder_fd, last):
+                    fd = _open_regular(folder_fd, last, os.O_RDONLY)
             except OSError:
                 raise _Refusal("no_such_file") from None
-            finally:
-                if folder_fd != files_fd:
-                    os.close(folder_fd)
             try:
                 size = os.fstat(fd).st_size
                 data = _read_at_most(fd, limit, offset)
             finally:
                 os.close(fd)
         return {"data": base64.b64encode(data).decode("ascii"), "size": size, "next": offset + len(data), "end": offset + len(data) >= size}
+
+    def _versions(self, chat_fd):
+        """The entries of the chat's kept versions, newest first."""
+        try:
+            versions_fd = _open_folder(chat_fd, VERSIONS_NAME)
+        except OSError:
+            return []
+        found = []
+        try:
+            for number in _version_numbers(versions_fd, self.limits)[:VERSIONS_KEPT]:
+                with contextlib.suppress(OSError):
+                    version_fd = _open_folder(versions_fd, str(number))
+                    try:
+                        entry = _version_entry(version_fd, number)
+                    finally:
+                        os.close(version_fd)
+                    if entry is not None:
+                        found.append(entry)
+        finally:
+            os.close(versions_fd)
+        return found
+
+    def _op_chat_document(self, request):
+        """The document's text, the questions its marks name and its versions, kept within the reply's limit: past a quarter of it the older versions' lists of names are left empty, and when the questions do not fit in the rest, each is cut to its share."""
+        chat = self._chat_of(request)
+        text, cut, questions = None, False, {}
+        with self._files_fd(chat) as files_fd:
+            try:
+                fd = _open_regular(files_fd, DOCUMENT_NAME, os.O_RDONLY)
+            except OSError:
+                fd = None
+            if fd is not None:
+                try:
+                    data = _read_at_most(fd, DOCUMENT_TEXT_MAX + 1).decode("utf-8", "replace").encode("utf-8")
+                finally:
+                    os.close(fd)
+                cut = len(data) > DOCUMENT_TEXT_MAX
+                if cut:
+                    data = data[:DOCUMENT_TEXT_MAX]
+                    data = data[: data.rfind(b"\n") + 1] or data
+                text = data.decode("utf-8", "ignore")
+        with self._chat_fd(chat) as chat_fd:
+            if text is not None:
+                marks = (QUESTION_NUMBERED.fullmatch(line.strip()) for line in text.split("\n"))
+                numbers = dict.fromkeys(int(mark[1]) for mark in marks if mark is not None)
+                questions = self._questions(chat, chat_fd, list(numbers)[:MARKS_MAX])
+            versions = self._versions(chat_fd)
+        room = self.limits.reply_bytes // 4
+        for entry in versions:
+            room -= _json_bytes(entry)
+            if room < 0:
+                entry["added"], entry["updated"] = [], []
+        # 1 KiB for the rest of the reply; 32 bytes for a question's own keys and number.
+        room = self.limits.reply_bytes - 1024 - _json_bytes([text, versions])
+        if sum(_json_bytes(question) + 32 for question in questions.values()) > room:
+            share = room // len(questions) - 32
+            for n, question in questions.items():
+                if _json_bytes(question) > share:
+                    while question and _json_bytes(question + "…") > share:
+                        question = question[: len(question) * 3 // 4]
+                    questions[n] = question + "…"
+        return {"text": text, "cut": cut, "questions": [{"n": n, "text": question} for n, question in questions.items()], "version": versions[0]["version"] if versions else None, "versions": versions}
+
+    def _op_chat_document_restore(self, request):
+        """Put a kept version of the chat's document back (`_restore`) and write its `document` event; the chat is held meanwhile, so that no turn starts, it is not deleted and no other restore runs."""
+        chat = self._chat_of(request)
+        version = self._whole(request, "version", 1, VERSION_MAX)
+        with self._lock:
+            if self._stopping:
+                raise _Refusal("unavailable")
+            if chat.running or chat.restoring:
+                raise _Refusal("busy")
+            chat.restoring = True
+        try:
+            with self._chat_fd(chat) as chat_fd, self._files_fd(chat) as files_fd:
+                try:
+                    fields = self._restore(chat_fd, files_fd, version)
+                except OSError:
+                    raise _Refusal("not_usable") from None
+            self._append(chat, "document", fields)
+        finally:
+            with self._lock:
+                chat.restoring = False
+        return {"version": fields["version"]}
+
+    def _restore(self, chat_fd, files_fd, version):
+        """Put back the figure files of `version` that differ from the present ones, then its `document.md`, and save the result as a new version. Returns the `document` event's fields."""
+        try:
+            versions_fd = _open_folder(chat_fd, VERSIONS_NAME)
+            try:
+                version_fd = _open_folder(versions_fd, str(version))
+            finally:
+                os.close(versions_fd)
+        except OSError:
+            raise _Refusal("no_such_version") from None
+        try:
+            data = _document_bytes(version_fd, self.limits)
+            if data is None or _version_entry(version_fd, version) is None:
+                raise _Refusal("no_such_version")
+            moved = {}
+            for figure, path, fd, size in _figure_files(version_fd, figures_of(data), self.limits):
+                with _folder_of(files_fd, path, create=True) as (folder_fd, last):
+                    if not _holds(folder_fd, last, fd, size):
+                        _replace(folder_fd, last, _pieces(fd, size))
+                        moved[figure] = None
+        finally:
+            os.close(version_fd)
+        text = _document_bytes(files_fd, self.limits) != data
+        if text:
+            _replace(files_fd, DOCUMENT_NAME, data)
+        return self._save_version(chat_fd, files_fd, data, list(moved), text, version)
 
     def _open_transcript(self, chat_fd, chat):
         """A descriptor of the chat's transcript, or None. Where it is comes from the back end (`transcript(cwd, session)`: the folders under the chat's folder, the folder its working folder names, the file's name; a back end without it keeps none): every folder is opened without following a link, the file too, and it must be a regular file with one link (a hard link to another chat's file is not read). When the named folder does not hold it, at most TRANSCRIPT_SCAN other folders there are looked in (the naming of another Claude Code version)."""

@@ -7,6 +7,8 @@ The sandbox image installs this file as the top-level module `sdp_data` in the i
 - `mongo`: `query` is a dict. `{"collection": ..., "database": ..., "pipeline": [...]}` runs the `aggregate` tool; without `pipeline`, `{"collection": ..., "database": ..., "filter": {...}, "projection": {...}, "sort": {...}, "limit": n}` runs the `query` tool (a find; all keys but `collection` optional, and no other key is taken). The documents come as the server's JSON gives them (an ObjectId as hex text, a date as ISO text).
 
 Bounds of one call: at most `max_rows` rows (a find's limit and an aggregation's appended `$limit` ask MongoDB for one more, to tell), at most `max_bytes` read from the gateway in all, and `timeout` seconds for the whole call (MongoDB is also given it as `maxTimeMS`; a SQL query the call gives up on may still run on the server until the server's own limit). With the chat's query time limit (`SDP_CHAT_QUERY_SECONDS`, which the database enforces on MongoDB and StarRocks; PostgreSQL's MCP server ignores it) a call to `mongo` or `starrocks` has a `timeout` of at most that limit plus `QUERY_MARGIN` and by default exactly that, and MongoDB's `maxTimeMS` at most the limit; `postgres`, and every server without a limit, keeps the default `TIMEOUT` and the caller's value. Every failure raises `QueryError`, whose message names the server; nothing fails into an empty result.
+
+The queries of a script run as a file `<name>.py` are recorded beside it in `<name>.query.json` (`_record`): `{"queries": [{"server", "query", "seconds", "rows", "at"}], "more"}`, the first RECORD_QUERIES successful calls of its last run and how many followed, at most RECORD_BYTES. A script piped in or given with `-c` has no name and records nothing; a record that cannot be written is one line on standard error and never fails the query.
 """
 
 import ast
@@ -18,7 +20,9 @@ import ipaddress
 import json
 import math
 import os
+import sys
 import threading
+import time
 import uuid
 import zoneinfo
 
@@ -38,6 +42,12 @@ QUERY_SECONDS_MAX = 3600
 QUERY_MARGIN = 10
 CONNECT_SECONDS = 30.0
 MESSAGE_CUT = 2000
+# The running script's file, found at import so that a later chdir does not matter; None when there is none (piped in, `-c`). What is recorded of its queries: the entries as JSON, how many followed, and the bounds.
+_SCRIPT = os.path.abspath(sys.argv[0]) if sys.argv and sys.argv[0].endswith(".py") else None
+RECORD_QUERIES = 20
+RECORD_BYTES = 256 * 1024
+_recorded = {"entries": [], "more": 0}
+_record_lock = threading.Lock()
 
 __all__ = ["QueryError", "read_query", "query_limit", "DATABASES", "MAX_ROWS", "MAX_BYTES", "TIMEOUT"]
 
@@ -59,10 +69,13 @@ def read_query(server, query, *, as_frame=False, max_rows=MAX_ROWS, max_bytes=MA
     timeout, limit = _timeout(server, timeout)
     url, kind = _address(server)
     tool, arguments = _request(server, query, max_rows, timeout if limit is None else min(timeout, limit))
+    started = time.monotonic()
     result = _run(lambda: _call(server, url, kind, tool, arguments, max_bytes, timeout, limit))
+    seconds = time.monotonic() - started
     columns, rows = _rows(server, result, limit)
     if len(rows) > max_rows:
         raise QueryError(f"sdp_data: {server}: the result has more than {max_rows:,} rows (max_rows): aggregate in the query, or pass a larger max_rows=")
+    _record(server, query, seconds, len(rows))
     if as_frame:
         import pandas
 
@@ -72,6 +85,36 @@ def read_query(server, query, *, as_frame=False, max_rows=MAX_ROWS, max_bytes=MA
     if columns is None:
         return rows
     return [dict(zip(columns, row)) for row in rows]
+
+
+# ── the record of a script's queries ──────────────────────────────────────
+
+
+def _record(server, query, seconds, rows):
+    """Add a successful query to the running script's `<name>.query.json`, replaced whole (the first query of a process replaces the file of the run before). Once an entry does not fit, it and every later one are only counted. Whatever fails is one line on standard error."""
+    if _SCRIPT is None:
+        return
+    path = _SCRIPT[: -len(".py")] + ".query.json"
+    temporary = f"{path}.{os.urandom(4).hex()}.tmp"
+    try:
+        entry = json.dumps({"server": server, "query": query, "seconds": round(seconds, 3), "rows": rows, "at": round(time.time(), 3)}, ensure_ascii=False, allow_nan=False, default=str).encode("utf-8")
+        with _record_lock:
+            entries = _recorded["entries"]
+            # 64 bytes for the text around the entries.
+            if _recorded["more"] or len(entries) >= RECORD_QUERIES or sum(len(one) + 2 for one in entries) + len(entry) + 64 > RECORD_BYTES:
+                _recorded["more"] += 1
+            else:
+                entries.append(entry)
+            try:
+                with open(temporary, "xb") as handle:
+                    handle.write(b'{"queries": [' + b", ".join(entries) + b'], "more": %d}\n' % _recorded["more"])
+                os.replace(temporary, path)
+            except OSError:
+                if os.path.exists(temporary):
+                    os.unlink(temporary)
+                raise
+    except Exception as error:
+        print(f"sdp_data: the query was not recorded in {os.path.basename(path)} ({type(error).__name__})", file=sys.stderr)
 
 
 # ── where and what ────────────────────────────────────────────────────────

@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Web UI: an action marks only the figures it changes: one on a source, or a save of one of its configuration files, those of that source; starting and stopping services and the MCP servers', scheduler's, workers', chat's and session's actions no source's. A source's **↻** has up to 75 seconds for each figure instead of 30. Run `python sdp.py webui rebuild` to pick it up.
 - Web UI: a run's page opens at the end of its log (the last 64 KiB, with **Show from the start** for the rest) and stays at the bottom as output arrives, until you scroll up. Run `python sdp.py webui rebuild` to pick it up.
 - Web UI: each step in the Overview's **Pipeline** column, with its bar, is as wide as its text, so that a step's name is no longer cut. Run `python sdp.py webui rebuild` to pick it up.
+- Web UI: a source's configuration files are edited on the source's page, in its new tab **Config files**. **System → Config files** keeps the databases' files, the scheduler's and the shipped defaults; old links to a source's file lead to its new place. Run `python sdp.py webui rebuild` to pick it up.
 - `lingua` and `ml` print the share of skipped rows with one decimal: a share under 0.5% was printed as 0%.
 
 ### Fixed

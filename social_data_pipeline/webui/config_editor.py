@@ -1,8 +1,9 @@
-"""The tab Config files of the Management window's System page: the deployment's configuration files under config/, one opened in a text box, an editable one saved with one click.
+"""The tabs Config files of the Management window: the configuration files under config/, one opened in a text box, an editable one saved with one click. A source's files are on its own page, every other file is on the System page.
 
 Routes, each behind the checks of `guard` (host, origin, body, form token):
 
-- `GET /config`: a redirect to the tab (`/system?tab=config`), whose reads are `read` and whose model is `page_model`, asked and drawn by `management`: the list of `config.list` on the left, grouped (one group per source, the databases' files, the scheduler's file, the shipped defaults), each a link to `/system?tab=config&file=<name>`; with `file`, the text of `config.show` on the right, in a form that posts to `POST /config/save` for an editable file, in a read-only box for a shipped default. A name the table or the broker refuses is one line, never an error page.
+- The tabs, `/system?tab=config&file=<name>` and `/sources/<source>?tab=config&file=<file>` (the file's name in config/sources/<source>/), are asked and drawn by `management`: their reads are `read`, their model is `page_model`. The list of `config.list` on the left, each file a link to its `address` (on the System page grouped: the databases' files, the scheduler's file, any other editable one, the shipped defaults); with `file`, the text of `config.show` on the right, in a form that posts to `POST /config/save` for an editable file, in a read-only box for a shipped default. A name the table or the broker refuses is one line, never an error page.
+- `GET /config`: a redirect to the tab that holds the file of `file`, the System page's without one.
 - `POST /config/save`: `config.set` (a write action, no pending page: the maintainer's decision of 2026-12-14) with the posted `file` and `text` (`\\r\\n` made `\\n`); a text over `actions.CONFIG_TEXT_MAX_BYTES` is refused before anything is sent. Answers the editor part again (an htmx swap of `#config-editor`), with a line saying when the change takes effect, or the broker's reason and "Nothing was saved." with the text as posted.
 
 Every broker call runs in a worker of the pages' bound; a full bound answers with the busy line, a session the broker ended (or a broker that cannot be reached) the usual way to the login page.
@@ -34,6 +35,23 @@ SCHEDULER_FILE = "jobs/config.local.yaml"
 
 def is_database_file(name):
     return name.startswith("db/") or name.endswith(".local.conf")
+
+
+def source_file(name):
+    """The source and the file of `name` when it is `sources/<source>/<file>` with a plain source name, which has a page of its own; else None."""
+    if not actions.is_config_file(name):
+        return None
+    folder, _, rest = name.partition("/")
+    source, _, file = rest.partition("/")
+    return (source, file) if folder == "sources" and file and actions.is_plain_name(source) else None
+
+
+def address(name):
+    """The address of the tab that holds the file `name`, with the file open."""
+    found = source_file(name)
+    if found is None:
+        return "/system?tab=config&file=" + urllib.parse.quote(name, safe="/")
+    return f"/sources/{found[0]}?tab=config&file={urllib.parse.quote(found[1], safe='')}"
 
 
 def saved_line(name):
@@ -71,8 +89,8 @@ def reason(errors):
     return None
 
 
-def list_model(kind, value):
-    """The groups of the list from an answer of `config.list`: `groups`, [{"title", "files": [{"name", "label", "href"}]}] (one per source, then "Databases", "Query scheduler", "Other" for any other editable file, "Shipped defaults"; empty ones left out), and `failure` (the sentence of a failed read or of an answer of another shape)."""
+def list_model(kind, value, source=None):
+    """The groups of the list from an answer of `config.list`: `groups`, [{"title", "files": [{"name", "label", "href"}]}] (the files of `source` in one group without a title; without a source, the files that are on no source's page: "Databases", "Query scheduler", "Other" for any other editable file, "Shipped defaults"; empty ones left out), and `failure` (the sentence of a failed read or of an answer of another shape)."""
     if kind != "ok":
         return {"groups": [], "failure": words.sentence(value)}
     try:
@@ -81,26 +99,26 @@ def list_model(kind, value):
             raise ShapeError()
     except (AttributeError, ShapeError):
         return {"groups": [], "failure": SHAPE_SENTENCE}
-    sources, databases, scheduler, other, shipped = {}, [], [], [], []
+    own, databases, scheduler, other, shipped = [], [], [], [], []
     for entry in sorted(files, key=lambda entry: entry["name"]):
         name = entry["name"]
         if not actions.is_config_file(name):
             continue
-        row = {"name": name, "label": name, "href": "/system?tab=config&file=" + urllib.parse.quote(name, safe="/")}
-        parts = name.split("/")
-        if not entry["editable"]:
+        row = {"name": name, "label": name, "href": address(name)}
+        found = source_file(name)
+        if found is not None:
+            if found[0] == source:
+                own.append({**row, "label": found[1]})
+        elif not entry["editable"]:
             shipped.append(row)
-        elif parts[0] == "sources" and len(parts) == 3:
-            sources.setdefault(parts[1], []).append({**row, "label": parts[2]})
         elif is_database_file(name):
             databases.append(row)
         elif name == SCHEDULER_FILE:
             scheduler.append(row)
         else:
             other.append(row)
-    groups = [{"title": source, "files": rows} for source, rows in sorted(sources.items())]
-    groups += [{"title": title, "files": rows} for title, rows in (("Databases", databases), ("Query scheduler", scheduler), ("Other", other), ("Shipped defaults", shipped)) if rows]
-    return {"groups": groups, "failure": None}
+    groups = ((None, own),) if source is not None else (("Databases", databases), ("Query scheduler", scheduler), ("Other", other), ("Shipped defaults", shipped))
+    return {"groups": [{"title": title, "files": rows} for title, rows in groups if rows], "failure": None}
 
 
 def editor(name=None, editable=False, content="", line=None, message=None, refused=False):
@@ -130,28 +148,31 @@ def show_model(name, kind, value):
 
 
 def read(ask, chosen):
-    """The answers the tab is drawn from: `list` (`config.list`) and, for a `chosen` file the table takes, `show` (`config.show`)."""
+    """The answers a tab is drawn from: `list` (`config.list`) and, for a `chosen` file (its name relative to config/) the table takes, `show` (`config.show`)."""
     answers = {"list": ask("config.list")}
     if chosen is not None and actions.is_config_file(chosen) and not (answers["list"][0] == "error" and session_ends(answers["list"][1])):
         answers["show"] = ask("config.show", {"file": chosen})
     return answers
 
 
-def page_model(answers, chosen):
-    """What the tab shows of the answers of `read`: `files` (`list_model`), `editor` and the `chosen` file, None when it cannot be shown."""
+def page_model(answers, chosen, source=None):
+    """What the tab of `source` (None: the System page's) shows of the answers of `read`: `files` (`list_model`), `editor` and the `chosen` file, None when it cannot be shown."""
     model = editor() if chosen is None else show_model(chosen, *answers["show"]) if "show" in answers else editor(line=NOT_LISTED)
-    return {"files": list_model(*answers["list"]), "chosen": model["name"], "editor": model}
+    return {"files": list_model(*answers["list"], source), "chosen": model["name"], "editor": model}
 
 
 def install(api, ctx):
-    """Add the routes of the tab to `api`."""
+    """Add the routes of the tabs to `api`."""
 
     def ask(session, verb, fields):
         return call_broker(lambda: ctx.broker(token=session.token, timeout=ctx.limits.read_seconds), lambda made: actions.call(made, verb, fields))
 
     @api.get("/config")
     async def config_page(request: Request):
-        """The way of old links to the System page's tab, with the query (the file) kept."""
+        """The way of old links to the tab that holds the file: a source's page for a source's file, else the System page, with the query (the file) kept."""
+        name = request.query_params.get("file")
+        if source_file(name) is not None:
+            return RedirectResponse(address(name), status_code=303)
         query = [("tab", "config"), *((key, value) for key, value in request.query_params.multi_items() if key != "tab")]
         return RedirectResponse("/system?" + urllib.parse.urlencode(query), status_code=303)
 

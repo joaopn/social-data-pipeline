@@ -1,4 +1,4 @@
-{#- The System page: four tabs as page loads (`?tab=`), of which only the open one (`tab`) is read and drawn: Health, a row per part of the deployment (`rows`, `management.health_rows`), and in the head whether everything runs (`attention`, how many rows need attention) and the figures' age; Activity, the newest lines of the audit log (`audit`, `pages.audit_block`); Config files, the files under config/ by group (`files`, the open one `chosen`) and the editor of the open one (`_config_editor.html`); Permissions, what the web UI may ask, by class (`classes`). -#}
+{#- The System page: four tabs as page loads (`?tab=`), of which only the open one (`tab`) is read and drawn: Health, a row per part of the deployment (`rows`, `management.health_rows`), and in the head whether everything runs (`attention`, how many rows need attention) and the figures' age; Activity, the newest lines of the audit log (`audit`, `pages.audit_block`); Config files, the files under config/ that belong to no source, by group, and the editor of the open one (`_config_files.html`); Permissions, what the web UI may ask, by class (`classes`). -#}
 {% extends "frame.html" %}
 {% block shell %}
 <main class="main sys">
@@ -44,22 +44,8 @@
 {%- endwith %}
 
 {%- elif tab == "config" %}
-<div class="cfgwin">
-<nav class="cfg-files" aria-label="Configuration files">
-  {%- if files.failure %}
-  <p class="notice notice-bad">{{ files.failure }}</p>
-  {%- elif not files.groups %}
-  <p class="muted small">There is no configuration file.</p>
-  {%- endif %}
-  {%- for group in files.groups %}
-  <h5 class="cfg-group">{{ group.title }}</h5>
-  {%- for row in group.files %}
-  <a class="cfg-row{{ ' on' if row.name == chosen else '' }}" href="{{ row.href }}" title="{{ row.name }}"{% if row.name == chosen %} aria-current="page"{% endif %}>{{ row.label }}</a>
-  {%- endfor %}
-  {%- endfor %}
-</nav>
-{% include "_config_editor.html" %}
-</div>
+<p class="muted">A source's files are on its own page, under Config files.</p>
+{% include "_config_files.html" %}
 
 {%- else %}
 <p class="ink2 narrow">The web UI cannot touch Docker. Each action is one named request to the broker on this host, the only part that can, and each is one <code>sdp</code> command. The broker listens on a private socket and on no network port.</p>

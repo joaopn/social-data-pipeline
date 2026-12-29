@@ -1,8 +1,9 @@
-"""Tests for the System page's tab Config files (`webui/config_editor.py`: `GET /system?tab=config`, `POST /config/save`, the table entries `config.list`, `config.show` and `config.set`).
+"""Tests for the tabs Config files of a source's page and of the System page (`webui/config_editor.py`: `GET /sources/<name>?tab=config`, `GET /system?tab=config`, `POST /config/save`, the table entries `config.list`, `config.show` and `config.set`).
 
 The contracts pinned here, each test naming the bug class it catches:
 
-- The list is read from the real getter's output as the broker wraps it, grouped by source, databases, scheduler and shipped defaults.
+- The list is read from the real getter's output as the broker wraps it: a source's files on its own page alone, the others on the System page, grouped by databases, scheduler and shipped defaults.
+- A source's page opens that source's files only, and asks for them only when the tab is open.
 - An editable file opens in a form that saves it; a shipped default opens read-only, without Save.
 - Save sends exactly `config.set` with the file and the text (Windows line endings made Unix ones), with one click; a refusal keeps the posted text and says the broker's reason.
 """
@@ -37,8 +38,8 @@ def rail(page):
     return found.group(1)
 
 
-def test_the_list_is_the_real_getters_answer_grouped(client, broker, tmp_path, monkeypatch):
-    """Bug class: a parser and the stand-in agreeing on a shape the broker never sends (B102), or a file put in the wrong group (a shipped default among a source's editable files)."""
+def test_the_list_is_the_real_getters_answer_split_between_the_pages(client, broker, tmp_path, monkeypatch):
+    """Bug class: a parser and the stand-in agreeing on a shape the broker never sends (B102), or a file put in the wrong place (another source's or a shipped default on a source's page, a file on neither page)."""
     import sdp
 
     folder = tmp_path / "config"
@@ -57,14 +58,33 @@ def test_the_list_is_the_real_getters_answer_grouped(client, broker, tmp_path, m
     assert page.status_code == 200
     shown = re.findall(r'<h5 class="cfg-group">([^<]*)</h5>|href="/system\?tab=config&amp;file=([^"]*)"', rail(page.text))
     assert shown == [
-        ("hf", ""), ("", "sources/hf/parse.yaml"),
-        ("reddit", ""), ("", "sources/reddit/lingua.yaml"), ("", "sources/reddit/ml.yaml"),
         ("Databases", ""), ("", "db/postgres.yaml"), ("", "postgres/postgresql.local.conf"),
         ("Query scheduler", ""), ("", "jobs/config.local.yaml"),
         ("Shipped defaults", ""), ("", "ml/gpu_classifiers.yaml"), ("", "postgres/postgresql.conf"),
     ]
     assert "Choose a file to see it." in main_html(page.text)
     assert [request["verb"] for request in broker.requests if request["verb"].startswith("config.")] == ["config.list"]
+
+    page = main_html(client.get("/sources/reddit?tab=config").text)
+    assert re.findall(r'class="cfg-row" href="([^"]*)"[^>]*>([^<]*)<', rail(page)) == [("/sources/reddit?tab=config&amp;file=lingua.yaml", "lingua.yaml"), ("/sources/reddit?tab=config&amp;file=ml.yaml", "ml.yaml")]
+    assert "cfg-group" not in page and "Choose a file to see it." in page
+    assert "This source has no config files." in client.get("/sources/empty?tab=config").text
+
+
+def test_a_source_page_opens_its_own_files_only_and_asks_only_on_the_tab(client, broker):
+    """Bug class: another source's or a shipped file opened (and offered with Save) on a source's page through the file's name, or every tab of the page slowed by the reads of this one."""
+    broker.answers["config.list"] = {"data": {"files": [{"name": "sources/demo/ml.yaml", "editable": True}, {"name": "sources/other/ml.yaml", "editable": True}]}}
+    broker.answers["config.show"] = lambda fields: {"data": {"name": fields["file"], "editable": True, "text": "secret: 1\n"}}
+
+    for file in ("../other/ml.yaml", "sources/other/ml.yaml", "../../ml/gpu_classifiers.yaml", "..", ""):
+        page = main_html(client.get("/sources/demo", params={"tab": "config", "file": file}).text)
+        assert "This file is not in the list." in page and "secret: 1" not in page and "/config/save" not in page, file
+    assert "config.show" not in broker.verbs_called()
+
+    broker.requests.clear()
+    for tab in ("graph", "files", "errors", "configuration"):
+        assert "cfgwin" not in client.get(f"/sources/demo?tab={tab}&file=ml.yaml").text, tab
+    assert not [request for request in broker.requests if request["verb"].startswith("config.")]
 
 
 def test_an_editable_file_opens_with_save_and_a_default_read_only(client, broker):
@@ -73,7 +93,7 @@ def test_an_editable_file_opens_with_save_and_a_default_read_only(client, broker
     texts = {"sources/reddit/ml.yaml": "gpu_classifiers:\n  toxic: <b>on</b>\n", "ml/gpu_classifiers.yaml": "toxic: {}\n"}
     broker.answers["config.show"] = lambda fields: {"data": {"name": fields["file"], "editable": fields["file"].startswith("sources/"), "text": texts[fields["file"]]}}
 
-    editable = main_html(client.get("/system?tab=config&file=sources/reddit/ml.yaml").text)
+    editable = main_html(client.get("/sources/reddit?tab=config&file=ml.yaml").text)
     shipped = main_html(client.get("/system?tab=config&file=ml%2Fgpu_classifiers.yaml").text)
 
     assert 'hx-post="/config/save"' in editable and 'name="file" value="sources/reddit/ml.yaml"' in editable and ">Save</button>" in editable

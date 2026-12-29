@@ -1,0 +1,19 @@
+{#- The inside of the tabs Config files of the System page and of a source's page (`config_editor.page_model`): the list of files (`files`: groups, one without a title for a source's; the open one `chosen`) and the editor of the open one (`_config_editor.html`). -#}
+<div class="cfgwin">
+<nav class="cfg-files" aria-label="Configuration files">
+  {%- if files.failure %}
+  <p class="notice notice-bad">{{ files.failure }}</p>
+  {%- elif not files.groups %}
+  <p class="muted small">There is no configuration file.</p>
+  {%- endif %}
+  {%- for group in files.groups %}
+  {%- if group.title %}
+  <h5 class="cfg-group">{{ group.title }}</h5>
+  {%- endif %}
+  {%- for row in group.files %}
+  <a class="cfg-row{{ ' on' if row.name == chosen else '' }}" href="{{ row.href }}" title="{{ row.name }}"{% if row.name == chosen %} aria-current="page"{% endif %}>{{ row.label }}</a>
+  {%- endfor %}
+  {%- endfor %}
+</nav>
+{% include "_config_editor.html" %}
+</div>

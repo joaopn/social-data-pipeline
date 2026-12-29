@@ -279,8 +279,9 @@ table.matrix td.n span { display: block; color: var(--muted); font-size: 11.5px;
 table.matrix td.n span.unfinished { color: var(--warn); }
 table.matrix td.bad b { color: var(--crit); }
 
-/* Config files (a tab of System): the files by group on the left, and the opened file's text in a tall monospace box that does not wrap. */
+/* Config files (a tab of System and of a source's page): the files on the left, and the opened file's text in a tall monospace box that does not wrap. */
 .cfgwin { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 20px; align-items: start; }
+p + .cfgwin { margin-top: 12px; }
 .cfg-files { position: sticky; top: 0; max-height: 76vh; overflow: auto; }
 .cfg-group { padding: 12px 10px 4px; color: var(--muted); font-size: 10.5px; font-weight: 650; letter-spacing: .07em; text-transform: uppercase; }
 .cfg-group:first-child { padding-top: 4px; }

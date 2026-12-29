@@ -2,10 +2,10 @@
 
 Pages, each read in one worker of the pages' bound, each block failing on its own; the Sources and Services pages and their parts are drawn from the kept figures (`kept`, one set for every login: read again on `?fresh=1`, after an action that changes them and after a run's end):
 
-- `GET /sources` and `GET /sources/<name>` (a plain name, else not found): one source (of `source.list`), the one named or the first with a plain name: its ingestion state (`source.status`), the finished files per stage (`source.progress`), the runs (`run.list`, for the stages that run now), the error logs (`source.error_logs`, once per profile of the source among `postgres_ingest`, `postgres_ml`, `mongo_ingest`; one too large to send is answered with the terminal command to use instead), its settings (`source.settings`, from which `graph` builds its execution graph) and the files of its folders (`source.size`, with the Overview's short time limit: its size and its dumps folder's file count), shown as a head row (its figures and states, `source_stats`, and a menu: Reconfigure…, Edit the graph…, Add classifiers…, Create indexes…, Remove the source…) and four tabs (`?tab=`: Pipeline, Files & loads, Errors, Configuration; `pipeline`, the old name of the first, is the graph; every tab is rendered, the others hidden, so each read still fails in one place only). Pipeline: the graph's steps with their states drawn from those reads (`graph_model`), and beside it the panel of one step (`chosen_step`: the one of `?step=`, else one of the profile `?run=` names, else the first that needs attention): its details, and its one button, Run with the profile's inputs folded (`run_form`), Follow the run while it runs, or Download for the files of a Hugging Face source not downloaded. Files & loads: `files_matrix` and `loads_rows`. `GET /sources/_rail`: the sizes and dots of the sources in the window's left column (`column`, drawn with every page of the window from what is kept), the runs alive and their number, read after the page has loaded (`read_rail`).
+- `GET /sources` and `GET /sources/<name>` (a plain name, else not found): one source (of `source.list`), the one named or the first with a plain name: its ingestion state (`source.status`), the finished files per stage (`source.progress`), the runs (`run.list`, for the stages that run now), the error logs (`source.error_logs`, once per profile of the source among `postgres_ingest`, `postgres_ml`, `mongo_ingest`; one too large to send is answered with the terminal command to use instead), its settings (`source.settings`, from which `graph` builds its execution graph) and the files of its folders (`source.size`, with the Overview's short time limit: its size and its dumps folder's file count), shown as a head row (its figures and states, `source_stats`, and a menu: Reconfigure…, Edit the graph…, Add classifiers…, Create indexes…, Remove the source…) and five tabs (`?tab=`: Pipeline, Files & loads, Errors, Configuration, Config files; `pipeline`, the old name of the first, is the graph; every tab but Config files is rendered, the others hidden, so each read still fails in one place only). Config files (`config_editor`: the source's own files under config/) is read and rendered only when it is open. Pipeline: the graph's steps with their states drawn from those reads (`graph_model`), and beside it the panel of one step (`chosen_step`: the one of `?step=`, else one of the profile `?run=` names, else the first that needs attention): its details, and its one button, Run with the profile's inputs folded (`run_form`), Follow the run while it runs, or Download for the files of a Hugging Face source not downloaded. Files & loads: `files_matrix` and `loads_rows`. `GET /sources/_rail`: the sizes and dots of the sources in the window's left column (`column`, drawn with every page of the window from what is kept), the runs alive and their number, read after the page has loaded (`read_rail`).
 - `GET /services`: the databases, set up or not, with their state (`db.status`) and the setup check's result (`db.verify`), the MCP servers and the query scheduler, and the GPU workers (`worker.list` without a ping, so nothing waits), one row each (`service_rows`) with the actions that apply to it; the inputs of an action (a start's admin password, a worker's fields, the session's database admin password) in side panels. A worker's row says "checking…" until `GET /workers/state` (a part asked once the page has loaded, on a bound of its own) pings the workers and answers each one's state: responding, with its SDP version, GPU image and the run in hand (a link when `run.list` lists it as a recorded run), or not responding and why; the row's Check asks the same address with `?name=<worker>`, which pings that worker alone, past the kept figures, and redraws its row. The outcome of `worker.add` shows the one line to run on the GPU machine with Copy, and Done back to this page. `GET /databases`, `GET /databases/<database>` (one of the three, else not found) and `GET /workers`, the pages it replaced, lead to it. The `ml` form of a source's page offers "Run on" its workers (`run.start`'s `worker`), and while a recorded run of `ml` on a worker is alive the source's classifier steps carry the worker's name.
 - `GET /runs`: `run.list` (`runs_rows`). `GET /runs/<run id>` (either form of a run id, else not found; `?offset=` where a view starts; without it, at the log's end): the run's facts, a cancel form while it is alive, and the output view.
-- `GET /system`: four tabs (`?tab=`, only the open one read and drawn): Health (whether each part of the deployment runs, `health_rows`, and in the head one sentence of it and the figures' age), Activity (the newest 200 lines of the audit log), Config files (`config_editor`) and Permissions (the table of actions by class).
+- `GET /system`: four tabs (`?tab=`, only the open one read and drawn): Health (whether each part of the deployment runs, `health_rows`, and in the head one sentence of it and the figures' age), Activity (the newest 200 lines of the audit log), Config files (`config_editor`: those of no source; `?file=` of a source's file leads to its page) and Permissions (the table of actions by class).
 
 An action, the same for every state-changing one (the Queue's actions too when posted here, a change of auto-accept always: a job's buttons in the Queue window act at once instead, through `queue`'s `POST /queue/act` and the same thread; with what `queue` adds through its `Hooks`: how their pending action is made and shown, and the thread that runs them, which asks the broker whether the session lives before it asks the scheduler): `POST /pending` with the form (`action` names the table's entry) is checked against the table without asking the broker and kept as a pending action of the session (`work.SessionWork`), answered with a redirect to `GET /pending/<id>`, which shows the `sdp` command, every input (a secret as dots), what a destructive verb destroys, and for a step-up entry a field for the management password. `POST /pending/<id>/confirm` carries that password or nothing; the pending action is taken out of the session before anything is awaited, so two confirms at once start one call. The call runs in a thread of its own, not tied to the request, under a bound of its own (`Limits.action_workers`; a cancel under `Limits.cancel_workers`, so that it gets through while long actions run; "busy" when full), through a client WITHOUT a time limit, and writes its outcome; the confirm waits for it up to `Limits.action_wait_seconds`: a refusal that came at once is shown on the pending page (`step_up_failed` and `step_up_required` put the action back, `unauthorized` and `session_ended` end the session), anything else is a redirect to `GET /actions/<id>`, which shows "under way" (an htmx poll every 2 seconds) and then the outcome. A broker that cannot be reached is an outcome there, not a logout: the pending and outcome pages ask it whether it still knows the session, as every page of the window does, and only its answer that it does not ends the session.
 
@@ -59,7 +59,7 @@ NO_SOURCE_ACTIONS = frozenset({
 WORKER_STATE_SECONDS = 20
 AUDIT_LINES = 200
 # The tabs of a source's page and of the System page (`?tab=`); the first is the one shown without one.
-SOURCE_TABS = ("graph", "files", "errors", "configuration")
+SOURCE_TABS = ("graph", "files", "errors", "configuration", "config")
 # The old name of the source page's first tab, still taken.
 SOURCE_TAB_ALIASES = {"pipeline": "graph"}
 SYSTEM_TABS = (("health", "Health"), ("activity", "Activity"), ("config", "Config files"), ("permissions", "Permissions"))
@@ -273,13 +273,13 @@ def install(api, ctx, queue_hooks):
 
         return plan
 
-    async def page(request, active, title, template, plan, build, keeps=None):
-        """A page read with `plan` in a worker of the pages' bound and drawn by `build`, once the broker, asked first, still knows the session (`queue.broker_session_error`): the page's figures and the left column's can all be kept ones. `keeps`: it is drawn from the kept figures (`kept`), its head says how old they are, and `?fresh=1` reads again the page's own ("own") or all that are of no source, marked out of date ("all")."""
+    async def page(request, active, title, template, plan, build, keeps=None, marked_too=("source.size",)):
+        """A page read with `plan` in a worker of the pages' bound and drawn by `build`, once the broker, asked first, still knows the session (`queue.broker_session_error`): the page's figures and the left column's can all be kept ones. `keeps`: it is drawn from the kept figures (`kept`), its head says how old they are, and `?fresh=1` reads again the page's own ("own") or all that are of no source, marked out of date ("all"). `marked_too`: the reads whose kept answer is taken although it is out of date (`kept.Reader`)."""
         session_id, session = ctx.current(request)
         if session is None:
             return ctx.to_login(request, clear_cookie=bool(session_id))
         fresh = kept.wants_fresh(request)
-        ask = kept.Reader(session.kept, asker(session), fresh=fresh and keeps == "own", marked_too=("source.size",))
+        ask = kept.Reader(session.kept, asker(session), fresh=fresh and keeps == "own", marked_too=marked_too)
 
         def read():
             error = queue.broker_session_error(ctx, session)
@@ -301,8 +301,22 @@ def install(api, ctx, queue_hooks):
 
     # ── sources ──
 
-    def source_plan(chosen):
-        """The reads of a Sources page: the list, then for the source `chosen(list answer)` names (None: none) the runs (before the source's figures: they say which kept ones are out of date), its state, finished files, files to run, its settings, its folders' files (what is kept although it is out of date, else in the Overview's time limit: a huge tree costs a missing size and count, never a slow page or the session, and the background reader reads it), the GPU workers (the `ml` form's "Run on") and its error logs, stopping once the session has ended."""
+    def source_tab(request):
+        tab = request.query_params.get("tab")
+        tab = SOURCE_TAB_ALIASES.get(tab, tab)
+        return tab if tab in SOURCE_TABS else SOURCE_TABS[0]
+
+    def source_marked_too(request):
+        """The reads of a Sources page whose kept answer is taken although it is out of date: the size, and on the tab Config files, which shows none of them but in the head, every one of the source, so that a file opened after a save waits for no disk."""
+        return (*kept.SOURCE_FIGURES, "source.error_logs") if source_tab(request) == "config" else ("source.size",)
+
+    def source_config_file(request, name):
+        """The file `?file=` names among those of the source `name`, relative to config/, or None without one."""
+        file = request.query_params.get("file")
+        return None if file is None else f"sources/{name}/{file}"
+
+    def source_plan(request, chosen):
+        """The reads of a Sources page: the list, then for the source `chosen(list answer)` names (None: none) the runs (before the source's figures: they say which kept ones are out of date), its state, finished files, files to run, its settings, its folders' files (what is kept although it is out of date, else in the Overview's time limit: a huge tree costs a missing size and count, never a slow page or the session, and the background reader reads it), the GPU workers (the `ml` form's "Run on"), its error logs and, only when its tab Config files is open, its configuration files (`config:<key>` per answer of `config_editor.read`), stopping once the session has ended."""
 
         def plan(ask):
             answers = {"list": ask("source.list", {})}
@@ -319,7 +333,9 @@ def install(api, ctx, queue_hooks):
             for profile in _error_log_profiles(answers["status"]):
                 answers["errors:" + profile] = ask("source.error_logs", {"name": name, "profile": profile})
                 if answers["errors:" + profile][0] == "error" and session_ends(answers["errors:" + profile][1]):
-                    break
+                    return answers
+            if source_tab(request) == "config":
+                answers.update({"config:" + key: answer for key, answer in config_editor.read(ask, source_config_file(request, name)).items()})
             return answers
 
         return plan
@@ -327,9 +343,8 @@ def install(api, ctx, queue_hooks):
     def source_build(request):
         def build(session, answers):
             listed = pages.build(answers, {"list": overview.sources_block})["list"]
-            tab = request.query_params.get("tab")
-            tab = SOURCE_TAB_ALIASES.get(tab, tab)
-            model = {"block": listed, "source_name": None, "tab": tab if tab in SOURCE_TABS else SOURCE_TABS[0], "tabs": SOURCE_TABS}
+            tab = source_tab(request)
+            model = {"block": listed, "source_name": None, "tab": tab, "tabs": SOURCE_TABS}
             if "name" not in answers:
                 return model
             name = answers["name"][1]
@@ -357,6 +372,8 @@ def install(api, ctx, queue_hooks):
                 "loads": loads_rows(status) if status["ok"] and status["found"] else {"views": [], "in_progress": []},
             })
             model.update(run_form=run_form(forms, graph_view, blocks["settings"], run), run_profiles=None if forms is None else [form["profile"] for form in forms])
+            if tab == "config":
+                model["config"] = config_editor.page_model({key.removeprefix("config:"): answer for key, answer in answers.items() if key.startswith("config:")}, source_config_file(request, name), name)
             return model
 
         return build
@@ -399,13 +416,13 @@ def install(api, ctx, queue_hooks):
                 return None
             return next((row["name"] for row in rows if row["href"]), None)
 
-        return await page(request, "sources", "Sources", "source.html", source_plan(first_plain), source_build(request), keeps="own")
+        return await page(request, "sources", "Sources", "source.html", source_plan(request, first_plain), source_build(request), keeps="own", marked_too=source_marked_too(request))
 
     @api.get("/sources/{name}")
     async def source_page(request: Request, name: str):
         if not actions.is_plain_name(name):
             return _not_found()
-        return await page(request, "sources", f"Source {name}", "source.html", source_plan(lambda answer: name), source_build(request), keeps="own")
+        return await page(request, "sources", f"Source {name}", "source.html", source_plan(request, lambda answer: name), source_build(request), keeps="own", marked_too=source_marked_too(request))
 
     # ── services ──
 
@@ -592,10 +609,12 @@ def install(api, ctx, queue_hooks):
 
     @api.get("/system")
     async def system_page(request: Request):
-        """The open tab, which alone is read, so that no other tab waits for the reads of Health. On Health the workers are pinged only on Refresh; otherwise their state is the last one kept, and not checked once that answer is out of date (the Services page pings them again). The scheduler and the chat's sandbox are asked as the top bar asks them (`status.read`), once the broker has confirmed the session."""
+        """The open tab, which alone is read, so that no other tab waits for the reads of Health. On Health the workers are pinged only on Refresh; otherwise their state is the last one kept, and not checked once that answer is out of date (the Services page pings them again). The scheduler and the chat's sandbox are asked as the top bar asks them (`status.read`), once the broker has confirmed the session. A source's configuration file is on the source's page."""
         tab = request.query_params.get("tab")
         tab = tab if tab in dict(SYSTEM_TABS) else SYSTEM_TABS[0][0]
         chosen = request.query_params.get("file")
+        if tab == "config" and config_editor.source_file(chosen) is not None:
+            return RedirectResponse(config_editor.address(chosen), status_code=303)
         _, session = ctx.current(request)
 
         def health_plan(ask):

@@ -1,4 +1,4 @@
-{#- One source's page: its head row (name, platform, data types, size and dump files, the states that apply; at the right the age of the figures and the menu of what is seldom done), and four tabs as links `?tab=` (every tab rendered, the others hidden). Pipeline: the execution graph (`_graph.html`) and beside it the panel of one step (`graph.selected`, `management.chosen_step`): its details, its run's inputs folded under Options (`run_form`) and its one button: Run, Follow the run while it runs, Download for a Hugging Face source not downloaded; without a graph (its settings could not be read) the panel is the run form of one of the profiles listed in the graph's place. Files & loads holds the finished files per stage and data type and the loads per database. `/sources` shows the first source with a plain name, or an empty state. -#}
+{#- One source's page: its head row (name, platform, data types, size and dump files, the states that apply; at the right the age of the figures and the menu of what is seldom done), and five tabs as links `?tab=` (every tab but Config files rendered, the others hidden). Pipeline: the execution graph (`_graph.html`) and beside it the panel of one step (`graph.selected`, `management.chosen_step`): its details, its run's inputs folded under Options (`run_form`) and its one button: Run, Follow the run while it runs, Download for a Hugging Face source not downloaded; without a graph (its settings could not be read) the panel is the run form of one of the profiles listed in the graph's place. Files & loads holds the finished files per stage and data type and the loads per database. Config files, drawn only when open, holds the source's own files under config/ and the editor of the open one (`config`, `config_editor.page_model`). `/sources` shows the first source with a plain name, or an empty state. -#}
 {% extends "frame.html" %}
 {% import "_forms.html" as forms with context %}
 
@@ -54,7 +54,7 @@
 {%- endif %}
 
 <nav class="tabs stabs" aria-label="Source">
-  {%- for key, label in (("graph", "Pipeline"), ("files", "Files & loads"), ("errors", "Errors"), ("configuration", "Configuration")) %}
+  {%- for key, label in (("graph", "Pipeline"), ("files", "Files & loads"), ("errors", "Errors"), ("configuration", "Configuration"), ("config", "Config files")) %}
   <a class="tab{{ ' on' if key == tab else '' }}" href="/sources/{{ source_name }}?tab={{ key }}"{% if key == tab %} aria-current="page"{% endif %}>{{ label }}{% if key == "errors" and failed_files %} <span class="n">{{ failed_files }}</span>{% endif %}</a>
   {%- endfor %}
 </nav>
@@ -298,6 +298,16 @@
   <p class="muted">The configuration is not known: the source's state could not be read.</p>
   {%- endif %}
 </div>
+
+{%- if tab == "config" %}
+{%- with files = config.files, chosen = config.chosen, editor = config.editor %}
+{%- if files.groups or files.failure or editor.name or editor.line %}
+{% include "_config_files.html" %}
+{%- else %}
+<p class="muted">This source has no config files.</p>
+{%- endif %}
+{%- endwith %}
+{%- endif %}
 {%- endif %}
 </main>
 {% endblock %}

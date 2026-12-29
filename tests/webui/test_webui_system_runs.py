@@ -1,4 +1,4 @@
-"""Tests for the System page's tab Health, the way to its tab Config files, and the states of the Runs page (`webui/management.py` `health_rows`, `runs_rows`; `webui/config_editor.py`)."""
+"""Tests for the System page's tab Health, the way to a configuration file from its old addresses, and the states of the Runs page (`webui/management.py` `health_rows`, `runs_rows`; `webui/config_editor.py`)."""
 
 from __future__ import annotations
 
@@ -59,15 +59,15 @@ def test_health_has_a_row_for_every_part_and_a_failed_read_costs_only_its_own(cl
         assert now[failed][2] == words.CODE_SENTENCES["timeout"] or key == "counts", key
 
 
-def test_the_old_config_address_leads_to_the_tab_with_its_file_and_a_save_stays_there(client, broker):
-    """Bug class: a link to a configuration file losing the file (or its name's characters) on the way to the System page, the tab waiting for the reads of Health (which every save makes due again), or a saved file's answer with no place on that page to go to."""
-    name = "sources/reddit/ml.yaml"
+def test_the_old_config_addresses_lead_to_the_files_tab_and_a_save_stays_there(client, broker):
+    """Bug class: a link to a configuration file losing the file (or its name's characters) on the way to its source's page or the System page, a redirect built from a name that is no plain source name, the System page's tab waiting for the reads of Health (which every save makes due again), or a saved file's answer with no place on that page to go to."""
+    name = "db/postgres.yaml"
     broker.answers["config.list"] = {"data": {"files": [{"name": name, "editable": True}]}}
     broker.answers["config.show"] = lambda fields: {"data": {"name": fields["file"], "editable": True, "text": "a: 1\n"}}
     broker.answers["config.set"] = {"exit_code": 0, "output": "", "errors": ""}
 
-    moved = client.get("/config?file=sources/reddit/ml.yaml")
-    assert moved.status_code == 303 and moved.headers["location"] == "/system?tab=config&file=sources%2Freddit%2Fml.yaml"
+    moved = client.get("/config?file=db/postgres.yaml")
+    assert moved.status_code == 303 and moved.headers["location"] == "/system?tab=config&file=db%2Fpostgres.yaml"
     broker.calls.clear()
     page = main_html(client.get(moved.headers["location"]).text)
     assert broker.kinds() == ["call"] * 3 and broker.verbs_called() == ["audit.list", "config.list", "config.show"]
@@ -75,7 +75,14 @@ def test_the_old_config_address_leads_to_the_tab_with_its_file_and_a_save_stays_
 
     assert 'hx-post="/config/save" hx-target="#config-editor" hx-swap="outerHTML"' in page and '<section id="config-editor"' in page
     saved = client.post("/config/save", data={"form_token": form_token(client), "file": name, "text": "a: 2\n"}, headers={"origin": ORIGIN, "hx-request": "true"}).text
-    assert saved.count('<section id="config-editor"') == 1 and "Saved. Takes effect at the next run." in saved and ">\na: 2\n</textarea>" in saved
+    assert saved.count('<section id="config-editor"') == 1 and "Saved. Takes effect when the database restarts." in saved and ">\na: 2\n</textarea>" in saved
+
+    for old in ("/config?file=sources/reddit/m%26l.yaml", "/system?tab=config&file=sources/reddit/m%26l.yaml"):
+        moved = client.get(old)
+        assert moved.status_code == 303 and moved.headers["location"] == "/sources/reddit?tab=config&file=m%26l.yaml", old
+    assert 'name="file" value="sources/reddit/m&amp;l.yaml"' in main_html(client.get(moved.headers["location"]).text)
+    assert client.get("/config?file=sources/..%2Fevil/ml.yaml").headers["location"].startswith("/system?tab=config&file=")
+    assert client.get("/system?tab=config&file=sources/a%20b/ml.yaml").status_code == 200
 
 
 def test_a_failed_run_says_failed_and_a_finished_one_finished(client, broker):

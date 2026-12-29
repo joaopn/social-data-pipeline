@@ -2,7 +2,7 @@
 
 - A pending action is an action the operator chose and has not confirmed yet: its id (random, 16 bytes, url-safe), the action's name, its checked fields (a secret in `actions.Hidden`), when it was made, whether its confirmation needs the management password again (by the entry's class, or for a change of the scheduler's auto-accept by what it changes), and for the Queue what its page shows (`shown`: for an approval the whole record of the job as the scheduler sent it). It lives five minutes (on the injected clock); a session keeps at most sixteen, and a seventeenth drops the oldest; the oldest are also dropped while the records they hold are more than 4 MiB together. Taking it out (`take_pending`) is one step under the session's lock, so two confirms of one action at once get it once.
 - An outcome is what one confirmed action came to, written by the thread that runs the call and read by the pages: under way, a result (the exit code and the cleaned end of the output and the errors, at most 16 KiB of each; for `run.start` the run's id; for the scheduler's entries what the scheduler answered: whether a killed job was running, the start of an EXPLAIN's plan, at most 16 KiB, the target's new auto-accept settings), or a refusal (its code, its sentence and, for `failed`, the cleaned end of the errors; for the scheduler's `explain_failed` the start of the database's error text, for `not_pending` the job's phase). Whether a refusal came from the scheduler is kept (`from_door`): only the broker's codes end a session or put an action back. A session keeps the newest 32; finished ones are evicted before running ones. An outcome holds no secret: neither the fields of its action nor the management password.
-- An output view is the state of one output of a run that a page shows: the offset it asks for next, the unfinished end of the last piece (at most 64 KiB, held until its line is whole), how many bytes it has shown, and whether it shows pieces or Docker's tail. At most eight per session; the oldest is dropped.
+- An output view is the state of one output of a run that a page shows: the offset it asks for next, the unfinished end of the last piece (at most 64 KiB, held until its line is whole), how many bytes it has shown, and whether it starts from the log's end, shows pieces or shows Docker's tail. At most eight per session; the oldest is dropped.
 
 No `repr` here shows a field, a secret or a text. Standard library and this package only.
 """
@@ -265,7 +265,7 @@ class Outcome:
 
 @dataclass
 class View:
-    """The state of one output view."""
+    """The state of one output view. `mode`: `start`, or `end` for a view that starts from the log's end, until its first answer; then `append` (pieces) or `tail` (Docker's)."""
 
     run_id: str
     offset: int

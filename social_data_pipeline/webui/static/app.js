@@ -56,6 +56,52 @@ document.addEventListener("htmx:configRequest", function (event) {
   }, true);
 })();
 
+// A run's output view that starts from the log's end (.output-view[data-from-end]) is kept scrolled to its bottom as output arrives (a piece in the place of .output-next, or Docker's tail in the place of all of it) while it is at its bottom (within 40 px, judged before the swap): once the user has scrolled up it is left alone, until it is scrolled back down. The box grows with its first piece, after the browser has gone to #output-title, so it is then brought into the window, once, unless the user has scrolled the page (.main) by then: it is neither at its top nor where the address's #output-title put it.
+(function () {
+  var NEAR = 40;
+  var brought = false;
+  // What was found before the swap under way: whether the view was at its bottom, and whether the page was where the browser put it.
+  var follow = false;
+  var untouched = false;
+
+  function viewOf(target) {
+    return target instanceof Element ? target.closest(".output-view[data-from-end]") : null;
+  }
+
+  function unscrolled(page) {
+    if (page.scrollTop === 0) {
+      return true;
+    }
+    var title = document.getElementById("output-title");
+    var atTitle = Math.abs(title.getBoundingClientRect().top - page.getBoundingClientRect().top) <= 2;
+    var atEnd = page.scrollHeight - page.scrollTop - page.clientHeight <= 2;
+    return window.location.hash === "#output-title" && (atTitle || atEnd);
+  }
+
+  document.addEventListener("htmx:beforeSwap", function (event) {
+    var view = viewOf(event.detail.target);
+    if (view) {
+      follow = view.scrollHeight - view.scrollTop - view.clientHeight <= NEAR;
+      untouched = unscrolled(view.closest(".main"));
+    }
+  });
+  document.addEventListener("htmx:afterSwap", function (event) {
+    var view = viewOf(event.target);
+    if (!view) {
+      return;
+    }
+    if (follow) {
+      view.scrollTop = view.scrollHeight;
+    }
+    if (!brought && view.querySelector(".output-piece")) {
+      brought = true;
+      if (untouched) {
+        view.scrollIntoView({ block: "nearest" });
+      }
+    }
+  });
+})();
+
 // The browser's storage, wrapped: a private window or blocked site data makes every read null and every write a no-op.
 var sdpStore = {
   get: function (key) {

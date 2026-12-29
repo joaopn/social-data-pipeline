@@ -19,7 +19,7 @@ pytest.importorskip("starlette.testclient")
 from webui_helpers import ORIGIN, RUN_ID, form_token, log_in, wait_until
 
 from social_data_pipeline.control import client as broker_client
-from social_data_pipeline.webui import output, words
+from social_data_pipeline.webui import actions, output, words
 from social_data_pipeline.webui.cleaning import clean_log_text
 
 LIVE_ID = "live-0123456789ab"
@@ -27,7 +27,7 @@ HX = {"hx-request": "true"}
 
 
 class LogServer:
-    """Answers `run.logs` like the broker for a recorded run: pieces of at most `piece` bytes of `log` (ASCII), state `running` until `ended` is set (or, with `end_when_read`, once the whole log was served)."""
+    """Answers `run.logs` like the broker for a recorded run: pieces of at most `piece` bytes of `log` (ASCII), state `running` until `ended` is set (or, with `end_when_read`, once the whole log was served). An offset past the end, as a view that starts from the end asks first, is answered with the log's size and serves nothing."""
 
     def __init__(self, log, piece=7, end_when_read=True, state_when_ended="finished"):
         self.data = log.encode("ascii")
@@ -39,9 +39,9 @@ class LogServer:
 
     def __call__(self, fields):
         self.asked.append(fields)
-        offset = fields["offset"]
+        offset = min(fields["offset"], len(self.data))
         chunk = self.data[offset:offset + min(self.piece, fields["limit"])]
-        if self.end_when_read and offset + len(chunk) >= len(self.data):
+        if self.end_when_read and fields["offset"] <= len(self.data) and offset + len(chunk) >= len(self.data):
             self.ended = True
         state = self.state_when_ended if self.ended else "running"
         return {"data": {"id": fields["run_id"], "kind": "web", "state": state, "text": chunk.decode("ascii"), "next_offset": offset + len(chunk), "complete": self.ended}}
@@ -109,7 +109,8 @@ def test_the_pieces_shown_are_the_cleaned_whole_log(client, broker, piece):
     shown, steps = follow(client, first_request(client, RUN_ID))
     assert shown == clean_log_text(MIXED_LOG)
     offsets = [fields["offset"] for fields in server.asked]
-    assert offsets == sorted(offsets) and offsets[0] == 0 and offsets[-1] == len(MIXED_LOG)
+    assert offsets[0] == actions.LOG_OFFSET_MAX
+    assert offsets[1:] == sorted(offsets[1:]) and offsets[1] == 0 and offsets[-1] == len(MIXED_LOG)
     assert all(fields["limit"] == 65536 for fields in server.asked)
     for step in steps[:-1]:
         assert all(piece.endswith("\n") for piece in step["pieces"])
@@ -147,6 +148,7 @@ def test_a_tail_replaces_what_is_shown(client, broker):
 def test_a_recorded_run_turning_into_a_tail_and_back(client, broker):
     """Bug class: a view that keeps appending when the run's supervisor went away and the answer became Docker's tail (or the reverse), mixing the two outputs."""
     answers = iter([
+        {"data": {"id": RUN_ID, "kind": "web", "state": "running", "text": "", "next_offset": 4, "complete": False}},
         {"data": {"id": RUN_ID, "kind": "web", "state": "running", "text": "one\n", "next_offset": 4, "complete": False}},
         {"data": {"id": RUN_ID, "kind": "web", "state": "detached", "text": "one\ntwo\n", "next_offset": None, "complete": False}},
         {"data": {"id": RUN_ID, "kind": "web", "state": "lost", "text": "two\n", "next_offset": 8, "complete": True}},
@@ -174,10 +176,13 @@ def test_the_triggers_follow_the_answer(client, broker):
     broker.answers["run.logs"] = live
     _, steps = follow(client, first_request(client, RUN_ID), steps_max=2)
     assert [step["trigger"] for step in steps] == ["load delay:3s", "load delay:3s"]
-    full = LogServer("y" * 70000 + "\n", piece=65536, end_when_read=False)
+    full = LogServer("x" * 5000 + "\n" + "y" * 65000 + "\n", piece=65536, end_when_read=False)
     broker.answers["run.logs"] = full
     _, steps = follow(client, first_request(client, RUN_ID), steps_max=2)
     assert steps[0]["trigger"] == "load" and steps[1]["trigger"] == "load delay:3s"
+    # The view starts at the last piece of the log, without the line cut there, and says so.
+    assert [fields["offset"] for fields in full.asked] == [actions.LOG_OFFSET_MAX, 70002 - 65536, 70002]
+    assert steps[0]["pieces"] == ["y" * 65000 + "\n"] and f'<a href="/runs/{RUN_ID}?offset=0#output-title">Show from the start</a>' in steps[0]["text"]
     broker.answers["run.logs"] = LogServer("a\nb\nc\n", piece=2)
     _, steps = follow(client, first_request(client, RUN_ID))
     assert [step["trigger"] for step in steps] == ["load delay:3s", "load delay:3s", "load", None]

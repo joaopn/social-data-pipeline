@@ -4,12 +4,12 @@ Pages, each read in one worker of the pages' bound, each block failing on its ow
 
 - `GET /sources` and `GET /sources/<name>` (a plain name, else not found): one source (of `source.list`), the one named or the first with a plain name: its ingestion state (`source.status`), the finished files per stage (`source.progress`), the runs (`run.list`, for the stages that run now), the error logs (`source.error_logs`, once per profile of the source among `postgres_ingest`, `postgres_ml`, `mongo_ingest`; one too large to send is answered with the terminal command to use instead), its settings (`source.settings`, from which `graph` builds its execution graph) and the files of its folders (`source.size`, with the Overview's short time limit: its size and its dumps folder's file count), shown as a head row (its figures and states, `source_stats`, and a menu: Reconfigure…, Edit the graph…, Add classifiers…, Create indexes…, Remove the source…) and four tabs (`?tab=`: Pipeline, Files & loads, Errors, Configuration; `pipeline`, the old name of the first, is the graph; every tab is rendered, the others hidden, so each read still fails in one place only). Pipeline: the graph's steps with their states drawn from those reads (`graph_model`), and beside it the panel of one step (`chosen_step`: the one of `?step=`, else one of the profile `?run=` names, else the first that needs attention): its details, and its one button, Run with the profile's inputs folded (`run_form`), Follow the run while it runs, or Download for the files of a Hugging Face source not downloaded. Files & loads: `files_matrix` and `loads_rows`. `GET /sources/_rail`: the sizes and dots of the sources in the window's left column (`column`, drawn with every page of the window from what is kept), the runs alive and their number, read after the page has loaded (`read_rail`).
 - `GET /services`: the databases, set up or not, with their state (`db.status`) and the setup check's result (`db.verify`), the MCP servers and the query scheduler, and the GPU workers (`worker.list` without a ping, so nothing waits), one row each (`service_rows`) with the actions that apply to it; the inputs of an action (a start's admin password, a worker's fields, the session's database admin password) in side panels. A worker's row says "checking…" until `GET /workers/state` (a part asked once the page has loaded, on a bound of its own) pings the workers and answers each one's state: responding, with its SDP version, GPU image and the run in hand (a link when `run.list` lists it as a recorded run), or not responding and why; the row's Check asks the same address with `?name=<worker>`, which pings that worker alone, past the kept figures, and redraws its row. The outcome of `worker.add` shows the one line to run on the GPU machine with Copy, and Done back to this page. `GET /databases`, `GET /databases/<database>` (one of the three, else not found) and `GET /workers`, the pages it replaced, lead to it. The `ml` form of a source's page offers "Run on" its workers (`run.start`'s `worker`), and while a recorded run of `ml` on a worker is alive the source's classifier steps carry the worker's name.
-- `GET /runs`: `run.list` (`runs_rows`). `GET /runs/<run id>` (either form of a run id, else not found; `?offset=` where a view starts): the run's facts, a cancel form while it is alive, and the output view.
+- `GET /runs`: `run.list` (`runs_rows`). `GET /runs/<run id>` (either form of a run id, else not found; `?offset=` where a view starts; without it, at the log's end): the run's facts, a cancel form while it is alive, and the output view.
 - `GET /system`: four tabs (`?tab=`, only the open one read and drawn): Health (whether each part of the deployment runs, `health_rows`, and in the head one sentence of it and the figures' age), Activity (the newest 200 lines of the audit log), Config files (`config_editor`) and Permissions (the table of actions by class).
 
 An action, the same for every state-changing one (the Queue's actions too when posted here, a change of auto-accept always: a job's buttons in the Queue window act at once instead, through `queue`'s `POST /queue/act` and the same thread; with what `queue` adds through its `Hooks`: how their pending action is made and shown, and the thread that runs them, which asks the broker whether the session lives before it asks the scheduler): `POST /pending` with the form (`action` names the table's entry) is checked against the table without asking the broker and kept as a pending action of the session (`work.SessionWork`), answered with a redirect to `GET /pending/<id>`, which shows the `sdp` command, every input (a secret as dots), what a destructive verb destroys, and for a step-up entry a field for the management password. `POST /pending/<id>/confirm` carries that password or nothing; the pending action is taken out of the session before anything is awaited, so two confirms at once start one call. The call runs in a thread of its own, not tied to the request, under a bound of its own (`Limits.action_workers`; a cancel under `Limits.cancel_workers`, so that it gets through while long actions run; "busy" when full), through a client WITHOUT a time limit, and writes its outcome; the confirm waits for it up to `Limits.action_wait_seconds`: a refusal that came at once is shown on the pending page (`step_up_failed` and `step_up_required` put the action back, `unauthorized` and `session_ended` end the session), anything else is a redirect to `GET /actions/<id>`, which shows "under way" (an htmx poll every 2 seconds) and then the outcome. A broker that cannot be reached is an outcome there, not a logout: the pending and outcome pages ask it whether it still knows the session, as every page of the window does, and only its answer that it does not ends the session.
 
-The output view (`GET /runs/<run id>/output?offset=<n>&view=<id>`, an htmx partial; see `output`): each answer carries the next request itself. Pieces of log files go through a bound of their own (`Limits.piece_workers`) and tails of Docker through another (`Limits.tail_workers`), apart from the pages', and are answered "busy, trying again" when theirs is full. A request for an offset below what the view has shown appends nothing and stops the view; a view that stops on an error shows its unfinished line first. An htmx poll of an outcome that is no longer kept gets a part that says so and polls no more. A request of htmx whose session has ended gets an empty answer with `HX-Redirect` to the login page. Every route here answers GET only (a HEAD is 405): a GET of a run page makes an output view's state, and a HEAD must change nothing.
+The output view (`GET /runs/<run id>/output?offset=<n>&view=<id>`, an htmx partial; see `output`): each answer carries the next request itself. The first request of a view that starts from the log's end asks the broker twice: for the log's size, then for the last piece. Pieces of log files go through a bound of their own (`Limits.piece_workers`) and tails of Docker through another (`Limits.tail_workers`), apart from the pages', and are answered "busy, trying again" when theirs is full. A request for an offset below what the view has shown appends nothing and stops the view; a view that stops on an error shows its unfinished line first. An htmx poll of an outcome that is no longer kept gets a part that says so and polls no more. A request of htmx whose session has ended gets an empty answer with `HX-Redirect` to the login page. Every route here answers GET only (a HEAD is 405): a GET of a run page makes an output view's state, and a HEAD must change nothing.
 """
 
 import logging
@@ -490,7 +490,8 @@ def install(api, ctx, queue_hooks):
     async def run_page(request: Request, run_id: str):
         if not actions.is_run_id(run_id):
             return _not_found()
-        offset = _offset(request.query_params.get("offset"))
+        offset_text = request.query_params.get("offset")
+        offset, from_end = _offset(offset_text), offset_text is None
         if offset is None:
             return _not_found()
 
@@ -498,8 +499,8 @@ def install(api, ctx, queue_hooks):
             block = pages.build(answers, {"runs": partial(pages.run_facts_block, run_id=run_id)})["runs"]
             if block["ok"] and block["run"] is not None:
                 block["run"] = runs_rows([block["run"]], time.time())[0]
-            view_id = session.work.add_view(View(run_id=run_id, offset=offset))
-            return {"run_id": run_id, "block": block, "view_id": view_id, "first_href": output_href(run_id, offset, view_id), "offset": offset}
+            view_id = session.work.add_view(View(run_id=run_id, offset=offset, mode="end" if from_end else "start"))
+            return {"run_id": run_id, "block": block, "view_id": view_id, "first_href": output_href(run_id, offset, view_id), "offset": offset, "from_end": from_end}
 
         return await page(request, "runs", f"Run {run_id}", "run.html", plan_of(("runs", "run.list", {"limit": RUN_PAGE_LIST_LIMIT})), build)
 
@@ -523,11 +524,26 @@ def install(api, ctx, queue_hooks):
             return ctx.render("output.html", text="", preview="", end=VIEW_BEHIND, continue_href=None, errors=None, next_href=None, trigger=None)
         tail = run_id.startswith("live-") or view.mode == "tail"
         ask = asker(session)
-        answer = await (ctx.tails if tail else ctx.pieces).run(lambda: ask("run.logs", {"run_id": run_id, "offset": offset, "limit": limits.log_piece_bytes}))
+
+        def piece(at):
+            return ask("run.logs", {"run_id": run_id, "offset": at, "limit": limits.log_piece_bytes})
+
+        def read():
+            """(the offset asked, the answer): for a view that starts from the end the last piece of the log, once its size is known."""
+            if tail or view.mode != "end":
+                return offset, piece(offset)
+            answer = piece(actions.LOG_OFFSET_MAX)
+            size = output.log_size(answer)
+            if size is None:
+                return offset, answer
+            start = max(0, size - limits.log_piece_bytes)
+            return start, piece(start)
+
+        made = await (ctx.tails if tail else ctx.pieces).run(read)
         same = output_href(run_id, offset, view_id)
-        if answer is BUSY_GATE:
+        if made is BUSY_GATE:
             return ctx.render("output.html", text="", preview=OUTPUT_BUSY, end=None, continue_href=None, errors=None, next_href=same, trigger=output.BUSY_TRIGGER)
-        kind, value = answer
+        asked, (kind, value) = made
         if kind == "error":
             if session_ends(value):
                 ctx.sessions.forget(session_id)
@@ -538,7 +554,7 @@ def install(api, ctx, queue_hooks):
             return ctx.render("output.html", text=output.flush(view), preview="", end=shown["sentence"], continue_href=None, errors=shown["errors"], next_href=None, trigger=None)
         try:
             data = value["data"] if isinstance(value, dict) else None
-            step = output.advance(view, offset, data, limit=limits.log_piece_bytes, held_max=limits.view_held_bytes, shown_max=limits.view_shown_bytes)
+            step = output.advance(view, asked, data, limit=limits.log_piece_bytes, held_max=limits.view_held_bytes, shown_max=limits.view_shown_bytes)
         except output.ShapeError:
             return ctx.render("output.html", text=output.flush(view), preview="", end=pages.SHAPE_SENTENCE, continue_href=None, errors=None, next_href=None, trigger=None)
         headers = {"HX-Retarget": f"#view-{view_id}", "HX-Reswap": "innerHTML"} if step.replace else None
@@ -547,6 +563,7 @@ def install(api, ctx, queue_hooks):
             text=step.text, preview=step.preview, end=step.end, errors=None,
             continue_href=f"/runs/{run_id}?offset={step.continue_offset}" if step.continue_offset is not None else None,
             next_href=output_href(run_id, step.offset, view_id) if step.trigger else None, trigger=step.trigger,
+            earlier_href=f"/runs/{run_id}?offset=0#output-title" if step.earlier else None,
         )
 
     # ── system ──

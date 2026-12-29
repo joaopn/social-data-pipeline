@@ -1,4 +1,4 @@
-{#- One run's page, as the mock-up's Runs section draws a run: its profile and source with its state, the command it stands for, its facts, a cancel while it is alive, and the output view (a read-only stream the browser asks piece by piece, see `output`). -#}
+{#- One run's page, as the mock-up's Runs section draws a run: its profile and source with its state, the command it stands for, its facts, a cancel while it is alive, and the output view (a read-only stream the browser asks piece by piece, see `output`; `data-from-end`: it starts at the log's end, and app.js keeps it scrolled there). -#}
 {% extends "frame.html" %}
 {% import "_forms.html" as forms with context %}
 {% block shell %}
@@ -41,7 +41,7 @@
 
 <section class="mt-l" aria-labelledby="output-title">
   <div class="row"><h2 id="output-title">Output{% if offset %} <small>from byte {{ offset }}</small>{% endif %}</h2><span class="right muted small">a read-only log stream, not a terminal</span></div>
-  <div class="output-view" id="view-{{ view_id }}" aria-live="polite">
+  <div class="output-view" id="view-{{ view_id }}"{% if from_end %} data-from-end{% endif %} aria-live="polite">
     <div class="output-next" hx-get="{{ first_href }}" hx-trigger="load" hx-swap="outerHTML"><span class="muted">Loading the output...</span></div>
   </div>
 </section>

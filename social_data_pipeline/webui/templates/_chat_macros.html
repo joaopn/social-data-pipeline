@@ -1,4 +1,4 @@
-{#- Macros of the Chat window: `runs` draws the inline runs of `prose`, `align` the class of a table's cell for its column's alignment, `event` one event of `chat.event_model` as the mock-up draws it (a question is a bubble on the right, the assistant's text prose, a tool call a slim row whose input opens from it, a result a row under it, a file the plot card, with its buttons: for an image its download and the files of the chat's list with the same stem, its data, its chart spec, its code and the table view of its CSV; when the card has a chart spec (`spec`, a `.vl.json` of the same stem), an empty `.vl-chart` whose `data-vl-spec` is the spec's address, where `static/plots.js` draws the chart, the image staying as the fallback). Every text is drawn from its runs of `statements.visible` through `vis` and escaped by the template; nothing of the runner becomes markup or an attribute but a checked file's address. -#}
+{#- Macros of the Chat window: `runs` draws the inline runs of `prose`, `align` the class of a table's cell for its column's alignment, `blocks` the blocks of `prose` (a heading `deeper` levels below its own), `event` one event of `chat.event_model` as the mock-up draws it (a question is a bubble on the right, the assistant's text prose, a tool call a slim row whose input opens from it, a result a row under it, a file the plot card, with its buttons: for an image its download and the files of the chat's list with the same stem, its data, its chart spec, its code and the table view of its CSV; when the card has a chart spec (`spec`, a `.vl.json` of the same stem), an empty `.vl-chart` whose `data-vl-spec` is the spec's address, where `static/plots.js` draws the chart, the image staying as the fallback; a change of the chat's document a line per figure, by its name (a name of the runner's rule), which app.js makes a link to the figure with its number while the document shown holds it). Every text is drawn from its runs of `statements.visible` through `vis` and escaped by the template; nothing of the runner becomes markup or an attribute but a checked file's address. -#}
 {% from "_queue_macros.html" import vis %}
 {% macro runs(items) -%}
 {%- for run in items -%}
@@ -8,14 +8,10 @@
 {% macro align(value) -%}
 {%- if value == "center" %} class="al-c"{% elif value == "right" %} class="al-r"{% endif -%}
 {%- endmacro %}
-{% macro event(item) -%}
-{%- if item.kind == "user" %}
-<div class="msg user">{{ vis(item.parts) }}</div>
-{%- elif item.kind == "text" %}
-<div class="msg bot prose">
-{%- for block in item.blocks %}
+{% macro blocks(items, deeper=2) -%}
+{%- for block in items %}
 {%- if block.kind == "p" %}<p>{{ runs(block.runs) }}</p>
-{%- elif block.kind == "h" %}<h{{ block.level + 2 }}>{{ runs(block.runs) }}</h{{ block.level + 2 }}>
+{%- elif block.kind == "h" %}<h{{ block.level + deeper }}>{{ runs(block.runs) }}</h{{ block.level + deeper }}>
 {%- elif block.kind == "quote" %}<blockquote>{{ runs(block.runs) }}</blockquote>
 {%- elif block.kind == "code" %}<pre class="chat-code">
 {{ vis(block.parts) }}</pre>
@@ -25,6 +21,13 @@
 {%- elif block.kind == "hr" %}<hr>
 {%- endif %}
 {%- endfor %}
+{%- endmacro %}
+{% macro event(item) -%}
+{%- if item.kind == "user" %}
+<div class="msg user">{{ vis(item.parts) }}</div>
+{%- elif item.kind == "text" %}
+<div class="msg bot prose">
+{{- blocks(item.blocks) }}
 {%- if item.cut %}<p class="muted">(The text is cut here: the page shows its first 64 KiB.)</p>{% endif %}
 </div>
 {%- elif item.kind == "tool" %}
@@ -43,6 +46,12 @@
 {%- elif item.kind == "error" %}
 <p class="note crit chat-error">{{ vis(item.parts) }}</p>
 {%- elif item.kind == "title" %}
+{%- elif item.kind == "document" %}
+{%- for figure in item.figures %}
+<a class="docref" data-figure="{{ figure.name }}"><span aria-hidden="true">▤</span><span><span class="fig-ref">{{ figure.name }}</span> {{ figure.done }}</span></a>
+{%- else %}
+<a class="docref"><span aria-hidden="true">▤</span><span>{{ item.line }}</span></a>
+{%- endfor %}
 {%- elif item.kind == "skipped" %}
 <p class="chat-unknown small muted">{{ item.line }}{% if item.href %} <a href="{{ item.href }}">Continue from this event</a>{% endif %}</p>
 {%- else %}

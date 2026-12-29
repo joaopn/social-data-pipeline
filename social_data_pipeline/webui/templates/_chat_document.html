@@ -1,0 +1,57 @@
+{#- The chat's document (`chat.document_model`), the middle column of `chat.html` when the chat has one, and the answer of `GET /chat/<id>/document`, which it asks whenever a turn has ended and which takes its place (app.js keeps the reader's place). Its heading: the chat's title and the Version menu (what each kept version changed, newest first; the shown one marked, the others with Restore, which posts at once). Then its sections: the questions as they were asked (the first as the heading, the later ones under it), the figures (number, title, chart as in the conversation's file card, the files' buttons, the query in a closed details; a job's query is asked when it is opened) and the texts between them. Every text is drawn from its runs through `vis` and escaped; only a checked file's address, a checked figure's name, a job's id and numbers are attributes. -#}
+{% from "_queue_macros.html" import vis %}
+{% import "_chat_macros.html" as m %}
+<article class="doc" id="chat-document" hx-get="/chat/{{ chat_id }}/document?version={{ document.version or 0 }}" hx-trigger="sdp-turn-ended from:body" hx-swap="outerHTML settle:0ms">
+  <div class="row doc-head">
+    <h1>{% if chat_title %}{{ vis(chat_title) }}{% else %}Document{% endif %}</h1>
+    {%- if document.versions %}
+    <details class="menu vers right"><summary class="btn sm">Version {{ document.version }} <span aria-hidden="true">▾</span></summary>
+      <div class="vers-list">
+        {%- for version in document.versions %}
+        <div class="row"><b>{{ version.version }}</b><span class="grow">{{ version.said }}</span>{% if version.shown %}<span class="muted">shown</span>{% else %}<form method="post" action="/chat/{{ chat_id }}/document/restore"><input type="hidden" name="form_token" value="{{ form_token }}"><input type="hidden" name="version" value="{{ version.version }}"><button type="submit" class="btn sm" aria-label="Restore version {{ version.version }}">Restore</button></form>{% endif %}</div>
+        {%- endfor %}
+      </div>
+    </details>
+    {%- endif %}
+  </div>
+  <div id="chat-document-line" class="doc-line" role="status"></div>
+  {%- for section in document.sections %}
+  <section{% if not section.questions %} class="rep"{% endif %}>
+    {%- for question in section.questions %}
+    <p class="ask{{ '' if loop.first else ' more' }}">{% if question is none %}<span class="muted">Question not found</span>{% else %}{{ vis(question) }}{% endif %}</p>
+    {%- endfor %}
+    {%- for item in section["items"] %}
+    {%- if item.kind == "text" %}
+    {%- if loop.first or loop.previtem.kind != "text" %}
+    <div class="prose">
+    {%- endif %}
+    {{- m.blocks([item.block], 1) }}
+    {%- if loop.last or loop.nextitem.kind != "text" %}
+    </div>
+    {%- endif %}
+    {%- else %}
+    <div class="plot fig" id="figure-{{ item.number }}" data-figure="{{ item.name }}">
+      <div class="row fig-head"><h3>Figure {{ item.number }}{% if item.title %}. {{ vis(item.title) }}{% endif %}</h3></div>
+      {%- if item.spec %}<div class="vl-chart" data-vl-spec="{{ item.spec }}"></div><p class="vl-note small muted" hidden></p>{% endif %}
+      {%- if item.image %}<img class="chat-image" src="{{ item.image }}" alt="Figure {{ item.number }}">{% endif %}
+      {%- if item.line %}<p class="small muted">{{ item.line }}</p>{% endif %}
+      {%- if item.buttons %}<div class="row wrap mt">{% for button in item.buttons %}<a class="btn sm" href="{{ button.href }}">{{ button.label }}</a>{% endfor %}</div>{% endif %}
+      {%- if item.query.line is defined %}
+      <p class="qry small muted">{{ item.query.line }}</p>
+      {%- elif item.query.job is defined %}
+      <details class="qry" hx-get="{{ item.query.href }}" hx-trigger="toggle once" hx-target="find .qry-body" hx-swap="innerHTML"><summary>Query</summary><div class="qry-body"><p class="small muted">Reading the query…</p></div></details>
+      {%- else %}
+      <details class="qry"><summary>Query</summary><div class="qry-body">{% with query = item.query %}{% include "_chat_query.html" %}{% endwith %}</div></details>
+      {%- endif %}
+    </div>
+    {%- endif %}
+    {%- endfor %}
+  </section>
+  {%- endfor %}
+  {%- if not document.sections %}
+  <p class="muted">The document is empty.</p>
+  {%- endif %}
+  {%- if document.line %}
+  <p class="small muted doc-cut">{{ document.line }}</p>
+  {%- endif %}
+</article>

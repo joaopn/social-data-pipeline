@@ -3,7 +3,7 @@
 //   sdp.chatPanel       "closed" hides the Chat window's right column ("This chat"): data-chat-panel="closed" on the root
 //   sdp.chatLeft        "closed" hides the Chat window's left column (the chats): data-chat-left="closed" on the root
 //   sdp.chatLeftWidth   the left column's width in whole pixels (180 to 480; else ignored, and the default 236 holds): --chat-left-w on the root
-//   sdp.chatRightWidth  the right column's width in whole pixels (260 to 640; else ignored, and the default 330 holds): --chat-right-w on the root
+//   sdp.chatRightWidth  the right column's width in whole pixels (260 to 640; else ignored, and the default holds: 330, or 400 while it holds the conversation beside a document): --chat-right-w on the root
 // The widths are set only through the root's style object (setProperty): the content policy blocks a written style attribute. chat.css uses all of this only above 1150 px wide. app.js changes it through window.sdpLook when the settings box, a column's button or a column's edge is used.
 (function () {
   var root = document.documentElement;
@@ -67,6 +67,13 @@
     }
   }
 
+  // The column's default on this page, as its edge says it (chat.html); chat.css draws the same one.
+  function setStandard(side, value) {
+    if (columns[side] && value >= columns[side].min && value <= columns[side].max) {
+      columns[side].standard = value;
+    }
+  }
+
   function storedWidth(side) {
     var text = read(columns[side].key);
     return text !== null && /^[0-9]{1,4}$/.test(text) ? Number(text) : null;
@@ -94,5 +101,5 @@
       media.addListener(redraw);
     }
   }
-  window.sdpLook = { setTheme: setTheme, setPanel: setPanel, setLeft: setLeft, setWidth: setWidth, column: column, theme: function () { return choice; } };
+  window.sdpLook = { setTheme: setTheme, setPanel: setPanel, setLeft: setLeft, setWidth: setWidth, setStandard: setStandard, column: column, theme: function () { return choice; } };
 })();

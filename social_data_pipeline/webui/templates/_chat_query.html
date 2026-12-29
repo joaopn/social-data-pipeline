@@ -1,0 +1,14 @@
+{#- The query of a figure of the chat's document, inside its closed details "Query": `query` is `chat.query_record`'s or `chat.job_query`'s model: each query as text under a line saying where it ran, how long it took and when, how many more ran, the job's id as a link to its page in the Queue; or one line instead. Also the answer of `GET /chat/<id>/query/<job id>`. Every text is drawn through `vis` and escaped. -#}
+{% from "_queue_macros.html" import vis %}
+{%- if query.line is defined %}
+<p class="small muted">{{ query.line }}{% if query.href %} <a href="{{ query.href }}">{{ query.job }}</a>{% endif %}</p>
+{%- else %}
+{%- for one in query.queries %}
+<p class="small muted">{{ one.about }}{% if query.job is defined %} · <a href="{{ query.href }}">{{ query.job }}</a>{% endif %}</p>
+<pre>
+{{ vis(one.parts) }}</pre>
+{%- endfor %}
+{%- if query.more %}
+<p class="small muted">and {{ query.more }} more</p>
+{%- endif %}
+{%- endif %}

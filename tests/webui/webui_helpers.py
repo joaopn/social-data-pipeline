@@ -565,6 +565,8 @@ class ScriptedRunner:
         # The back end's transcript of the chat (`chat.transcript`): None for none, else its bytes, sent in pieces of at most `transcript_piece`.
         self.transcript = None
         self.transcript_piece = 1 << 30
+        # The chat's document (`chat.document`): None for a runner from before the request, else its answer (`a_document`); `chat.document_restore` answers the version after its newest.
+        self.document = None
         self.chats = [{"id": CHAT_ID, "title": "made-up question", "created": 1795000000.0, "running": False}]
         self.gate = None
         self.gate_ops = None
@@ -670,7 +672,21 @@ class ScriptedRunner:
             data = self.transcript
             piece = data[request["offset"]:request["offset"] + min(request["limit"], self.transcript_piece)]
             return {"found": True, "data": base64.b64encode(piece).decode("ascii"), "size": len(data), "next": request["offset"] + len(piece), "end": request["offset"] + len(piece) >= len(data)}
+        if op == "chat.document" and self.document is not None:
+            return self.document
+        if op == "chat.document_restore" and self.document is not None:
+            return refuse("busy") if self.running else {"version": self.document["version"] + 1}
         return refuse("bad_request")
+
+
+def a_change(version=1, added=(), updated=(), text=False, restored=None):
+    """What a version of a chat's document changed, as the runner says it in the event `document` and in the list of versions."""
+    return {"version": version, "added": list(added), "updated": list(updated), "text": text, "restored": restored}
+
+
+def a_document(text, questions=None, versions=(), cut=False):
+    """The runner's answer to `chat.document`: `questions` maps the numbers of `user` events to their texts, `versions` are `a_change`s, newest first."""
+    return {"text": text, "cut": cut, "questions": [{"n": n, "text": words} for n, words in (questions or {}).items()], "version": versions[0]["version"] if versions else None, "versions": [{**change, "t": 1795000000.5} for change in versions]}
 
 
 def an_event(kind, n=0, **fields):

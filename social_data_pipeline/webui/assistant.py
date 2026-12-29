@@ -1,6 +1,6 @@
 """How the web UI reaches the chat's runner (`chat/runner.py`, in the sandbox) for the Chat window, and the shape every answer must have before anything of it is used.
 
-Everything the runner says is hostile: the code the assistant writes runs beside it under the same uid, can replace the socket and make it answer anything. So, as the Queue's way to the scheduler does (`scheduler.Scheduler.folder_problem`, reused here), before each connection the socket's folder must be a real folder of this process's user without permission for the group or others, and the socket a socket of this user without them, else a refusal (`AssistantUnavailable` with the reason) and nothing is sent; without the setting (`config.Settings.chat_socket`) the reason is `no_settings`. A call goes through `RunnerClient` (the framing and errors of `control.client`, but a reply of at most about 1 MiB, the most the runner sends, and of at most 20,000 objects and lists, counted before it is parsed) with a time limit (10 seconds, 30 for `chat.send`, `chat.delete` and `chat.rename`) and blocks: the routes make it in a worker thread. Every result is checked against the exact shape the runner's documentation gives (the keys, their types, lengths, ids by pattern, counts within the runner's bounds); any other shape raises `NotUnderstood` and nothing of it is used. A refusal of the runner is a `BrokerError` whose code alone `words.chat_sentence` looks up. The events themselves are checked one by one where they are shown (`chat.event_model`). Standard library, the broker's client (which speaks the runner's framing) and this package only.
+Everything the runner says is hostile: the code the assistant writes runs beside it under the same uid, can replace the socket and make it answer anything. So, as the Queue's way to the scheduler does (`scheduler.Scheduler.folder_problem`, reused here), before each connection the socket's folder must be a real folder of this process's user without permission for the group or others, and the socket a socket of this user without them, else a refusal (`AssistantUnavailable` with the reason) and nothing is sent; without the setting (`config.Settings.chat_socket`) the reason is `no_settings`. A call goes through `RunnerClient` (the framing and errors of `control.client`, but a reply of at most about 1 MiB, the most the runner sends, and of at most 20,000 objects and lists, counted before it is parsed) with a time limit (10 seconds, 30 for `chat.send`, `chat.delete`, `chat.rename` and `chat.document_restore`) and blocks: the routes make it in a worker thread. Every result is checked against the exact shape the runner's documentation gives (the keys, their types, lengths, ids by pattern, counts within the runner's bounds); any other shape raises `NotUnderstood` and nothing of it is used. A refusal of the runner is a `BrokerError` whose code alone `words.chat_sentence` looks up. The events themselves are checked one by one where they are shown (`chat.event_model`). Standard library, the broker's client (which speaks the runner's framing) and this package only.
 """
 
 import base64
@@ -29,6 +29,11 @@ EVENTS_MAX = 200
 TEXT_MAX = 32000
 PIECE_BYTES = 512 * 1024
 DATABASES_MAX = 16
+# The chat's document (`chat.document`): its text's bytes of UTF-8, the questions its marks name, the versions kept, the names in each list of a change; a version's number is held to the most events a chat has, since each version has one.
+DOCUMENT_BYTES = 64 * 1024
+QUESTIONS_MAX = 100
+VERSIONS_MAX = 20
+CHANGE_NAMES_MAX = 50
 # A model's name as the runner gives it (`hello`'s `models` and `model_default`, a chat's `model`): visible ASCII, at most 200 characters (the rule of `chat_host.parse_model`); at most MODELS_MAX of them.
 MODEL = re.compile(r"[\x21-\x7e]{1,200}")
 MODELS_MAX = 8
@@ -73,6 +78,20 @@ def is_file_name(value):
         return False
     parts = value.split("/")
     return len(parts) <= FOLDERS_MAX + 1 and all(FILE_NAME.fullmatch(part) is not None and part not in (".", "..") for part in parts)
+
+
+def is_figure_name(value):
+    """Whether `value` names a figure of a chat's document: a file name of the runner's rule without a space, the figure's files being this name and their endings."""
+    return is_file_name(value) and " " not in value
+
+
+def is_change(value):
+    """Whether the fields `version`, `added`, `updated`, `text` and `restored` of `value` (an event `document`, or an entry of `chat.document`'s `versions`) say what a version of the document changed."""
+    names = [value["added"], value["updated"]]
+    return (
+        is_whole(value["version"], 1, OFFSET_MAX) and isinstance(value["text"], bool) and (value["restored"] is None or is_whole(value["restored"], 1, OFFSET_MAX))
+        and all(isinstance(listed, list) and len(listed) <= CHANGE_NAMES_MAX and all(is_figure_name(name) for name in listed) for listed in names)
+    )
 
 
 def is_text(value, most):
@@ -356,6 +375,36 @@ class Assistant:
             raise NotUnderstood() from None
         _require(len(data) <= limit and is_whole(found["next"]) and found["next"] == offset + len(data) and found["end"] == (found["next"] >= found["size"]))
         return data, found["size"], found["end"]
+
+    def document(self, chat):
+        """The chat's document (`chat.document`): {"text": its Markdown, or None when the chat has none; "cut": whether the runner cut it; "questions": {the number of a `user` event: its text}, of the numbers its marks name; "version": the newest version's number, or None; "versions": what each kept version changed, newest first}. None for a runner from before the request (it answers `bad_request`): such a chat has no document."""
+        try:
+            found = self._ask("chat.document", {"chat": chat})
+        except client.BrokerError as error:
+            if type(error) is client.BrokerError and error.code == "bad_request":
+                return None
+            raise
+        found = _exactly(found, ("text", "cut", "questions", "version", "versions"))
+        text, questions, versions = found["text"], found["questions"], found["versions"]
+        _require(isinstance(found["cut"], bool) and (text is None or (is_text(text, DOCUMENT_BYTES) and len(text.encode("utf-8")) <= DOCUMENT_BYTES)))
+        _require(isinstance(questions, list) and len(questions) <= QUESTIONS_MAX and isinstance(versions, list) and len(versions) <= VERSIONS_MAX)
+        for question in questions:
+            _exactly(question, ("n", "text"))
+            _require(is_whole(question["n"], 0, OFFSET_MAX) and is_text(question["text"], TEXT_MAX))
+        for version in versions:
+            _exactly(version, ("version", "t", "added", "updated", "text", "restored"))
+            _require(is_change(version) and is_time(version["t"]))
+        numbers = [version["version"] for version in versions]
+        _require(all(newer > older for newer, older in zip(numbers, numbers[1:])) and found["version"] == (numbers[0] if numbers else None) and not isinstance(found["version"], (bool, float)))
+        texts = {question["n"]: question["text"] for question in questions}
+        _require(len(texts) == len(questions))
+        return {"text": text, "cut": found["cut"], "questions": texts, "version": found["version"], "versions": versions}
+
+    def document_restore(self, chat, version):
+        """Put back the version `version` of the chat's document with its figures' files (`chat.document_restore`); the number of the new version that made."""
+        restored = _exactly(self._ask("chat.document_restore", {"chat": chat, "version": version}, CHANGE_SECONDS), ("version",))["version"]
+        _require(is_whole(restored, 1, OFFSET_MAX))
+        return restored
 
     def transcript(self, chat, offset, limit=PIECE_BYTES):
         """A piece of the back end's own transcript of the chat (`chat.transcript`): None when the chat has none (the back end keeps none, or no turn has made it yet), else (the bytes from `offset` on, at most `limit`; the file's size; whether that is its end), checked as `piece` checks a file's."""

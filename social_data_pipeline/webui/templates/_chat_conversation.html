@@ -1,0 +1,37 @@
+{#- The open chat's conversation and after it the answer box, the content of the scroller `.convo` of `chat.html`: in the middle column, or, with a document, in the right one under the tab "Chat". A chat without a document whose sandbox knows documents asks for one whenever a turn has ended (`/chat/<id>/document`, whose answer loads the page again once there is one); a document that could not be read is a line above the answer box. -#}
+{% import "_chat_macros.html" as m %}
+  {%- if failure %}
+  <div class="chat"><p class="notice notice-bad" role="alert">{{ failure }}</p></div>
+  {%- else %}
+  <div class="chat" aria-live="polite">
+    {%- if start %}<p class="chat-note small muted">From event {{ start }} on. <a href="/chat/{{ chat_id }}">From the start</a></p>{% endif %}
+    {%- if not events and not trigger and not events_failure %}<p class="chat-note small muted">No question yet.</p>{% endif %}
+    {%- for item in events %}{{ m.event(item) }}{% endfor %}
+    {%- if events_failure %}<p class="note crit">{{ events_failure }}</p>{% endif %}
+    {%- if trigger %}<div id="chat-next" hx-get="{{ next_href }}" hx-trigger="{{ trigger }}" hx-swap="outerHTML"></div>{% endif %}
+    {%- if continue_href %}<p class="chat-note small muted">This view has shown 2,000 events and stops here. <a href="{{ continue_href }}">Continue from here</a></p>{% endif %}
+  </div>
+  {%- endif %}
+  {%- if hello and hello.backend == "claude-code" %}
+  <div class="cc-slot" hx-get="/chat/claude-code" hx-trigger="load" hx-swap="innerHTML"></div>
+  {%- endif %}
+  {%- if document_line %}
+  <p class="composer-line notice notice-bad" role="alert">{{ document_line }}</p>
+  {%- endif %}
+  {%- if document_asked and not document %}
+  <div hidden hx-get="/chat/{{ chat_id }}/document" hx-trigger="sdp-turn-ended from:body" hx-swap="none"></div>
+  {%- endif %}
+  {%- if line %}
+  <p class="composer-line notice notice-bad" role="alert">{{ line }}</p>
+  {%- endif %}
+  {%- if not failure %}
+  <div class="composer">
+    <form class="send box" id="chat-send" method="post" action="/chat/{{ chat_id }}/send">
+      <input type="hidden" name="form_token" value="{{ form_token }}">
+      <textarea name="text" rows="2" maxlength="{{ text_max }}" required aria-label="Your question" placeholder="{{ 'Ask, or change the document…' if document else 'Ask about the data, or ask for a plot…' }} (Enter to send, Shift+Enter for a new line)">
+{{ draft }}</textarea>
+      <div class="row">{% include "_chat_model.html" %}<button type="submit" class="btn primary sm">Send</button></div>
+    </form>
+    {% include "_chat_controls.html" %}
+  </div>
+  {%- endif %}

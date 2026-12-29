@@ -1,9 +1,9 @@
-{#- The Chat window, as the mock-up draws it: three columns at full height, for `/chat` (no chat open: `chat_id` is none) and `/chat/<id>`. Left (`#chat-left`): a new chat (with this browser's default model, `_chat_default_model.html`) and beside it the column's Hide button, the chats (a pulsing dot on one whose turn runs, as of the page's load; the list scrolls by itself and takes the height left), then, docked at the bottom of the column, the data in reach in a box that opens and closes (`details.reach-box`, open unless this browser closed it last, kept by app.js; its content scrolls inside it when long), holding `_chat_reach.html` (per database its sources one per line with their size on disk; the page holds a placeholder of `hello`'s databases, which app.js replaces by the block this browser keeps before htmx starts, or else by the answer of `/chat/reach` once the page has loaded) and the queue's line from `hello`; beside its heading, not in it, the icon that reads the block again (`/chat/reach?fresh=1`; a click while a read of it runs asks nothing). Its Hide button hides it (the conversation then takes its width; the handle "Chats" over the conversation's top left corner shows it again; kept per browser like the right column's). Middle: no header; one scroller (`div.convo`, the only part of the column that scrolls) holding the conversation (`div.chat`, the live region; new events land in it through `#chat-next`, before the answer box; app.js folds neighbouring tool calls and results into one line) and after it the answer box (`.composer`, with the error line `.composer-line` above it: one rounded box, `.box`, that is the send form, the text on top and under it the chat's model, `_chat_model.html`, beside Send; the model is the picker when the back end offers a choice, the one field of the page that posts a model with a question, else text), so the box is seen once the view is scrolled to the bottom and sits at the column's bottom while the conversation is shorter than the window; for a `claude-code` back end, above the box, the empty `.cc-slot` that asks `/chat/claude-code` once the page has loaded (`_claude_code_install.html`: the notice and its one-click install when no Claude Code is installed, else nothing); `app.js` opens the scroller at its bottom and follows new events only while the view is there. `#chat-controls` (the stop button while a turn runs) is beside the send form, never inside it: a form inside a form is dropped by the parser, and the stop button would then send the question. With no chat open the scroller holds the invitation and a disabled answer box, without a model, the same way. Right (`#chat-panel`): "This chat" ("Sandbox" with no chat open, or when the chat could not be read), which its Hide button hides (the conversation then takes its width; the handle `.panel-handle` over the conversation's top right corner shows it again; app.js keeps the choice per browser and theme.js draws it before the page shows): the chat's title as its first line (`#chat-title`, a field of its own form `form.chat-title-form`, never inside the send form: it looks like the title line until hovered or focused; Enter or its Save button, shown by app.js's class `changed` or the field's focus, posts `/chat/<id>/title`; Escape gives back the saved title, kept in `data-saved`; a refused title is shown again in it with its sentence under it, `#chat-title-line`; a generated title that comes while the page is open reaches it through the empty `span#chat-title-next` after the form, which an events part replaces out of band and app.js reads, as it replaces the chat list's label `#chat-label-<id>`), its backend (`_chat_model_line.html`), its turn totals (a part asked once the page has loaded and again after each new end of a turn, `_chat_totals.html`), the Export link (`/chat/<id>/export`, the whole chat as JSON), the sandbox as one line (from `hello`; its failure is shown here only) that opens on what it can and cannot reach (a `details`, kept open or closed per browser), the open chat's files (a CSV with its table view), the chat's queries in the queue (a part asked once the page has loaded, `_chat_queries.html`) and the way to delete it. Each side column has an inner edge (`div.col-edge`, a focusable `role="separator"` between it and the conversation, absolutely placed over the column's border) that resizes it by a drag or the arrow keys, a double-click giving back its default width; app.js keeps the widths per browser and theme.js draws them, and the hidden states, as properties and attributes of the root before the page shows. Below 1150 px wide the side columns stack under the conversation (chat.css) at full width: no edges, no left Hide button or handle, the kept widths and the left column's hidden state have no effect there (the right column's Hide still works), and the data in reach simply ends the left column. Every text of the runner is drawn through `vis` and escaped; nothing of it becomes markup or an attribute but a checked file's address and the title's field (`value` and `data-saved`: escaped, its invisible and direction characters written as their escapes by `statements.shown_text`). The page alone loads the chart scripts (Vega, Vega-Lite, vega-embed, then `plots.js`, which draws the plot cards' chart specs). -#}
+{#- The Chat window, as the mock-up draws it: three columns at full height, for `/chat` (no chat open: `chat_id` is none) and `/chat/<id>`. Left (`#chat-left`): a new chat (with this browser's default model, `_chat_default_model.html`) and beside it the column's Hide button, the chats (a pulsing dot on one whose turn runs, as of the page's load; the list scrolls by itself and takes the height left), then, docked at the bottom of the column, the data in reach in a box that opens and closes (`details.reach-box`, open unless this browser closed it last, kept by app.js; its content scrolls inside it when long), holding `_chat_reach.html` (per database its sources one per line with their size on disk; the page holds a placeholder of `hello`'s databases, which app.js replaces by the block this browser keeps before htmx starts, or else by the answer of `/chat/reach` once the page has loaded) and the queue's line from `hello`; beside its heading, not in it, the icon that reads the block again (`/chat/reach?fresh=1`; a click while a read of it runs asks nothing). Its Hide button hides it (the conversation then takes its width; the handle "Chats" over the conversation's top left corner shows it again; kept per browser like the right column's). Middle: no header; one scroller (`div.convo`, the only part of the column that scrolls) holding the conversation (`div.chat`, the live region; new events land in it through `#chat-next`, before the answer box; app.js folds neighbouring tool calls and results into one line) and after it the answer box (`.composer`, with the error line `.composer-line` above it: one rounded box, `.box`, that is the send form, the text on top and under it the chat's model, `_chat_model.html`, beside Send; the model is the picker when the back end offers a choice, the one field of the page that posts a model with a question, else text), so the box is seen once the view is scrolled to the bottom and sits at the column's bottom while the conversation is shorter than the window; for a `claude-code` back end, above the box, the empty `.cc-slot` that asks `/chat/claude-code` once the page has loaded (`_claude_code_install.html`: the notice and its one-click install when no Claude Code is installed, else nothing); `app.js` opens the scroller at its bottom and follows new events only while the view is there. `#chat-controls` (the stop button while a turn runs) is beside the send form, never inside it: a form inside a form is dropped by the parser, and the stop button would then send the question. With no chat open the scroller holds the invitation and a disabled answer box, without a model, the same way. Right (`#chat-panel`): "This chat" ("Sandbox" with no chat open, or when the chat could not be read), which its Hide button hides (the conversation then takes its width; the handle `.panel-handle` over the conversation's top right corner shows it again; app.js keeps the choice per browser and theme.js draws it before the page shows): the chat's title as its first line (`#chat-title`, a field of its own form `form.chat-title-form`, never inside the send form: it looks like the title line until hovered or focused; Enter or its Save button, shown by app.js's class `changed` or the field's focus, posts `/chat/<id>/title`; Escape gives back the saved title, kept in `data-saved`; a refused title is shown again in it with its sentence under it, `#chat-title-line`; a generated title that comes while the page is open reaches it through the empty `span#chat-title-next` after the form, which an events part replaces out of band and app.js reads, as it replaces the chat list's label `#chat-label-<id>`), its backend (`_chat_model_line.html`), its turn totals (a part asked once the page has loaded and again after each new end of a turn, `_chat_totals.html`), the Export link (`/chat/<id>/export`, the whole chat as JSON), the sandbox as one line (from `hello`; its failure is shown here only) that opens on what it can and cannot reach (a `details`, kept open or closed per browser), the open chat's files (a CSV with its table view), the chat's queries in the queue (a part asked once the page has loaded, `_chat_queries.html`) and the way to delete it. Each side column has an inner edge (`div.col-edge`, a focusable `role="separator"` between it and the conversation, absolutely placed over the column's border) that resizes it by a drag or the arrow keys, a double-click giving back its default width; app.js keeps the widths per browser and theme.js draws them, and the hidden states, as properties and attributes of the root before the page shows. Below 1150 px wide the side columns stack under the conversation (chat.css) at full width: no edges, no left Hide button or handle, the kept widths and the left column's hidden state have no effect there (the right column's Hide still works), and the data in reach simply ends the left column. With a document (`document`, `chat.document_model`; `with-doc` on the grid) the middle column holds it instead (`_chat_document.html`, in a scroller of its own, `.doc-scroll`), and the right one, 400 px wide by default, holds two tabs, of which app.js shows one: "Chat", the conversation and the answer box in their scroller (`_chat_conversation.html`, the same as in the middle), and "Details", what "This chat" holds (`_chat_details.html`, the same too); below 1150 px the document comes first, the chat under it. Every text of the runner is drawn through `vis` and escaped; nothing of it becomes markup or an attribute but a checked file's address and the title's field (`value` and `data-saved`: escaped, its invisible and direction characters written as their escapes by `statements.shown_text`). The page alone loads the chart scripts (Vega, Vega-Lite, vega-embed, then `plots.js`, which draws the plot cards' chart specs). -#}
 {% extends "frame.html" %}
 {% from "_queue_macros.html" import vis %}
-{% import "_chat_macros.html" as m %}
 {% block shell %}
-<main class="cw">
+{%- set right_name = "Chat" if document else "This chat" if chat_id and not failure else "Sandbox" %}
+<main class="cw{{ ' with-doc' if document else '' }}">
 <aside class="left" id="chat-left" aria-label="Chats">
   <div class="left-head row">
     <form class="new-chat grow" method="post" action="/chat/new"><input type="hidden" name="form_token" value="{{ form_token }}">{% include "_chat_default_model.html" %}<button type="submit" class="btn primary">New chat</button></form>
@@ -47,38 +47,17 @@
 <div class="col-edge edge-left" role="separator" aria-orientation="vertical" aria-label="Resize the chats column" aria-controls="chat-left" aria-valuemin="180" aria-valuemax="480" aria-valuenow="236" tabindex="0" title="Drag to resize; double-click resets"></div>
 <button type="button" class="btn sm panel-handle left-handle" data-chat-left="open" aria-expanded="true" aria-controls="chat-left" title="Show the chats column"><span aria-hidden="true">›</span> Chats</button>
 
+{% if document -%}
+<section class="mid" aria-label="Document">
+  <div class="doc-scroll">
+  {%- include "_chat_document.html" %}
+  </div>
+</section>
+{%- else -%}
 <section class="mid" aria-label="Conversation">
   <div class="convo">
   {%- if chat_id %}
-  {%- if failure %}
-  <div class="chat"><p class="notice notice-bad" role="alert">{{ failure }}</p></div>
-  {%- else %}
-  <div class="chat" aria-live="polite">
-    {%- if start %}<p class="chat-note small muted">From event {{ start }} on. <a href="/chat/{{ chat_id }}">From the start</a></p>{% endif %}
-    {%- if not events and not trigger and not events_failure %}<p class="chat-note small muted">No question yet.</p>{% endif %}
-    {%- for item in events %}{{ m.event(item) }}{% endfor %}
-    {%- if events_failure %}<p class="note crit">{{ events_failure }}</p>{% endif %}
-    {%- if trigger %}<div id="chat-next" hx-get="{{ next_href }}" hx-trigger="{{ trigger }}" hx-swap="outerHTML"></div>{% endif %}
-    {%- if continue_href %}<p class="chat-note small muted">This view has shown 2,000 events and stops here. <a href="{{ continue_href }}">Continue from here</a></p>{% endif %}
-  </div>
-  {%- endif %}
-  {%- if hello and hello.backend == "claude-code" %}
-  <div class="cc-slot" hx-get="/chat/claude-code" hx-trigger="load" hx-swap="innerHTML"></div>
-  {%- endif %}
-  {%- if line %}
-  <p class="composer-line notice notice-bad" role="alert">{{ line }}</p>
-  {%- endif %}
-  {%- if not failure %}
-  <div class="composer">
-    <form class="send box" id="chat-send" method="post" action="/chat/{{ chat_id }}/send">
-      <input type="hidden" name="form_token" value="{{ form_token }}">
-      <textarea name="text" rows="2" maxlength="{{ text_max }}" required aria-label="Your question" placeholder="Ask about the data, or ask for a plot… (Enter to send, Shift+Enter for a new line)">
-{{ draft }}</textarea>
-      <div class="row">{% include "_chat_model.html" %}<button type="submit" class="btn primary sm">Send</button></div>
-    </form>
-    {% include "_chat_controls.html" %}
-  </div>
-  {%- endif %}
+  {%- include "_chat_conversation.html" %}
   {%- else %}
   <div class="chat">
     {%- if failure %}
@@ -103,77 +82,33 @@
   {%- endif %}
   </div>
 </section>
+{%- endif %}
 
-<div class="col-edge edge-right" role="separator" aria-orientation="vertical" aria-label="Resize the {{ 'This chat' if chat_id and not failure else 'Sandbox' }} column" aria-controls="chat-panel" aria-valuemin="260" aria-valuemax="640" aria-valuenow="330" tabindex="0" title="Drag to resize; double-click resets"></div>
-<button type="button" class="btn sm panel-handle" data-chat-panel="open" aria-expanded="true" aria-controls="chat-panel" title="Show the right column"><span aria-hidden="true">‹</span> {{ 'This chat' if chat_id and not failure else 'Sandbox' }}</button>
-<aside class="rightp" id="chat-panel" aria-label="{{ 'This chat' if chat_id and not failure else 'Sandbox' }}">
-  <div class="panel-head row"><h4>{{ 'This chat' if chat_id and not failure else 'Sandbox' }}</h4><button type="button" class="btn ghost sm right" data-chat-panel="close" aria-expanded="true" aria-controls="chat-panel" title="Hide this column: the conversation takes its width">Hide <span aria-hidden="true">›</span></button></div>
-  {%- if chat_id and not failure %}
-  <div class="col">
-    <form class="chat-title-form{{ ' changed' if title_draft is not none and title_draft != title_saved else '' }}" method="post" action="/chat/{{ chat_id }}/title">
-      <input type="hidden" name="form_token" value="{{ form_token }}">
-      <div class="row"><input type="text" name="title" id="chat-title" class="chat-title grow" maxlength="80" required autocomplete="off" aria-label="The chat's title" value="{{ title_saved if title_draft is none else title_draft }}" data-saved="{{ title_saved }}" placeholder="(no question yet)"{% if title_line %} aria-describedby="chat-title-line" aria-invalid="true"{% endif %}><button type="submit" class="btn primary sm title-save">Save</button></div>
-      {%- if title_line %}
-      <p class="title-line small" id="chat-title-line" role="alert">{{ title_line }}</p>
-      {%- endif %}
-    </form>
-    <span id="chat-title-next" hidden></span>
-    {% include "_chat_model_line.html" %}
-    {%- if events_failure %}
-    <p class="small muted">The turn totals are not known: the chat's events could not be read.</p>
-    {%- else %}
-    {% with totals = none, trigger = totals_trigger %}{% include "_chat_totals.html" %}{% endwith %}
-    {%- endif %}
-    <div><a class="btn sm" href="/chat/{{ chat_id }}/export" download title="Download the whole chat as JSON: its events and the back end's own transcript">Export</a></div>
-  </div>
-  {%- endif %}
-  {%- if hello %}
-  <details class="card sandbox">
-    <summary class="row"><span class="dot ok"></span><span class="grow">{{ hello.backend_name }} · sandbox up · {% if hello.databases %}read-only access to {{ hello.databases | length }} database{{ '' if hello.databases | length == 1 else 's' }}{% else %}no database{% endif %}</span></summary>
-    <dl class="kv">
-      <dt>Can reach</dt><dd>the model{% if hello.databases %}, the read-only MCP servers{% endif %}{% if hello.queue %}, the queue's submit endpoint{% endif %}: only through the chat's gateway</dd>
-      <dt>Cannot</dt><dd>{% if hello.queue %}approve its own queries; {% endif %}reach Docker, the broker, this machine, the pipeline's files or the internet</dd>
-      <dt>Reads</dt><dd>{% if hello.databases %}the databases in reach, as read-only users{% else %}no database{% endif %}{% if hello.queue %}; results of its own queries once they ran{% endif %}; the saved starting prompt (<code>.sdp/chat/prompt</code>, read-only){% if hello.backend == "claude-code" %}; the installed Claude Code (<code>.sdp/chat/claude-code</code>, read-only){% endif %}</dd>
-      <dt>Writes to</dt><dd>the chats' folders (<code>.sdp/chat/work</code>, every chat's) and <code>.sdp/chat/socket</code> only</dd>
-    </dl>
-    <p class="small muted">Restart or stop the sandbox at the terminal: <code>sdp chat stop</code> / <code>sdp chat start</code></p>
-  </details>
-  {%- else %}
-  <div class="card sandbox">
-    <div class="row"><span class="dot bad"></span><b>The sandbox did not answer</b></div>
-    {%- if hello_failure %}<p class="small ink2">{{ hello_failure }}</p>{% endif %}
-    <p class="small muted">Restart or stop the sandbox at the terminal: <code>sdp chat stop</code> / <code>sdp chat start</code></p>
-  </div>
-  {%- endif %}
-  {%- if chat_id and not failure %}
-  <div>
-    <h4>Files</h4>
-    <div class="col mt">
-      {%- if files_failure %}
-      <p class="note">{{ files_failure }}</p>
-      {%- elif not files %}
-      <p class="small muted">The chat's folder holds no file.</p>
-      {%- else %}
-      {%- for entry in files %}
-      <div class="thumb row"><a class="row grow" href="{{ entry.href }}"><span aria-hidden="true">{{ entry.glyph }}</span><span class="name">{{ vis(entry.name) }}</span></a>{% if entry.table %}<a class="tv" href="{{ entry.table }}">Table view</a>{% endif %}<span class="muted">{{ entry.size }}</span></div>
-      {%- endfor %}
-      {%- endif %}
-      {%- if left_out %}<p class="small muted">{{ left_out }} names are not listed: the sandbox lists only names of letters, digits, spaces, dots, dashes and underscores.</p>{% endif %}
-      {%- if unlisted %}<p class="small muted">{{ unlisted }} files in subfolders are not listed: only .py, .png, .jpg, .svg, .json, .csv, .txt and .md files are listed there.</p>{% endif %}
-      {%- if more %}<p class="small muted">The folder holds more files than are listed.</p>{% endif %}
+<div class="col-edge edge-right" role="separator" aria-orientation="vertical" aria-label="Resize the {{ right_name }} column" aria-controls="chat-panel" aria-valuemin="260" aria-valuemax="640" aria-valuenow="{{ 400 if document else 330 }}" tabindex="0" title="Drag to resize; double-click resets"></div>
+<button type="button" class="btn sm panel-handle" data-chat-panel="open" aria-expanded="true" aria-controls="chat-panel" title="Show the right column"><span aria-hidden="true">‹</span> {{ right_name }}</button>
+{% if document -%}
+<aside class="rightp chatcol" id="chat-panel" aria-label="{{ right_name }}">
+  {%- set details_first = title_line is not none %}
+  <div class="tabs">
+    <div class="tablist" role="tablist" aria-label="The chat">
+    <button type="button" class="tab{{ '' if details_first else ' on' }}" role="tab" id="tab-chat" aria-selected="{{ 'false' if details_first else 'true' }}" aria-controls="pane-chat">Chat</button>
+    <button type="button" class="tab{{ ' on' if details_first else '' }}" role="tab" id="tab-details" aria-selected="{{ 'true' if details_first else 'false' }}" aria-controls="pane-details">Details</button>
     </div>
+    <button type="button" class="btn ghost sm right" data-chat-panel="close" aria-expanded="true" aria-controls="chat-panel" title="Hide this column: the document takes its width">Hide <span aria-hidden="true">›</span></button>
   </div>
-  <div>
-    <h4>Queries in the queue</h4>
-    {%- if hello and not hello.queue %}
-    <div class="col mt"><p class="small muted">{{ queries_detached }}</p></div>
-    {%- else %}
-    {%- with queries = none %}{% include "_chat_queries.html" %}{% endwith %}
-    {%- endif %}
+  <div class="convo pane" id="pane-chat" role="tabpanel" aria-labelledby="tab-chat"{{ ' hidden' if details_first else '' }}>
+  {%- include "_chat_conversation.html" %}
   </div>
-  <div><a class="btn sm danger" href="/chat/{{ chat_id }}/delete">Delete this chat</a></div>
-  {%- endif %}
+  <div class="pane details" id="pane-details" role="tabpanel" aria-labelledby="tab-details"{{ '' if details_first else ' hidden' }}>
+  {% include "_chat_details.html" %}
+  </div>
 </aside>
+{%- else -%}
+<aside class="rightp" id="chat-panel" aria-label="{{ right_name }}">
+  <div class="panel-head row"><h4>{{ right_name }}</h4><button type="button" class="btn ghost sm right" data-chat-panel="close" aria-expanded="true" aria-controls="chat-panel" title="Hide this column: the conversation takes its width">Hide <span aria-hidden="true">›</span></button></div>
+  {% include "_chat_details.html" %}
+</aside>
+{%- endif %}
 </main>
 {% endblock %}
 {% block scripts %}

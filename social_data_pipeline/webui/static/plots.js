@@ -142,7 +142,7 @@
     });
   }
 
-  // The "Linear / Log" switch above a chart with a log y scale: two buttons (`aria-pressed`) that draw the card again with its log y scales linear, or as the spec has them. The choice is the card's while the page lives.
+  // The "Linear / Log" switch above a chart with a log y scale (at the right end of the figure's title in the chat's document): two buttons (`aria-pressed`) that draw the card again with its log y scales linear, or as the spec has them. The choice is the card's while the page lives.
   function addSwitch(entry) {
     var group = document.createElement("div");
     group.className = "vl-scale";
@@ -168,7 +168,12 @@
       });
       group.appendChild(button);
     });
-    entry.box.parentNode.insertBefore(group, entry.box);
+    var head = entry.box.parentNode.querySelector(".fig-head");
+    if (head) {
+      head.appendChild(group);
+    } else {
+      entry.box.parentNode.insertBefore(group, entry.box);
+    }
   }
 
   function draw(box) {

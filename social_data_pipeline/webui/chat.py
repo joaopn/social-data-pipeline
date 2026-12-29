@@ -2,7 +2,7 @@
 
 Every route first asks the broker whether the session still lives (`queue.broker_checked`: `audit.list` with a limit of 1, its yes believed 5 seconds for a page or a part, never for a change, a download or an image), in a worker of the window's bound (`Limits.chat_workers`, four places; "busy" when full), and the runner only then, in the same worker; pages are rendered in a worker too. Everything the runner sends is hostile: each answer is checked whole by `assistant`, each event by `event_model` (an event of another type or shape is one line saying so, nothing of it shown), every text goes through `statements.visible` and the template's escaping, the assistant's text through `prose` (data, never markup), a file's name becomes a link only when it follows the runner's rule (`assistant.is_file_name`: a path under the chat's folder of at most three folders and the file, its parts joined by `/`, each of letters, digits, spaces, dots, dashes and underscores and none `.` or `..`), and nothing of an answer reaches a header or a script.
 
-Both pages are the mock-up's three columns (`chat.html`): on the left the chats, newest first (title, a dot while a turn runs), a button for a new chat (with the browser's default model, filled by `app.js` from the models `hello` offers) and the data in reach (per database the sources the assistant can query, one per line with its size on disk, `GET /chat/reach`: kept in the browser by `app.js` and read again only by its refresh icon; a part asked once the page has loaded while the browser keeps none; whether the assistant can submit to the query queue, from `hello`); in the middle the open chat's conversation (neighbouring tool calls and results folded into one line by `app.js`) with the answer box after its last event (they scroll together: the box is seen once scrolled to the bottom), which holds the chat's model beside Send (`_chat_model.html`: the picker, `hello`'s `models`, part of the send form; text when the back end offers no choice); on the right "This chat" (it can be hidden, and the conversation then takes its width): the chat's title (a field of its own form, edited in place: `POST /chat/<id>/title`), its backend (`_chat_model_line.html`), its turn totals (a lazy part) and the Export link, the sandbox as one line that opens on the facts of what it can and cannot reach (`hello`), the open chat's files and its queries. A failure of `hello` is shown in the side columns only.
+Both pages are the mock-up's three columns (`chat.html`): on the left the chats, newest first (title, a dot while a turn runs), a button for a new chat (with the browser's default model, filled by `app.js` from the models `hello` offers) and the data in reach (per database the sources the assistant can query, one per line with its size on disk, `GET /chat/reach`: kept in the browser by `app.js` and read again only by its refresh icon; a part asked once the page has loaded while the browser keeps none; whether the assistant can submit to the query queue, from `hello`); in the middle the open chat's conversation (neighbouring tool calls and results folded into one line by `app.js`) with the answer box after its last event (they scroll together: the box is seen once scrolled to the bottom), which holds the chat's model beside Send (`_chat_model.html`: the picker, `hello`'s `models`, part of the send form; text when the back end offers no choice); on the right "This chat" (it can be hidden, and the conversation then takes its width): the chat's title (a field of its own form, edited in place: `POST /chat/<id>/title`), its backend (`_chat_model_line.html`), its turn totals (a lazy part) and the Export link, the sandbox as one line that opens on the facts of what it can and cannot reach (`hello`), the open chat's files and its queries. A chat with a document is laid out otherwise: the document in the middle (`_chat_document.html`), the conversation with its answer box in the right column under the tab "Chat", and what "This chat" holds under the tab "Details". A failure of `hello` is shown in the side columns only.
 
 - `GET /chat`: the three columns with no chat open (`chat.list`, `hello`). `POST /chat/new` makes one (`chat.new`, with the form's `model` when it is not empty) and leads to it.
 - `GET /chat/reach`: the left column's data in reach (`reach.read_reach`), on a bound of its own (`Limits.chat_reach_workers`; a full bound answers 204 and the block on screen stays): the broker asked first (an ended session gets `HX-Redirect`), then `hello`, `db.status`, `source.list`, `source.status` per source and `source.size` per source with data in reach, bounded as the Overview's live figures. The broker's reads are the kept figures where there are any (`kept.Reader`); `?fresh=1` reads them again, and one that fails keeps its older figure, with a line saying so. The answer says when its figures were read and marks a failure of the whole block, for `app.js`.
@@ -10,6 +10,7 @@ Both pages are the mock-up's three columns (`chat.html`): on the left the chats,
 - `POST /chat/<id>/send` (`text`, 1 to 32,000 characters once its line ends are `\\n`; a refused text is shown again in the box with its sentence; `model` from the picker in the answer box, "" for the back end's default, sent to the runner as it is, which keeps it for the chat), `POST /chat/<id>/stop`, `POST /chat/<id>/title` (`title`, the title's field of "This chat": its whitespace collapsed to single spaces, 1 to 80 characters, else refused before the runner is asked; `chat.rename`; a refused title is shown again in the field with its sentence under it), `GET /chat/<id>/delete` (a page that changes nothing) and `POST /chat/<id>/delete`; each change leads back with a redirect to a GET.
 - `GET /chat/<id>/table/<name>` (a name of the runner's rule ending in `.csv`): the first 256 KiB of the file (one `chat.file` piece, the broker asked first and never believed from before) as a table in the frame: decoded as UTF-8 with errors replaced, parsed by `csv` (strict), at most 500 rows under the header row and 50 columns, the cells within the page's units (`Limits.chat_units_max`), every cell through `statements.visible` and the template's escaping; a file that is not CSV (a NUL, a quote that does not close where the file was read whole, a field over `csv`'s limit) is one sentence.
 - `GET /chat/<id>/queries`: the right column's "Queries in the queue", a part the page asks once it has loaded and every 60 seconds after (`queries_model`), on a bound of its own (`Limits.chat_query_workers`; a full bound answers 204 and the part stays as it is). The broker is asked first (`queue.broker_session_error`, a short time limit: an ended session gets `HX-Redirect`, a broker that does not answer is the part's one line and nothing else is asked); then the chat's own events (at most 2,000, read from the start, the runner's pages) give the job ids written in the texts of its tool calls and their results, newest first, at most 20; then the scheduler's `queue.job` for each, with a short time limit and a total one. Only a job whose record says it was submitted by the assistant is listed; an unknown id or another submitter's job is left out without a word, a failure of one job is its row.
+- The chat's document (`chat.document`): the Markdown file the assistant keeps for the chat, whose marks name questions and figures (`document_parts`, `document_model`): the questions verbatim from the chat's log, each figure with its number, chart, files and query (`<name>.query.json`, read as one piece of at most 256 KiB, or the queue's record of its job), the text between them through `prose`. A sandbox from before it answers `bad_request`, and the chat is shown as one without a document. `GET /chat/<id>/document?version=N`: the document again once it has another version than the one shown (204 while it has not), asked by the page whenever a turn has ended; a page without a document asks without `version` and is loaded again (`HX-Refresh`) once there is one. `POST /chat/<id>/document/restore` (`version`): an earlier version put back as a new one (`chat.document_restore`; the runner refuses it while a turn runs). `GET /chat/<id>/query/<job id>`: the query of a figure whose data came from the queue (`queue.job`, on the bound of the queries; only a job the assistant submitted), asked when the figure's Query is opened. An event `document` of the conversation is a line per figure added or updated, which `app.js` turns into a link to the figure with its number.
 - `GET /chat/<id>/totals`: the right column's turn totals of the chat (`totals_model`): the number of turns that ended, their time and their cost as the backend reported them, added up from the chat's "end" events read from the start (at most 2,000; a field that is missing or odd counts as not reported, never as an error), the Cost including the generated title's cost (a `title` event's, not a turn) with a note saying so. A part the page asks once it has loaded and again whenever `app.js` sees a new end of a turn come into the conversation, on a bound of its own (`Limits.chat_query_workers` places; a full one answers the placeholder, which asks again five seconds later); the broker is asked first, as for the queries.
 - `GET /chat/<id>/export`: the whole chat as one JSON document, an attachment `chat-<id>.json` under `Content-Security-Policy: sandbox` (`chat_export`): the chat's entry of `chat.list` and `hello`'s back end, every event from the start, the back end's own transcript (`chat.transcript`), bounded by `Limits.chat_export_events`, `chat_export_bytes` and `chat_export_seconds`, a `stopped` sentence when a bound or a failure ended it. The broker is asked every time (never believed from before) in a worker of the window's bound, then the document is written in workers while it is sent, on one of the downloads' places.
 - `<name>` in the file routes below is a path of the runner's rule, each part quoted and `/` between them (the routes take the rest of the address, which Starlette has decoded, `%2F` included, and check it whole: an encoded `..` or an empty part is not found and nothing is sent). `GET /chat/<id>/file/<name>`: the file streamed from `chat.file` pieces as an attachment (`application/octet-stream`, the last part of the name reduced as `results.download_name` does, `Content-Security-Policy: sandbox` besides the guard's headers), its length the size the first piece gave, every later piece checked against it (a file that changes size ends the answer without sending more than announced), at most 1 GiB, two at a time, every piece but the last a whole piece, within 30 minutes. `GET /chat/<id>/image/<name>`: the whole file (at most 8 MiB, read within 30 seconds) served inline only when its first bytes are a PNG or JPEG signature, with the type of that signature, never of the name; anything else is not found. `GET /chat/<id>/spec/<name>` (a name ending in `.vl.json`): the whole file (at most 2 MiB, on the images' bound and time limit) checked by `vlspec` and sent as `application/json` written by Python, or its refusal's reason with 422; the plot card draws it with Vega-Lite (`static/plots.js`), the image of its stem staying as the fallback. The web UI opens no file for either: the bytes come only through the socket.
@@ -19,7 +20,9 @@ Every route answers GET or POST only (a HEAD is 405); every POST passes the guar
 
 import collections
 import csv
+import html
 import io
+import json
 import logging
 import os
 import re
@@ -29,7 +32,7 @@ import urllib.parse
 
 import anyio
 from fastapi import Request
-from fastapi.responses import PlainTextResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 from starlette.responses import Response
 
 from social_data_pipeline.control import client
@@ -45,6 +48,8 @@ QUEUE_ON = "Queue · long queries, after approval"
 QUEUE_OFF = "Queue · not attached"
 # The names the page gives the databases `hello` lists; any other name is shown as it is.
 DATABASE_NAMES = {"postgres": "PostgreSQL", "mongo": "MongoDB", "starrocks": "StarRocks"}
+# The names of the scheduler's back ends, as a job's record says them.
+BACKEND_DATABASES = {"postgres": "PostgreSQL", "mongodb": "MongoDB", "starrocks": "StarRocks"}
 # A tool name of the form `mcp__<server>__<tool>` (a tool of an MCP server, as Claude Code names it), shown as "<server> · <tool>".
 MCP_TOOL = re.compile(r"mcp__([A-Za-z0-9.-][A-Za-z0-9_.-]*?)__([A-Za-z0-9_.-]+)")
 # The glyph of a file of the chat by its name's ending (the mock-up's), any other file the last one.
@@ -84,6 +89,8 @@ CODE_ENDING = ".py"
 # A chart spec of Vega-Lite (`vlspec`), drawn in the plot card by `static/plots.js` from `GET /chat/<id>/spec/<name>`.
 SPEC_ENDING = ".vl.json"
 SPEC_LABEL = "Spec (JSON)"
+# The queries a figure's script ran, as the sandbox records them beside its other files: an ending of its own, never the data's.
+RECORD_ENDING = ".query.json"
 TABLE_ENDING = ".csv"
 # The table view: the bytes read (one piece), the rows under the header row and the columns shown.
 TABLE_BYTES = 256 * 1024
@@ -125,11 +132,33 @@ BACKEND_NAMES = {"claude-code": "Claude Code", "openai-compatible": "OpenAI-comp
 EVENT_FIELDS = {
     "user": {"text"}, "text": {"text"}, "tool": {"name", "input"}, "tool_result": {"text", "is_error"},
     "file": {"name", "size"}, "end": {"is_error", "cost_usd", "duration_ms", "turns"}, "error": {"message"},
-    "title": {"text", "cost_usd"},
+    "title": {"text", "cost_usd"}, "document": {"version", "added", "updated", "text", "restored"},
 }
 # A generated title's event (`title {text, cost_usd}`): its text as `chat.rename` takes one, its cost null or a number from 0 to the runner's bound (`runner.TITLE_COST_MAX`).
 TITLE_COST_MAX = 1000
 TITLE_COST_NOTE = " (includes the title)"
+# The chat's document (`document_parts`, `document_model`). Its marks: a line that is, once trimmed, exactly one of these; every other line is text. A question's mark without a number is one the runner could not place.
+QUESTION_MARK = re.compile(r"\{\{question(?: (?P<n>[0-9]{1,7})|: .*)?\}\}")
+FIGURE_MARK = re.compile(rf"\{{\{{figure (?P<name>[A-Za-z0-9._/-]+)(?: (?P<job>{actions.JOB_ID_PATTERN}))?(?:: (?P<title>.*))?\}}\}}")
+FIGURES_MAX = 100
+# The most characters of questions and queries one document draws: a mark can name the same long question many times.
+DOCUMENT_TEXT_MAX = 1024 * 1024
+RECORD_BYTES = 256 * 1024
+RECORD_QUERIES_MAX = 20
+RECORD_SECONDS_MAX = 10 ** 9
+# The time limit of reading the figures' records for one drawing of the document, looked at before each.
+RECORDS_SECONDS = 10
+DOCUMENT_CUT = "The document is cut here: it is too long to show whole."
+DOCUMENT_UNREAD = "The document could not be read. Reload the page to try again."
+DOCUMENT_STALE = "The document could not be read again. Reload the page."
+FIGURE_FILES_UNREAD = "The chat's files could not be read."
+FIGURE_FILES_MISSING = "Files not found."
+FIGURE_CHART_MISSING = "No image or chart to show."
+QUERY_NOT_RECORDED = "Query not recorded"
+QUERY_NOT_SHOWN = "Query could not be read"
+JOB_NOT_FOUND = "The queue holds no such query of the chat's assistant."
+JOB_NOT_READ = "The query could not be read from the queue."
+JOB_TOO_LONG = "The query is too long to show here: open it in the Queue."
 
 
 def _not_found():
@@ -163,9 +192,10 @@ def stems_of(names):
 
 
 def split_name(name):
-    """(stem, lower-cased ending) of a file's name; a chart spec's ending is the whole `.vl.json`."""
-    if name.lower().endswith(SPEC_ENDING):
-        return name[:-len(SPEC_ENDING)], SPEC_ENDING
+    """(stem, lower-cased ending) of a file's name; a chart spec's ending is the whole `.vl.json`, a query record's the whole `.query.json`."""
+    for whole in (SPEC_ENDING, RECORD_ENDING):
+        if name.lower().endswith(whole):
+            return name[:-len(whole)], whole
     stem, ending = os.path.splitext(name)
     return stem, ending.lower()
 
@@ -191,9 +221,12 @@ def file_buttons(chat_id, name, stems):
         if ending == TABLE_ENDING:
             buttons.append({"label": "Table view", "href": file_href(chat_id, name, "table")})
         return buttons
-    same = (stems or {}).get(stem, {})
-    buttons = [{"label": IMAGE_LABELS[ending], "href": file_href(chat_id, name)}]
-    buttons += [{"label": label, "href": file_href(chat_id, same[found])} for found, label in DATA_ENDINGS if found in same]
+    return [{"label": IMAGE_LABELS[ending], "href": file_href(chat_id, name)}] + stem_buttons(chat_id, (stems or {}).get(stem, {}))
+
+
+def stem_buttons(chat_id, same):
+    """The buttons of the files of one stem besides its image, from `same` ({ending: name}, of `stems_of`): the data, the chart's spec, the code and the table view."""
+    buttons = [{"label": label, "href": file_href(chat_id, same[found])} for found, label in DATA_ENDINGS if found in same]
     if SPEC_ENDING in same:
         buttons.append({"label": SPEC_LABEL, "href": file_href(chat_id, same[SPEC_ENDING])})
     if CODE_ENDING in same:
@@ -237,6 +270,13 @@ def event_model(event, chat_id, stems=None):
             if not (isinstance(text, str) and 1 <= len(text) <= assistant.TITLE_MAX and assistant.is_text(text, assistant.TITLE_MAX)) or not (cost is None or assistant.is_number(cost, 0, TITLE_COST_MAX)):
                 raise ValueError("not a title")
             return {"kind": kind}
+        if kind == "document":
+            if not assistant.is_change(event):
+                raise ValueError("not a change of the document")
+            if event["restored"] is not None:
+                return {"kind": kind, "figures": [], "line": f"Version {event['restored']} restored"}
+            figures = [{"name": name, "done": done} for done in ("added", "updated") for name in event[done]]
+            return {"kind": kind, "figures": figures, "line": None if figures else "Document updated"}
         if kind == "end":
             cost, duration, turns = event["cost_usd"], _optional_whole(event["duration_ms"]), _optional_whole(event["turns"])
             # The cost is checked for its shape (an end of another shape is not understood) but not shown here: the turn totals of the right column add it up.
@@ -413,6 +453,197 @@ def table_model(data, size, end, units_max):
     if wide:
         model["notes"].append(f"The first {TABLE_COLUMNS_MAX} columns are shown: some rows have more.")
     return model
+
+
+def document_parts(text):
+    """The document's text as an ordered list of its parts: ("question", its number, or None for a mark the runner could not place), ("figure", {"name", "job", "title"}) and ("text", the lines between two marks, never blank alone). A figure's mark whose name is not one of the runner's rule is text."""
+    parts, lines = [], []
+
+    def close():
+        if any(line.strip() for line in lines):
+            parts.append(("text", "\n".join(lines)))
+        lines.clear()
+
+    for line in text.split("\n"):
+        question = QUESTION_MARK.fullmatch(line.strip())
+        figure = None if question else FIGURE_MARK.fullmatch(line.strip())
+        if question:
+            close()
+            parts.append(("question", int(question["n"]) if question["n"] else None))
+        elif figure and assistant.is_figure_name(figure["name"]):
+            close()
+            parts.append(("figure", {"name": figure["name"], "job": figure["job"], "title": (figure["title"] or "").strip()}))
+        else:
+            lines.append(line)
+    close()
+    return parts
+
+
+def query_text(query):
+    """A query as text: SQL as it is, a MongoDB query as indented JSON; ValueError for anything else, or for JSON that gets longer than a record may be."""
+    if isinstance(query, str):
+        return query
+    if not isinstance(query, (dict, list)):
+        raise ValueError("not a query")
+    pieces, size = [], 0
+    for piece in json.JSONEncoder(indent=2, ensure_ascii=False).iterencode(query):
+        size += len(piece)
+        if size > RECORD_BYTES:
+            raise ValueError("too long")
+        pieces.append(piece)
+    return "".join(pieces)
+
+
+def query_about(server, seconds, at, state=None):
+    """The line over a query: where it ran, how long it took and when, each left out when not known."""
+    parts = [server, state, duration_text(seconds * 1000) if seconds is not None else None, f"{queue.when(at)[:16]} UTC" if at is not None else None]
+    return " · ".join(part for part in parts if part)
+
+
+def query_record(data):
+    """What the page shows of a `<name>.query.json` (its whole bytes): {"queries": [{"about", "parts"}], "more": how many more ran, "size": the characters of the queries}. Raises ValueError (or RecursionError, for JSON nested too deep) for anything but the shape the sandbox writes."""
+    found = json.loads(data.decode("utf-8"))
+    if not isinstance(found, dict) or set(found) != {"queries", "more"} or not assistant.is_whole(found["more"]) or not isinstance(found["queries"], list) or len(found["queries"]) > RECORD_QUERIES_MAX:
+        raise ValueError("not a record")
+    queries, size = [], 0
+    for query in found["queries"]:
+        if not isinstance(query, dict) or set(query) != {"server", "query", "seconds", "rows", "at"}:
+            raise ValueError("not a query")
+        server = query["server"]
+        if not isinstance(server, str) or not assistant.NAME.fullmatch(server) or not assistant.is_number(query["seconds"], 0, RECORD_SECONDS_MAX) or not assistant.is_whole(query["rows"]) or not assistant.is_number(query["at"], 0, assistant.TIME_BOUND):
+            raise ValueError("not a query")
+        text = query_text(query["query"])
+        size += len(text)
+        if size > RECORD_BYTES:
+            raise ValueError("too long")
+        queries.append({"about": query_about(DATABASE_NAMES.get(server, server), query["seconds"], query["at"]), "parts": statements.visible(text)[0]})
+    return {"queries": queries, "more": found["more"], "size": size}
+
+
+def query_records(runner, chat_id, parts, stems, clock, units_max):
+    """{a figure's name: its `query_record`, or None when it could not be read} for the document's figures whose `<name>.query.json` is among the chat's files, each one piece of the runner; a figure whose query is in the queue has none. The time RECORDS_SECONDS is looked at before each; all together are kept within one document's bounds (`units_max`, DOCUMENT_TEXT_MAX), one past them counting as unread."""
+    deadline, records = clock() + RECORDS_SECONDS, {}
+    units, room = units_max, DOCUMENT_TEXT_MAX
+    for kind, figure in parts:
+        if kind != "figure" or figure["job"] or figure["name"] in records or RECORD_ENDING not in (stems or {}).get(figure["name"], {}) or len(records) >= FIGURES_MAX:
+            continue
+        records[figure["name"]] = None
+        if clock() > deadline:
+            continue
+        answer, value = _ask(lambda name=stems[figure["name"]][RECORD_ENDING]: runner.piece(chat_id, name, 0, RECORD_BYTES))
+        if answer == "ok" and value[2]:
+            try:
+                record = query_record(value[0])
+            except (ValueError, RecursionError):
+                continue
+            weight = count_units(record)
+            if weight <= units and record["size"] <= room:
+                records[figure["name"]] = record
+                units, room = units - weight, room - record["size"]
+    return records
+
+
+def figure_model(number, figure, chat_id, stems, records, version):
+    """What the document shows of one figure: its number and title, its image and chart spec, the buttons of its files, a line when they are missing, and its query: {"job", "href": the part that reads it from the queue}, a `query_record`, or {"line"}. The image's address carries the document's version, so that a browser takes a replaced image at once."""
+    name = figure["name"]
+    same = (stems or {}).get(name, {})
+    image = next((same[ending] for ending in IMAGE_LABELS if ending in same), None)
+    chart = image or same.get(SPEC_ENDING)
+    line = FIGURE_FILES_UNREAD if stems is None else FIGURE_FILES_MISSING if not same else FIGURE_CHART_MISSING if chart is None else None
+    buttons = file_buttons(chat_id, image, stems) if image else stem_buttons(chat_id, same)
+    if ".svg" in same:
+        buttons.append({"label": "SVG", "href": file_href(chat_id, same[".svg"])})
+    if figure["job"]:
+        query = {"job": figure["job"], "href": f"/chat/{chat_id}/query/{figure['job']}"}
+    elif records.get(name) and records[name]["queries"]:
+        query = records[name]
+    else:
+        query = {"line": (QUERY_NOT_SHOWN if name in records and records[name] is None else QUERY_NOT_RECORDED) + (": see Code." if CODE_ENDING in same else ".")}
+    return {
+        "kind": "figure", "number": number, "name": name, "title": statements.visible(figure["title"])[0], "line": line, "buttons": buttons, "query": query,
+        "image": f"{file_href(chat_id, image, 'image')}?v={version or 0}" if image else None, "spec": spec_href(chat_id, chart, stems) if chart else None,
+    }
+
+
+def figures_text(names, numbers):
+    """The figures `names` in words, by their numbers in the document shown ("Figure 2", "Figures 1 and 2"), one that is no longer in it by its name; more than three only counted."""
+    if len(names) > 3:
+        return f"{len(names)} figures"
+    if all(name in numbers for name in names):
+        said = [str(number) for number in sorted(numbers[name] for name in names)]
+        return ("Figure " if len(said) == 1 else "Figures ") + " and ".join(filter(None, [", ".join(said[:-1]), said[-1]]))
+    return ", ".join(f"Figure {numbers[name]}" if name in numbers else name for name in names)
+
+
+def change_text(change, numbers):
+    """What a version of the document changed, in words."""
+    if change["restored"] is not None:
+        return f"Version {change['restored']} restored"
+    said = [f"{figures_text(change[done], numbers)} {done}" for done in ("added", "updated") if change[done]]
+    return ", ".join(said) or ("Text changed" if change["text"] else "Saved")
+
+
+def document_model(document, parts, chat_id, stems, records, units_max):
+    """What the page shows of a chat's document (`Assistant.document`) from its `parts` (`document_parts`), the chat's files (`stems_of`, None when they could not be read) and the figures' records (`query_records`): {"sections", "version", "versions", "line"}. A section begins with a group of neighbouring questions (each its runs, None for one that is not found) and holds the items after them: figures, numbered by their order in the document, and texts (the blocks of `prose`); a document that starts with neither has a first section without a question. At most `units_max` units (`count_units`), FIGURES_MAX figures and DOCUMENT_TEXT_MAX characters of questions and queries: what is past them is left out and `line` says so; a query too long for what is left is said to be unread, its figure stays."""
+    sections, numbers, version = [], {}, document["version"]
+    units, room, figures, full = units_max, DOCUMENT_TEXT_MAX, 0, False
+    for kind, value in parts:
+        if kind == "question":
+            text = document["questions"].get(value)
+            made, size = [None if text is None else statements.visible(text)[0]], len(text or "")
+        elif kind == "figure":
+            figures += 1
+            made, size = [figure_model(figures, value, chat_id, stems, records, version)], 0
+            if "queries" in made[0]["query"]:
+                size = made[0]["query"]["size"]
+                if size > room or count_units(made) > units:
+                    made, size = [figure_model(figures, value, chat_id, stems, {value["name"]: None}, version)], 0
+        else:
+            made, size = [{"kind": "text", "block": block} for block in prose.blocks(value)[0]], 0
+        for item in made:
+            weight = count_units(item)
+            if weight > units or size > room or figures > FIGURES_MAX:
+                full = True
+                break
+            units, room = units - weight, room - size
+            if not sections or (kind == "question" and sections[-1]["items"]):
+                sections.append({"questions": [], "items": []})
+            sections[-1]["questions" if kind == "question" else "items"].append(item)
+            if kind == "figure":
+                numbers.setdefault(value["name"], figures)
+        if full:
+            break
+    versions = [{"version": change["version"], "said": change_text(change, numbers), "shown": change["version"] == version} for change in document["versions"]]
+    return {"sections": sections, "version": version, "versions": versions, "line": DOCUMENT_CUT if full or document["cut"] else None}
+
+
+def job_query(job_id, answer, units_max):
+    """What a figure's Query shows of the answer of `queue.job` for `job_id` (`call_broker`'s pair): {"job", "href": its page in the Queue, "queries": one `{"about", "parts"}`, "more": 0}, or {"job", "href", "line"}. Only a job the assistant submitted is shown."""
+    kind, value = answer
+    model = {"job": job_id, "href": queue.job_href(job_id)}
+    row = query_row(job_id, answer)
+    if row is None:
+        return {"job": None, "href": None, "line": JOB_NOT_FOUND}
+    try:
+        if kind == "error":
+            raise ValueError("no answer")
+        _phase, record, _digest = queue._job_reply(value, job_id)
+        text, backend = record.get("sql"), record.get("backend")
+        if backend == "mongodb" and isinstance(text, str):
+            try:
+                text = query_text(json.loads(text))
+            except (ValueError, RecursionError):
+                # Not JSON, or too long once indented: shown as it was submitted.
+                pass
+        text = query_text(text)
+    except (ValueError, RecursionError):
+        return {**model, "line": JOB_NOT_READ}
+    parts = statements.visible(text)[0] if len(text) <= RECORD_BYTES else []
+    if len(text) > RECORD_BYTES or count_units(parts) > units_max:
+        return {**model, "line": JOB_TOO_LONG}
+    started, finished = (moment if assistant.is_number(moment, 0, assistant.TIME_BOUND) else None for moment in (record.get("started_at"), record.get("finished_at")))
+    seconds = finished - started if started is not None and finished is not None and finished >= started else None
+    return {**model, "queries": [{"about": query_about(BACKEND_DATABASES.get(backend) if isinstance(backend, str) else None, seconds, finished, row["state"]), "parts": parts}], "more": 0}
 
 
 def job_ids_in(events, kept=None):
@@ -669,7 +900,7 @@ def install(api, ctx):
 
     def page_model(chat_id=None, **values):
         """Every field `chat.html` reads, for no chat open (`chat_id` None) or for one."""
-        model = {"chat_id": chat_id, "chat_model": None, "failure": None, "hello": None, "hello_failure": None, "chats": None, "start": 0, "draft": "", "line": None, "text_max": assistant.TEXT_MAX, "events": [], "events_failure": None, "trigger": None, "next_href": None, "continue_href": None, "running": False, "files": None, "files_failure": None, "left_out": 0, "unlisted": 0, "more": False, "chat_title": None, "title_saved": "", "title_draft": None, "title_line": None, "queries_detached": QUERIES_DETACHED, "totals_trigger": TOTALS_ASK}
+        model = {"chat_id": chat_id, "chat_model": None, "failure": None, "hello": None, "hello_failure": None, "chats": None, "start": 0, "draft": "", "line": None, "text_max": assistant.TEXT_MAX, "events": [], "events_failure": None, "trigger": None, "next_href": None, "continue_href": None, "running": False, "files": None, "files_failure": None, "left_out": 0, "unlisted": 0, "more": False, "chat_title": None, "title_saved": "", "title_draft": None, "title_line": None, "queries_detached": QUERIES_DETACHED, "totals_trigger": TOTALS_ASK, "document": None, "document_asked": False, "document_line": None}
         model.update(values)
         return model
 
@@ -756,6 +987,11 @@ def install(api, ctx):
         found = next((chat for chat in chats if chat["id"] == chat_id), None)
         return ("ok", found, chats) if found is not None else ("error", client.BrokerError("not_found", "not listed"), chats)
 
+    def drawn_document(chat_id, document, stems):
+        """The model of a chat's document that `runner.document` gave, its figures' records read here."""
+        parts = document_parts(document["text"])
+        return document_model(document, parts, chat_id, stems, query_records(runner, chat_id, parts, stems, ctx.clock, limits.chat_units_max), limits.chat_units_max)
+
     def conversation_work(chat_id, draft="", line=None, start=0, title_draft=None, title_line=None):
         def work(session):
             model = page_model(chat_id, start=start, draft=draft, line=line, title_draft=title_draft, title_line=title_line)
@@ -797,6 +1033,11 @@ def install(api, ctx):
             else:
                 events, offset, running = value
                 model.update(events=events_model(events, chat_id, limits.chat_units_max, start, stems)[0], running=running, **next_of(chat_id, start, offset, events, running))
+            kind, value = _ask(lambda: runner.document(chat_id))
+            if kind == "error":
+                model.update(document_asked=True, document_line=DOCUMENT_UNREAD)
+            elif value is not None:
+                model.update(document_asked=True, document=drawn_document(chat_id, value, stems) if value["text"] is not None else None)
             ask_hello(model)
             return model
 
@@ -852,6 +1093,80 @@ def install(api, ctx):
             return ctx.render("_chat_events.html", **part)
         return made
 
+    @api.get("/chat/{chat_id}/document")
+    async def document_part(request: Request, chat_id: str):
+        """The chat's document, asked by the page whenever a turn has ended. `?version=N` is the version the page shows (0 for a document without one): nothing (204) while it is still the newest, else the document, which takes the place of the one shown. A page that shows no document asks without `version`. When the chat has got its first document, or has none any more, the answer makes the browser load the page again (`HX-Refresh`), whose layout is another. A document that cannot be read again leaves the one shown, with a line over it saying so."""
+        shown_text = request.query_params.get("version")
+        version = None if shown_text is None else whole_in_bounds(shown_text)
+        if not assistant.is_chat_id(chat_id) or (shown_text is not None and version is None):
+            return _not_found()
+        session_id, session = ctx.current(request)
+        if session is None:
+            return ctx.to_login(request, clear_cookie=bool(session_id))
+
+        def stale(line=DOCUMENT_STALE):
+            if version is None:
+                return Response(status_code=204)
+            return HTMLResponse(html.escape(line), headers={"HX-Retarget": "#chat-document-line", "HX-Reswap": "innerHTML"})
+
+        def work(_session):
+            kind, value = _ask(lambda: runner.document(chat_id))
+            if kind == "error":
+                return stale()
+            there = value is not None and value["text"] is not None
+            if there != (version is not None):
+                return Response(status_code=204, headers={"HX-Refresh": "true"})
+            if not there or version == (value["version"] or 0):
+                return Response(status_code=204)
+            kind, chat, _chats = find(chat_id)
+            if kind == "error":
+                return stale()
+            listed = _ask(lambda: runner.files(chat_id))
+            stems = stems_of(entry["name"] for entry in listed[1][0]) if listed[0] == "ok" else None
+            return ctx.render("_chat_document.html", chat_id=chat_id, form_token=session.form_token, chat_title=statements.visible(chat["title"])[0], document=drawn_document(chat_id, value, stems))
+
+        made = await gate.run(lambda: queue.broker_checked(ctx, session, work))
+        if made is BUSY_GATE:
+            return stale()
+        if queue.is_refused(made):
+            return queue.ended_session(ctx, request, session_id, made.error) or stale(words.sentence(made.error))
+        return made
+
+    @api.post("/chat/{chat_id}/document/restore")
+    async def restore_document(request: Request, chat_id: str):
+        """Put back an earlier version of the document, as a new version: nothing is lost, so no page asks first. The runner refuses it while a turn runs."""
+        form = request.scope.get("sdp.form", {})
+        if not assistant.is_chat_id(chat_id):
+            return _not_found()
+        version = whole_in_bounds(form["version"]) if set(form) == {"version"} else None
+        if version is None:
+            return _form_refused(request)
+        return await sent(request, chat_id, lambda: runner.document_restore(chat_id, version), f"/chat/{chat_id}")
+
+    @api.get("/chat/{chat_id}/query/{job_id}")
+    async def job_query_part(request: Request, chat_id: str, job_id: str):
+        """The query of a figure whose data came from the queue, asked when the figure's Query is opened: the scheduler's record of the job, on the bound and time limit of the right column's queries."""
+        if not assistant.is_chat_id(chat_id) or not actions.is_job_id(job_id):
+            return _not_found()
+        session_id, session = ctx.current(request)
+        if session is None:
+            return ctx.to_login(request, clear_cookie=bool(session_id))
+
+        def work():
+            error = queue.broker_session_error(ctx, session, timeout=QUERY_SECONDS)
+            if error is not None:
+                return error
+            answer = call_broker(lambda: scheduler, lambda made: made.call("queue.job", {"job_id": job_id}, timeout=QUERY_SECONDS))
+            return ctx.render("_chat_query.html", query=job_query(job_id, answer, limits.chat_units_max))
+
+        made = await queries.run(work)
+        if made is BUSY_GATE:
+            return ctx.render("_chat_query.html", query={"job": None, "href": None, "line": BUSY})
+        if isinstance(made, client.BrokerError):
+            ending = queue.ended_session(ctx, request, session_id, made)
+            return ending or ctx.render("_chat_query.html", query={"job": None, "href": None, "line": words.sentence(made)})
+        return made
+
     @api.post("/chat/{chat_id}/send")
     async def send(request: Request, chat_id: str):
         form = request.scope.get("sdp.form", {})
@@ -897,6 +1212,10 @@ def install(api, ctx):
             return _not_found()
         if request.scope.get("sdp.form"):
             return _form_refused(request)
+        return await sent(request, chat_id, function, done, succeeded)
+
+    async def sent(request, chat_id, function, done, succeeded=None):
+        """The change of `change`, its form already read."""
         session, made = await checked_run(request, lambda _session: _ask(function), cached=False)
         if session is None:
             return made

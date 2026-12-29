@@ -148,6 +148,7 @@ CHAT_CODE_SENTENCES = {
     "chat_full": "This chat's log is full: start a new chat.",
     "too_many_chats": "There are 200 chats already: delete one first.",
     "too_large": "The sandbox's answer was too large to send.",
+    "no_such_version": "This version is no longer kept.",
     "not_usable": "The chat's folder in the sandbox cannot be used.",
     "model_not_allowed": "The chat's sandbox does not offer this model: choose one of the models the page offers.",
     "bad_title": "The chat's sandbox did not take the title: it must be 1 to 80 characters on one line. The old title is kept.",

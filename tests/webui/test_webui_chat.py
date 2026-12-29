@@ -171,13 +171,14 @@ ROUTES = [
     ("GET", f"/chat/{CHAT_ID}/spec/a.vl.json"), ("GET", f"/chat/{CHAT_ID}/export"),
     ("POST", "/chat/new"), ("POST", f"/chat/{CHAT_ID}/send"), ("POST", f"/chat/{CHAT_ID}/stop"), ("POST", f"/chat/{CHAT_ID}/delete"),
     ("POST", f"/chat/{CHAT_ID}/title"),
+    ("GET", f"/chat/{CHAT_ID}/document?version=1"), ("GET", f"/chat/{CHAT_ID}/query/sr_1234abcd"), ("POST", f"/chat/{CHAT_ID}/document/restore"),
 ]
 
 
 def request_route(client, token, method, path, headers=None):
     if method == "GET":
         return client.get(path, headers=headers or {})
-    return post(client, path, token, **({"text": "a question"} if path.endswith("/send") else {"title": "a title"} if path.endswith("/title") else {}))
+    return post(client, path, token, **({"text": "a question"} if path.endswith("/send") else {"title": "a title"} if path.endswith("/title") else {"version": "1"} if path.endswith("/restore") else {}))
 
 
 @pytest.mark.parametrize("method, path", ROUTES)
@@ -743,12 +744,41 @@ def test_a_real_turn_through_the_page(make_app, make_client, real_runner):
     assert "<strong>Done</strong>: see <code>notes.txt</code>" in page and f'href="/chat/{chat_id}/file/notes.txt"' in page
     assert '<table><thead><tr><th>a</th><th class="al-r">b</th></tr></thead><tbody><tr><td>1</td><td class="al-r">2</td></tr></tbody></table>' in page and '<ol start="3"><li>c</li></ol>' in page
     assert "The turn ended after 1.2 s, 2 model turns." in text and chat.NOT_UNDERSTOOD_EVENT not in text and NOT_UNDERSTOOD not in text
-    assert nexts(page) == [(f"/chat/{chat_id}/events?offset=6&from=0", "load")]
+    assert nexts(page) == [(f"/chat/{chat_id}/events?offset=6&from=0", "load"), (f"/chat/{chat_id}/document", "sdp-turn-ended from:body")]
     assert nexts(made.get(f"/chat/{chat_id}/events?offset=6", headers=HX).text) == []
     assert made.get(f"/chat/{chat_id}/file/notes.txt").content == b"made-up notes\n" * 50000
     assert "What is there?" in main_text(made.get("/chat").text)
     assert post(made, location + "/delete", token).headers["location"] == "/chat" and "No chat yet." in main_text(made.get("/chat").text)
 
+
+
+def test_a_real_document_through_the_page(make_app, make_client, real_runner, tmp_path):
+    """Bug class: the page and the runner disagreeing on a document's marks, its event, its reply or a restore, which each side's own stand-in would not show."""
+    helpers = real_runner.helpers
+    made = make_client(make_app(assistant=assistant.Assistant(real_runner.path)))
+    log_in(made)
+    token = form_token(made)
+    location = post(made, "/chat/new", token).headers["location"]
+    files = tmp_path / "work" / location.rsplit("/", 1)[1] / "files"
+
+    def turn(question, **written):
+        real_runner.plan([helpers.INIT, *(["write", [str(files / name.replace("__", ".")), text]] for name, text in written.items()), helpers.result()])
+        assert post(made, location + "/send", token, text=question).status_code == 303
+        deadline = time.monotonic() + 20
+        while "Stop the turn" in made.get(location).text:
+            assert time.monotonic() < deadline
+            time.sleep(0.1)
+        return made.get(location).text
+
+    page = turn("Plot  it", volume__py="1", volume__png="1")
+    assert "with-doc" not in page and "volume.png" in page
+    page = turn("build the document", document__md="{{question: plot it}}\n{{figure volume: Volume}}\n- up\n")
+    assert "with-doc" in page and '<p class="ask">Plot  it</p>' in page and "Figure 1. Volume" in page and chat.NOT_UNDERSTOOD_EVENT not in page
+    page = turn("only 2015", document__md="{{question 0}}\n{{question}}\n{{figure volume: Since 2015}}\n- down\n", volume__png="22")
+    assert '<p class="ask more">only 2015</p>' in page and "Version 2 " in main_text(page) and "<li>down</li>" in page
+    assert post(made, location + "/document/restore", token, version="1").status_code == 303
+    page = made.get(location).text
+    assert "<li>up</li>" in page and "Version 1 restored" in main_text(page) and (files / "volume.png").read_text() == "1" and chat.NOT_UNDERSTOOD_EVENT not in page
 
 # ── bounds against a hostile runner ─────────────────────────────────────────
 

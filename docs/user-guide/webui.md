@@ -17,7 +17,7 @@ The web UI has three windows:
 |---|---|
 | **Management** | The **Overview**, a page per source, **Services** (the databases, the MCP servers, the query scheduler and the GPU workers), **Runs** and **System**: the pipeline of this deployment. |
 | **Queue** | The [query scheduler](query-scheduler.md)'s queue: approve, reject, kill and EXPLAIN queries, preview results, set auto-accept. |
-| **Chat** | The [chat](chat.md)'s assistant: ask questions about the data and get its answers, tool calls, files and plots. |
+| **Chat** | The [chat](chat.md)'s assistant: ask questions about the data and get its answers, tool calls, files and plots, and read the document it writes. |
 
 It runs in a container of its own and does everything through the **broker**, a process on the host that runs a fixed list of CLI actions for a logged-in session, and, for the Queue window, through the scheduler's control socket. The container holds no database password, no Docker access and no file of the deployment: only the broker's socket folder, its own certificate and, when they are there, the scheduler's control folder and results folder and the chat's socket folder. Reading a page changes nothing.
 
@@ -339,7 +339,7 @@ The scheduler's own page on its port is unchanged and keeps working. Why the sch
 
 The Chat window (`/chat`, the first entry of the window bar, which leads back to the chat last opened in this login) is where you ask questions about the data and the [chat](chat.md)'s assistant answers. The assistant runs in the chat's sandbox container; the web UI talks to the chat's runner there through its socket (`.sdp/chat/socket/runner.sock`) and holds nothing of the chat itself: no credential, no file of the work folder.
 
-The window has three columns at full height, the same for `/chat` and for one chat (`/chat/<id>`):
+The window has three columns at full height, the same for `/chat` and for one chat (`/chat/<id>`). A chat whose assistant has written a [document](#the-chats-document) shows the document in the middle and the conversation on the right; every other chat is laid out like this:
 
 | Column | What it shows | What you can do there |
 |---|---|---|
@@ -359,6 +359,28 @@ The chat's queries are found in the chat itself: every job id written in its too
 
 Sending, stopping and deleting need no management password: they change nothing outside the sandbox. Everything the sandbox sends is shown as text: an answer's links, images and HTML are shown as their literal text, never followed or loaded (see [Everything from the sandbox is shown as text](../architecture/control-plane.md#everything-from-the-sandbox-is-shown-as-text)).
 
+### The chat's document
+
+Each chat has at most one document, which the chat's assistant writes and changes. The page shows it as soon as there is one: when the first turn that writes it ends, the layout changes by itself, and a question you were typing is kept.
+
+| Place | What it shows |
+|---|---|
+| **Middle** | The document, in a scroller of its own, under the chat's title and the **Version** menu. |
+| **Right** | Two tabs. **Chat** is the conversation with the answer box, as in the middle column of a chat without a document. **Details** is what **This chat** holds otherwise: the title, the totals, **Export**, the sandbox, the files, the queries in the queue and **Delete this chat**. The column is 400 pixels wide until you resize it, and **Hide** hides it (the button "Chat" at the top right shows it again). |
+
+Below 1150 pixels of width the columns are stacked: the document, the chat under it, then the list of chats.
+
+- **Questions** are shown word for word as you sent them, the first of an entry as its heading and the later ones under it after "↳". One whose text is not in the chat's log says "Question not found".
+- **Figures** are numbered by their order in the document. Each has its title, its chart or image and the buttons of its files, as [in the conversation](#files-and-plots). A figure whose files are not there says so in one line.
+- **Query**, under a figure, opens on the queries its script ran: the database, the time taken, when (UTC), and the whole query, a MongoDB one as JSON. It shows the first 20 and how many more there were. For a figure whose data came from the query queue, it shows the statement of that job, read from the scheduler when you open it, with a link to its page in the Queue window; only a job the assistant submitted is shown. "Query not recorded: see Code." means that the sandbox has no record of a query for this figure.
+- **Text** is shown as the assistant's answers are: headings, lists, tables and code, with links, images and HTML as their literal text.
+
+After each turn the document is read again and, when it has changed, replaced in place: the page stays where you were reading. The conversation has one line per change ("Figure 1 added", "Figure 1 updated", "Document updated" when only the text changed); a click on it scrolls the document there. A figure that has left the document since is named by its file name, without a link.
+
+The **Version** menu lists the versions the sandbox keeps (the newest 20), newest first, with what each one changed. **Restore** puts an earlier one back at once, with the figures it had. The restored state is a new version, so the one you leave stays in the menu. While a turn runs, a restore is refused.
+
+At most 64 KiB of the document's text and 100 figures are shown; a document that is cut says so at its end. A chat whose sandbox was built before documents existed is shown without one.
+
 ### Files and plots
 
 The files are those in the chat's folder in the sandbox (what the assistant writes, such as a plot made with a shell command), including those in its subfolders, which are listed by their path (`scripts/vol.py`).
@@ -367,7 +389,7 @@ The files are those in the chat's folder in the sandbox (what the assistant writ
 |---|---|
 | A download | Sent as an attachment (`application/octet-stream`), under its name (the last part of its path) with every character but letters, digits, `.`, `_` and `-` replaced by `_`; at most 1 GiB, two at a time, within 30 minutes. If the file changes size while it is sent, or a piece before the end comes short, the download ends without the rest. |
 | An image in the page | Shown only when the file's first bytes are those of a PNG or a JPEG (whatever its name says), at most 8 MiB, read within 30 seconds; any other file named `.png` is not shown. |
-| An interactive chart | A chart spec of Vega-Lite (`<name>.vl.json`, which the assistant writes with Altair) is drawn in the card: hover a point for its values, scroll to zoom, drag to pan, click a legend entry to pick its series (where the chart defines them), and "Save as SVG" or "Save as PNG" for the view as it is. A chart wider than the conversation column is scaled down to the column's width (its text gets smaller with it); hovering, zooming and panning still land on the points. When the chart draws its y axis on a log scale (`log`, or `symlog`), in a single view or in any of its layers, panels or facets, a "Linear / Log" switch above it redraws every such axis linear, or as the spec has it again; the card keeps its size, and keeps the choice while the page is open (a reload shows the spec's own scale). The web UI reads the spec through the runner's socket (at most 2 MiB) and checks it before the page gets it: strict JSON, nested at most 64 deep, a Vega-Lite chart, its data only rows held in the spec (at most 50,000), at most 100 layers or views, and nothing that loads data from an address, links a mark to an address, draws an image or places a control outside the chart. A refused spec, or one the page cannot draw, is one sentence in the card ("This chart could not be drawn: …"), and the PNG of its name is shown instead. |
+| An interactive chart | A chart spec of Vega-Lite (`<name>.vl.json`, which the assistant writes with Altair) is drawn in the card: hover a point for its values, scroll to zoom, drag to pan, click a legend entry to pick its series (where the chart defines them), and "Save as SVG" or "Save as PNG" for the view as it is. A chart wider than the conversation column is scaled down to the column's width (its text gets smaller with it); hovering, zooming and panning still land on the points. When the chart draws its y axis on a log scale (`log`, or `symlog`), in a single view or in any of its layers, panels or facets, a "Linear / Log" switch above it redraws every such axis linear, or as the spec has it again; the card keeps its size, and keeps the choice while the page is open (a reload, or a change of the document it is in, shows the spec's own scale). The web UI reads the spec through the runner's socket (at most 2 MiB) and checks it before the page gets it: strict JSON, nested at most 64 deep, a Vega-Lite chart, its data only rows held in the spec (at most 50,000), at most 100 layers or views, and nothing that loads data from an address, links a mark to an address, draws an image or places a control outside the chart. A refused spec, or one the page cannot draw, is one sentence in the card ("This chart could not be drawn: …"), and the PNG of its name is shown instead. |
 | The export | `/chat/<id>/export`: the whole chat as one JSON file, `chat-<id>.json`, sent as an attachment while it is read (what it holds is in [Exporting a chat](chat.md#exporting-a-chat)); at most 50,000 events and 64 MiB in all, within 10 minutes, and two downloads or exports at a time. A bound or a failure ends it early with the file still valid JSON, its `stopped` saying where and why. |
 | The table view | `/chat/<id>/table/<name>`, for a `.csv` only: the first 256 KiB of the file, read through the runner's socket, shown as at most 500 rows under the header row and 50 columns, saying what was left out; a file that is not CSV text (a NUL byte, a quote that never closes) is one sentence instead. |
 | Which files are listed | Every file directly in the chat's folder, and the `.py`, `.png`, `.jpg`, `.jpeg`, `.svg`, `.json`, `.csv`, `.txt` and `.md` files of its subfolders up to three folders down; folders whose names start with `.` are not looked into, and links are never followed. Only names of letters, digits, spaces, dots, dashes and underscores are listed or linked (the runner's own rule, for each folder of a path too); the list says how many names it left out by that rule and how many files of subfolders by their type. A file that is not listed is in the work folder on this machine (`.sdp/chat/work`). |

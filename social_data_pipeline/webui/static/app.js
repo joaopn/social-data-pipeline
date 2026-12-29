@@ -72,7 +72,7 @@ document.addEventListener("htmx:configRequest", function (event) {
   document.addEventListener("htmx:afterSwap", foldAll);
 })();
 
-// The Chat window's scroller (.cw .convo: the conversation and, after it, the answer box) opens scrolled to its bottom, so the newest event and the answer box are in view, and follows new events (an htmx swap inside it, an image that loads) only while the view is at the bottom (within 40 px), so that scrolling up to read is not interrupted. Nothing is focused.
+// The Chat window's scroller (.cw .convo: the conversation and, after it, the answer box) opens scrolled to its bottom, so the newest event and the answer box are in view, and follows new events (an htmx swap inside it, an image that loads) only while the view is at the bottom (within 40 px), so that scrolling up to read is not interrupted. While it is not drawn at all (beside a document: the tab Details, or the column hidden) it keeps what it did last. Nothing is focused.
 (function () {
   var NEAR = 40;
   var follow = true;
@@ -101,11 +101,15 @@ document.addEventListener("htmx:configRequest", function (event) {
     scroller.addEventListener("scroll", function () {
       follow = atBottom(scroller);
     }, { passive: true });
+    // In the right column, beside a document, the scroller can be out of view (the tab Details, the column hidden): shown again, it is where it was, at its bottom when it followed.
+    if (scroller.closest(".chatcol") && window.ResizeObserver) {
+      new ResizeObserver(keepAtBottom).observe(scroller);
+    }
   });
 
   document.addEventListener("htmx:beforeSwap", function (event) {
     var scroller = scrollerOf();
-    if (scroller && event.detail.target && scroller.contains(event.detail.target)) {
+    if (scroller && scroller.clientHeight && event.detail.target && scroller.contains(event.detail.target)) {
       follow = atBottom(scroller);
     }
   });
@@ -562,7 +566,7 @@ var sdpTabStore = {
   document.addEventListener("htmx:afterSwap", takeTitle);
 })();
 
-// The Chat window's side columns (chat.html). Each can be hidden by its Hide button and shown again by its handle over a top corner of the conversation (the right column, "This chat": data-chat-panel, kept as sdp.chatPanel; the left column, the chats: data-chat-left, kept as sdp.chatLeft; the grid then drops the column, and theme.js draws the kept state on the root before the page shows). Each can be resized by its inner edge (div.col-edge, a focusable separator): a drag with a mouse, a pen or a finger (pointer capture on the edge, the width drawn live, no text selected meanwhile: the root's class col-dragging) or the arrow keys (16 px a press: right widens the left column, left widens the right one; Home and End go to the narrowest and the widest) change the width, kept as sdp.chatLeftWidth / sdp.chatRightWidth when the drag ends or the key changed it; a double-click forgets it and gives the column its default width again. A change is clamped to the column's range and, as far as that range allows, so that the conversation keeps 400 px of the window's width beside the columns shown; a width kept earlier is not rewritten when the window shrinks (the grid's flexible middle gives way). Above 1150 px only: below, chat.css stacks the columns and hides the edges and the left column's controls. The widths reach the page only through window.sdpLook (theme.js), which sets them in the root's style object. The sandbox's facts (details.sandbox) stay open or closed as last left (sdp.sandboxOpen), and so does the left column's data in reach (details.reach-box, sdp.reachOpen), which is open unless this browser closed it last. Once a new end of a turn has come into the conversation, the turn totals are asked again (the event sdp-turn-ended on the body, which their part listens for).
+// The Chat window's side columns (chat.html). Each can be hidden by its Hide button and shown again by its handle over a top corner of the conversation (the right column, "This chat", or "Chat" beside a document: data-chat-panel, kept as sdp.chatPanel; the left column, the chats: data-chat-left, kept as sdp.chatLeft; the grid then drops the column, and theme.js draws the kept state on the root before the page shows). Each can be resized by its inner edge (div.col-edge, a focusable separator): a drag with a mouse, a pen or a finger (pointer capture on the edge, the width drawn live, no text selected meanwhile: the root's class col-dragging) or the arrow keys (16 px a press: right widens the left column, left widens the right one; Home and End go to the narrowest and the widest) change the width, kept as sdp.chatLeftWidth / sdp.chatRightWidth when the drag ends or the key changed it; a double-click forgets it and gives the column its default width again (the one its edge has in the page, aria-valuenow). A change is clamped to the column's range and, as far as that range allows, so that the conversation keeps 400 px of the window's width beside the columns shown; a width kept earlier is not rewritten when the window shrinks (the grid's flexible middle gives way). Above 1150 px only: below, chat.css stacks the columns and hides the edges and the left column's controls. The widths reach the page only through window.sdpLook (theme.js), which sets them in the root's style object. The sandbox's facts (details.sandbox) stay open or closed as last left (sdp.sandboxOpen), and so does the left column's data in reach (details.reach-box, sdp.reachOpen), which is open unless this browser closed it last. Once a new end of a turn has come into the conversation, the turn totals are asked again (the event sdp-turn-ended on the body, which their part listens for).
 (function () {
   var MIDDLE = 400;
   var STEP = 16;
@@ -620,6 +624,7 @@ var sdpTabStore = {
     var side = edge.classList.contains("edge-left") ? "left" : "right";
     var grow = SIDES[side].grow;
     var drag = null;
+    window.sdpLook.setStandard(side, Number(edge.getAttribute("aria-valuenow")));
     edge.setAttribute("aria-valuenow", String(widthOf(side)));
 
     function end(event) {
@@ -880,7 +885,128 @@ var sdpTabStore = {
   });
 })();
 
-// The Management window's menus (`details.menu`): one that opens closes the others, and so does a click outside it (toggle does not bubble, so it is caught on its way down).
+// The Chat window with a document (.cw.with-doc, _chat_document.html). The right column's tabs Chat and Details show one of its two panes. A change of the document in the conversation (a.docref) says its figure by the number it has in the document now on the page and leads to it: a click scrolls the document there and marks the figure briefly; a figure that is not in the document, or a page without one, leaves the figure's name and no link. When the document is replaced after a turn, the reader stays where they were: the same scroll position (the new article keeps the old one's height until its images and charts are drawn, so that the scroller does not jump) and the Query of the same figures open.
+(function () {
+  var WAIT_MS = 100;
+  var WAITS_MAX = 50;
+  var kept = null;
+
+  function article() {
+    return document.getElementById("chat-document");
+  }
+
+  function figureOf(name) {
+    var found = article();
+    return Array.prototype.find.call(found ? found.querySelectorAll(".fig[data-figure]") : [], function (figure) {
+      return figure.getAttribute("data-figure") === name;
+    });
+  }
+
+  function draw(link) {
+    var name = link.getAttribute("data-figure");
+    var figure = name === null ? null : figureOf(name);
+    var target = name === null ? article() : figure;
+    if (target) {
+      link.setAttribute("href", "#" + target.id);
+    } else {
+      link.removeAttribute("href");
+    }
+    var said = link.querySelector(".fig-ref");
+    var text = figure ? "Figure " + figure.id.replace("figure-", "") : name;
+    if (said && said.textContent !== text) {
+      said.textContent = text;
+    }
+  }
+
+  function drawAll() {
+    document.querySelectorAll(".cw a.docref").forEach(draw);
+  }
+
+  function mark(target) {
+    target.classList.remove("marked");
+    void target.offsetWidth;
+    target.classList.add("marked");
+  }
+
+  document.addEventListener("click", function (event) {
+    var link = event.target.closest(".cw a.docref[href]");
+    var target = link && document.getElementById(link.getAttribute("href").slice(1));
+    if (target) {
+      event.preventDefault();
+      target.scrollIntoView({ behavior: "smooth", block: "start" });
+      mark(target);
+    }
+  });
+
+  function show(tab) {
+    tab.parentNode.querySelectorAll("[role=tab]").forEach(function (other) {
+      var on = other === tab;
+      other.classList.toggle("on", on);
+      other.setAttribute("aria-selected", String(on));
+      document.getElementById(other.getAttribute("aria-controls")).hidden = !on;
+    });
+  }
+
+  document.addEventListener("click", function (event) {
+    var tab = event.target.closest(".chatcol [role=tab]");
+    if (tab) {
+      show(tab);
+    }
+  });
+
+  // Whether every image of the figures has loaded or failed, and every chart is drawn or was given up.
+  function settled(found) {
+    return Array.prototype.every.call(found.querySelectorAll(".fig"), function (figure) {
+      var image = figure.querySelector("img");
+      var note = figure.querySelector(".vl-note");
+      return (!image || image.complete) && (!note || !note.hidden || figure.classList.contains("vl-drawn"));
+    });
+  }
+
+  document.addEventListener("htmx:beforeSwap", function (event) {
+    var found = event.detail.target;
+    if (!found || found.id !== "chat-document" || !event.detail.shouldSwap) {
+      return;
+    }
+    kept = {
+      top: found.parentNode.scrollTop,
+      height: found.offsetHeight,
+      open: Array.prototype.map.call(found.querySelectorAll(".fig details.qry[open]"), function (query) {
+        return query.closest(".fig").getAttribute("data-figure");
+      })
+    };
+  });
+
+  // The part is settled in one go with its swap (settle:0ms in the template), so nothing is painted before this, and htmx has done with the new article's attributes and knows its parts: a queued query is read when its Query opens.
+  document.addEventListener("htmx:afterSettle", function (event) {
+    var found = event.target;
+    if (kept && found.id === "chat-document") {
+      var place = kept;
+      kept = null;
+      found.style.minHeight = place.height + "px";
+      found.parentNode.scrollTop = place.top;
+      place.open.forEach(function (name) {
+        var figure = figureOf(name);
+        var query = figure && figure.querySelector("details.qry");
+        if (query) {
+          query.open = true;
+        }
+      });
+      var waits = 0;
+      var timer = window.setInterval(function () {
+        waits += 1;
+        if (settled(found) || waits >= WAITS_MAX) {
+          window.clearInterval(timer);
+          found.style.minHeight = "";
+        }
+      }, WAIT_MS);
+    }
+    drawAll();
+  });
+  document.addEventListener("DOMContentLoaded", drawAll);
+})();
+
+// The menus (`details.menu`: the Management window's, and the versions of a chat's document): one that opens closes the others, and so does a click outside it (toggle does not bubble, so it is caught on its way down).
 function closeMenus(but) {
   document.querySelectorAll("details.menu[open]").forEach(function (menu) {
     if (menu !== but) {

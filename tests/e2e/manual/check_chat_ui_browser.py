@@ -14,6 +14,7 @@ It is not collected by pytest (no test can run the page's script). In headless C
 - the right column: Hide gives the conversation its width (two grid columns), the handle covers no part of the conversation or the answer box, the state survives a reload (and a click elsewhere on the page does not show it again), the handle shows it again; the sandbox's facts stay open after a reload once opened;
 - the side columns' edges: a mouse drag of the left edge by +80 px and of the right one by -80 px widens each by about that, kept after a reload; a double-click gives the default width back; a drag past the maximum stops at it; a drag that would leave the conversation under 400 px stops there; the arrow keys change a focused edge's width by 16 px;
 - the left column: Hide gives the conversation its width, the handle "Chats" covers no part of the conversation and shows it again, the state survives a reload; both columns hidden at once leave one grid column; at 1000 px wide no edge, no left Hide button and no left handle is shown and the left column is drawn although hidden above.
+- the document, when one of the chats has one (else the section says it was skipped): it is in the middle and the conversation in the right column, 400 px wide by default, with nothing wider than its scroller; the tabs Chat and Details show one pane each; a line of the conversation that names a figure of the document scrolls to it; the Version menu opens and closes on a click outside; Hide and the handle "Chat" work, and the conversation is at its bottom again.
 
 Standard library and Playwright only.
 """
@@ -491,6 +492,44 @@ def main():
         page.set_viewport_size({"width": 1440, "height": 900})
         reset_look()
         violations()
+
+        # ── the document ──
+        page.goto(base + "chat")
+        page.wait_for_load_state("networkidle")
+        for address in page.eval_on_selector_all(".chat-list a", "(links) => links.map((link) => link.getAttribute('href'))"):
+            page.goto(base + address.lstrip("/"))
+            page.wait_for_load_state("networkidle")
+            if page.locator(".cw.with-doc").count():
+                break
+        if not page.locator(".cw.with-doc").count():
+            print("  skipped: the document layout (no chat of this page has a document)")
+        else:
+            fits = "(selector) => { const box = document.querySelector(selector); return box.scrollWidth <= box.clientWidth + 1; }"
+            expect(page.locator(".mid #chat-document").count() == 1 and page.locator("aside.rightp .convo form#chat-send").count() == 1 and near(width("right"), 400), "the document is in the middle, the conversation in the right column, 400 px wide")
+            expect(page.evaluate(fits, ".doc-scroll") and page.evaluate(fits, ".cw .convo"), "neither is wider than its scroller")
+            page.click("#tab-details")
+            expect(page.locator("#chat-title").is_visible() and page.locator("form#chat-send").is_hidden(), "the tab Details shows the title, the files and the rest")
+            page.click("#tab-chat")
+            expect(page.locator("#chat-title").is_hidden() and page.locator("form#chat-send").is_visible() and wait_until(AT_BOTTOM, seconds=2), "the tab Chat shows the conversation again, at its bottom")
+            links = page.locator(".cw a.docref[data-figure][href]")
+            if links.count():
+                figure = links.last.get_attribute("href")
+                expect(links.last.inner_text().split("\n")[-1].startswith("Figure "), "a change of the document names its figure by its number")
+                links.last.click()
+                expect(wait_until("(figure) => { const box = document.querySelector(figure).getBoundingClientRect(); return box.top >= 0 && box.top < window.innerHeight; }", figure, 5), "and scrolls to it")
+            if page.locator(".vers").count():
+                page.click(".vers > summary")
+                expect(page.locator(".vers-list").is_visible(), "the Version menu opens")
+                page.click("#tab-chat")
+                expect(page.locator(".vers-list").is_hidden(), "a click outside closes it")
+            page.click("[data-chat-panel='close']")
+            expect(page.locator("aside.rightp").is_hidden() and page.locator(RIGHT_HANDLE).inner_text().endswith("Chat"), "Hide gives the document the width, the handle says Chat")
+            page.click(RIGHT_HANDLE)
+            expect(page.locator("form#chat-send").is_visible() and wait_until(AT_BOTTOM, seconds=2), "the handle shows the conversation again, at its bottom")
+            if shots:
+                page.screenshot(path=os.path.join(shots, "chat-document.png"))
+            reset_look()
+            violations()
 
         # ── the login page in both themes ──
         page.click("form.logout button")

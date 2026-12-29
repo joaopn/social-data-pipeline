@@ -20,7 +20,7 @@ A researcher-focused CLI pipeline for processing, classifying, ingesting, and qu
 </p>
 </div>
 
-![The web UI's Chat window: a question about the Reddit rows loaded in StarRocks per month of 2023, the assistant's query and its bar chart by data type, with the chat list, the data in reach, and the chat's files and queue](docs/assets/webui/hero.png)
+![The web UI's Chat window: the chat's document with a question about the Reddit rows loaded in StarRocks per month of 2023, its bar chart by data type and a finding, beside the conversation, the chat list and the data in reach](docs/assets/webui/hero.png)
 
 This is the web UI, which you run on your own Linux machine (the Codespaces demo above does not set it up): its Chat window answers a question about the data loaded in StarRocks.
 

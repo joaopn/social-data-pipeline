@@ -5,7 +5,7 @@
 /* Unfinished files that no alive run writes (or whose run cannot be told): a muted warning, never an error. */
 .unfinished { color: var(--warn); opacity: .85; }
 
-/* The left column (_side.html, on app.css's .side and .navi): its headings, a source's row (a dot, the name, the size under it). Below the width where the Chat window stacks its columns it is a row of the same links above the page. */
+/* The left column (_side.html, on app.css's .side and .navi): its headings, a source's row (a dot, the name, the size under it) and a running run's (what runs, where under it; its element takes no place of its own, so that it leaves no gap while empty). Below the width where the Chat window stacks its columns it is a row of the same links above the page. */
 .side-h { display: flex; align-items: center; justify-content: space-between; min-height: 26px; margin-top: 12px; padding-left: 10px; }
 .side-h h4 { font-size: 11px; }
 .side-h .btn.on { background: var(--accent-soft); color: var(--ink); }
@@ -209,10 +209,12 @@ details.att { display: block; }
 .ov-sec { display: flex; align-items: baseline; gap: 10px; margin: 26px 0 8px; }
 /* The runs alive: one line each. */
 .ovr td { width: 1%; white-space: nowrap; } .ovr .what { width: auto; white-space: normal; overflow-wrap: anywhere; } .ovr .what a { color: inherit; }
-/* The sources: fixed columns and lines that never wrap, so that no text changes a row's height or a column's width; Pipeline, the last one, takes the rest. */
+/* The sources: fixed columns and lines that never wrap, so that no text changes a row's height or a column's width; Pipeline, the last one, takes the rest. app.js changes a column's width by the handle on its title's right edge (.col-grip). */
 .ovt { table-layout: fixed; }
 .tbl.ovt td { height: 58px; padding: 8px 10px; } .tbl.ovt th { padding-left: 10px; padding-right: 10px; }
-.ovt .src { width: 19%; } .ovt .disk { width: 104px; } .ovt .last { width: 158px; } .ovt .prob { width: 140px; } .ovt .act { width: 46px; }
+.ovt .src { width: 200px; } .ovt .disk { width: 100px; } .ovt .last { width: 140px; } .ovt .prob { width: 112px; } .ovt .act { width: 42px; }
+.ovt th { position: relative; overflow: hidden; }
+.col-grip { position: absolute; top: 0; bottom: 0; right: 0; width: 8px; cursor: col-resize; touch-action: none; } .col-grip::after { content: ""; position: absolute; top: 0; bottom: 0; right: 0; width: 2px; background: var(--line-2); } .col-grip:hover::after { background: var(--accent); }
 .ovt .l1, .ovt .l2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ovt .l2 { min-height: 17.4px; color: var(--muted); font-size: 12px; } .ovt .l2.in { padding-left: 15px; }
 /* The refresh button stands before the name and its line. */
@@ -222,16 +224,13 @@ details.att { display: block; }
 /* A column's title: a button that looks like the title, with the direction beside the one sorted by. */
 .sort { padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; } .sort:hover { color: var(--ink); }
 [aria-sort] > .sort { color: var(--ink); } [aria-sort="ascending"] > .sort::after { content: "▲"; } [aria-sort="descending"] > .sort::after { content: "▼"; }
-/* A source's steps share the column evenly, four on a line; five or six are three on a line, so that no line holds one alone. */
-.steps { display: flex; flex-wrap: wrap; gap: 8px 10px; }
-.steps > .step { flex: 1 1 22%; min-width: 0; font-size: 12px; color: inherit; } .steps > .step:hover { text-decoration: none; } .steps > .step:hover .l1 { text-decoration: underline; } .steps > .step .bar { height: 4px; margin-bottom: 4px; border-radius: 2px; overflow: hidden; }
-.steps:has(> :nth-child(5):last-child) > .step, .steps:has(> :nth-child(6):last-child) > .step { flex-basis: 30%; }
+/* A source's steps are short, so that as many as fit stand on a line. */
+.steps { display: flex; flex-wrap: wrap; gap: 8px 6px; }
+.steps > .step { flex: 1 1 60px; min-width: 0; max-width: 110px; font-size: 12px; color: inherit; } .steps > .step:hover { text-decoration: none; } .steps > .step:hover .l1 { text-decoration: underline; } .steps > .step .bar { height: 4px; margin-bottom: 4px; border-radius: 2px; overflow: hidden; }
 .steps > .step.run .l2 { color: color-mix(in srgb, var(--accent) 60%, var(--ink)); } .steps > .step.bad .l2 { color: color-mix(in srgb, var(--crit) 60%, var(--ink)); } .steps > .step.wait .l2 { color: color-mix(in srgb, var(--warn) 60%, var(--ink)); }
 /* A row that is being read again: its button turns and takes no second click (`hx-disabled-elt`). */
 .refresh.htmx-request > span { animation: turn 1s linear infinite; } @keyframes turn { to { transform: rotate(360deg); } }
-@media (max-width: 1330px) { .tbl.ovt th, .tbl.ovt td { padding-left: 6px; padding-right: 6px; } .ovt .disk { width: 104px; } .ovt .last { width: 150px; } .ovt .prob { width: 120px; } .ovt .act { width: 38px; } }
-/* Beside the left column in a narrow window: more room for the name, and three steps on a line, four as two and two. */
-@media (min-width: 1151px) and (max-width: 1330px) { .ovt .src { width: 22%; } .steps > .step { flex-basis: 30%; } .steps:has(> :nth-child(4):last-child) > .step { flex-basis: 45%; } }
+@media (max-width: 1330px) { .tbl.ovt th, .tbl.ovt td { padding-left: 6px; padding-right: 6px; } .ovt .act { width: 38px; } }
 
 /* ── The source page (source.html): the head row, the tabs, the graph beside the panel of the selected step (.insp: its details, its run's inputs folded, one button); Files & loads as two cards of tables. ── */
 /* A row of the left column's sources. */

@@ -957,3 +957,99 @@ document.addEventListener("click", function (event) {
   });
   applyKept();
 })();
+
+// The widths of the Overview's table of sources (`table.ovt`): the handle on the right edge of a column's title (`.col-grip`) is dragged with a mouse, a pen or a finger (pointer capture on the handle, the width drawn live) and Pipeline, which has none, takes the difference; a double-click gives the column its default width again. A column keeps at least 60 px (Source 120), Pipeline 160. The widths are kept per browser (localStorage `sdp.overviewWidths`, a JSON object of a column's `data-sort-by` to its whole pixels; anything else in it is ignored) and drawn on load and when the window's size changes, in a window too narrow for them less wide than kept, so that Pipeline keeps its minimum; what is kept is not rewritten then.
+(function () {
+  var table = document.querySelector("table.ovt");
+  if (!table) {
+    return;
+  }
+  var KEY = "sdp.overviewWidths";
+  var PIPELINE = 160;
+  var pipeline = table.querySelector("th.steps-col");
+  var menu = table.querySelector("th.act");
+  var columns = Array.from(table.querySelectorAll(".col-grip")).map(function (grip) {
+    var title = grip.closest("th");
+    var name = title.querySelector("[data-sort-by]").getAttribute("data-sort-by");
+    // Nothing is drawn yet: the width is the stylesheet's, the default.
+    return { name: name, grip: grip, title: title, min: name === "name" ? 120 : 60, standard: title.offsetWidth };
+  });
+
+  function read() {
+    var found = null;
+    try {
+      found = JSON.parse(sdpStore.get(KEY));
+    } catch (error) {}
+    var widths = {};
+    columns.forEach(function (column) {
+      var width = found && typeof found === "object" && Object.prototype.hasOwnProperty.call(found, column.name) ? found[column.name] : null;
+      if (Number.isInteger(width) && width >= column.min && width <= 10000) {
+        widths[column.name] = width;
+      }
+    });
+    return widths;
+  }
+
+  var kept = read();
+
+  function draw() {
+    // How far the widths are over the room beside the menu's column and Pipeline's minimum, and how much of it the kept ones can give.
+    var over = menu.offsetWidth + PIPELINE - table.parentNode.clientWidth;
+    var spare = 0;
+    columns.forEach(function (column) {
+      over += kept[column.name] || column.standard;
+      spare += kept[column.name] ? kept[column.name] - column.min : 0;
+    });
+    var share = over > 0 && spare > 0 ? Math.min(1, over / spare) : 0;
+    columns.forEach(function (column) {
+      var width = kept[column.name];
+      column.title.style.width = width ? Math.floor(width - (width - column.min) * share) + "px" : "";
+    });
+  }
+
+  columns.forEach(function (column) {
+    var grip = column.grip;
+    var drag = null;
+
+    function end(event) {
+      if (!drag || event.pointerId !== drag.pointer) {
+        return;
+      }
+      var width = drag.drawn;
+      drag = null;
+      document.documentElement.classList.remove("col-dragging");
+      if (width !== null) {
+        kept[column.name] = width;
+        sdpStore.set(KEY, JSON.stringify(kept));
+      }
+    }
+
+    grip.addEventListener("pointerdown", function (event) {
+      if (event.pointerType === "mouse" && event.button !== 0) {
+        return;
+      }
+      event.preventDefault();
+      var width = column.title.offsetWidth;
+      drag = { pointer: event.pointerId, x: event.clientX, width: width, most: width + pipeline.offsetWidth - PIPELINE, drawn: null };
+      grip.setPointerCapture(event.pointerId);
+      document.documentElement.classList.add("col-dragging");
+    });
+    grip.addEventListener("pointermove", function (event) {
+      if (drag && event.pointerId === drag.pointer && (drag.drawn !== null || event.clientX !== drag.x)) {
+        drag.drawn = Math.round(Math.max(column.min, Math.min(drag.width + event.clientX - drag.x, drag.most)));
+        column.title.style.width = drag.drawn + "px";
+      }
+    });
+    grip.addEventListener("pointerup", end);
+    grip.addEventListener("pointercancel", end);
+    grip.addEventListener("lostpointercapture", end);
+    grip.addEventListener("dblclick", function () {
+      delete kept[column.name];
+      sdpStore.set(KEY, JSON.stringify(kept));
+      draw();
+    });
+  });
+
+  window.addEventListener("resize", draw);
+  draw();
+})();

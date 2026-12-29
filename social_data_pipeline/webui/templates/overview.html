@@ -1,4 +1,4 @@
-{#- The Overview: the head with the sources' size on disk, one line of the services, the notices of one line each, the runs alive while there are any (`_overview_running.html`) and the sources as a table (the cells: `_overview_row.html`), drawn by size and sorted in the browser by a click on a column's title (app.js, by the `data-sort` of each cell). A row's refresh button asks `/overview/source` for that row alone. The page shows what its five reads say, and of each source what is already kept (`overview.source_rows`); the queue's notice, the GPU workers' states, the runs alive and every source's cells come from `/overview/live` once the page has loaded (`_overview_live.html`). -#}
+{#- The Overview: the head with the sources' size on disk, one line of the services, the notices of one line each, the runs alive while there are any (`_overview_running.html`) and the sources as a table (the cells: `_overview_row.html`), drawn by size and sorted in the browser by a click on a column's title (app.js, by the `data-sort` of each cell), the widths of its columns changed by dragging a title's right edge. A row's refresh button asks `/overview/source` for that row alone. The page shows what its five reads say, and of each source what is already kept (`overview.source_rows`); the queue's notice, the GPU workers' states, the runs alive and every source's cells come from `/overview/live` once the page has loaded (`_overview_live.html`). -#}
 {% extends "frame.html" %}
 {% import "_forms.html" as forms with context %}
 {% import "_overview_row.html" as ov %}
@@ -70,7 +70,7 @@
   <p class="muted">No source is configured. Add one with <a href="/add-source">Add source</a>, or in a terminal with <code>python sdp.py source add &lt;name&gt;</code>.</p>
   {%- else %}
   <table class="tbl ovt">
-    <thead><tr>{{ ov.title("name", "Source", "src") }}{{ ov.title("size", "On disk", "disk", sorted=true) }}{{ ov.title("run", "Last run", "last") }}{{ ov.title("problems", "Problems", "prob") }}<th scope="col" class="act"></th>{{ ov.title("left", "Pipeline", "steps-col") }}</tr></thead>
+    <thead><tr>{{ ov.title("name", "Source", "src") }}{{ ov.title("size", "On disk", "disk", sorted=true) }}{{ ov.title("run", "Last run", "last") }}{{ ov.title("problems", "Problems", "prob") }}<th scope="col" class="act"></th>{{ ov.title("left", "Pipeline", "steps-col", grip=false) }}</tr></thead>
     <tbody>
       {%- for r in rows %}
       <tr>

@@ -17,9 +17,9 @@
 </span>
 {%- endmacro %}
 
-{#- A column's title, a button that sorts the table by it (app.js). -#}
-{% macro title(key, label, cls, sorted=false) -%}
-<th scope="col" class="{{ cls }}"{% if sorted %} aria-sort="descending"{% endif %}><button type="button" class="sort" data-sort-by="{{ key }}">{{ label }}</button></th>
+{#- A column's title, a button that sorts the table by it, and with `grip` the handle on its right edge that changes the column's width (both app.js). -#}
+{% macro title(key, label, cls, sorted=false, grip=true) -%}
+<th scope="col" class="{{ cls }}"{% if sorted %} aria-sort="descending"{% endif %}><button type="button" class="sort" data-sort-by="{{ key }}">{{ label }}</button>{% if grip %}<span class="col-grip" title="Drag to change the width, double-click to reset"></span>{% endif %}</th>
 {%- endmacro %}
 
 {% macro _at(cell, r, oob) -%}

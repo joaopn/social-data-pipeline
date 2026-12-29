@@ -1,8 +1,8 @@
 """The host side of the web UI: `sdp webui setup`, `start`, `stop`, `rebuild`, `status` and `unsetup` (the `cmd_*` functions; `sdp.py` only passes the deployment folder).
 
-What it keeps, in `<root>/.sdp/webui/` (0700): `config.json` (0600: the port, the listen addresses besides 127.0.0.1 (`0.0.0.0` first for every address), the names, how the certificate came, its SHA-256 fingerprint and end date) and `tls/` (0700: `cert.pem` and `key.pem`, 0600), written by the broker's file rules (`control.files`). The container, the network and the image are all called `sdp-webui`.
+What it keeps, in `<root>/.sdp/webui/` (0700): `config.json` (0600: the port, the listen addresses besides 127.0.0.1 (`0.0.0.0` first for every address), the names, how the certificate came, its SHA-256 fingerprint and end date) and `tls/` (0700: `cert.pem` and `key.pem`, 0600), written by the broker's file rules (`control.files`), and `cache/` (0700, made by `start`), where the web UI itself saves the figures of its Management window. The container, the network and the image are all called `sdp-webui`.
 
-The container (`create_arguments`, one pure function) runs as the operator's uid and gid, read-only, without capabilities, without new privileges, with 256 processes, 512 MiB and a 16 MiB `/tmp` at most, on a network of its own without masquerading (so it reaches nothing outside the machine), with two read-only mounts: the broker's socket folder at `/run/sdp` and the certificate folder at `/tls`. Two more read-only mounts are added for the Queue window when their folders pass the checks of `_queue_mounts`: the query scheduler's control folder (`data/jobs/control`, made 0700 when missing) at `/run/sdp-jobs`, and its results folder (`JOBS_RESULT_ROOT` of `.env`, by default `./data/jobs/results`) at `/run/sdp-results`; a folder that does not pass is left out with one line saying why. One more read-only mount is added for the Chat window when `_chat_folder` passes it: the chat's socket folder (`.sdp/chat/socket`, a real folder of the operator without permission for others) at `/run/sdp-chat`, with the setting of the runner's socket; otherwise one line says why the Chat window will not be available. It listens on two ports: 127.0.0.1 of the host is published to the local port (8444) and each other listen address the operator named to 8443, so that the web UI tells a login from the machine itself by the port it arrived on and never by the client's address. When the operator answers `all`, the page's port is published once on every address instead (`-p <port>:8443`, which Docker binds on every IPv4 and IPv6 address), nothing is published to the local port (so every login counts as one from elsewhere), and the container gets `SDP_WEBUI_ANY_HOST=1`: the page answers under any `Host`. Docker without user-id mapping is required: rootless Docker and user-namespace remapping are refused (the broker checks the peer's uid, which must be the operator's).
+The container (`create_arguments`, one pure function) runs as the operator's uid and gid, read-only, without capabilities, without new privileges, with 256 processes, 512 MiB and a 16 MiB `/tmp` at most, on a network of its own without masquerading (so it reaches nothing outside the machine), with two read-only mounts: the broker's socket folder at `/run/sdp` and the certificate folder at `/tls`. Two more read-only mounts are added for the Queue window when their folders pass the checks of `_queue_mounts`: the query scheduler's control folder (`data/jobs/control`, made 0700 when missing) at `/run/sdp-jobs`, and its results folder (`JOBS_RESULT_ROOT` of `.env`, by default `./data/jobs/results`) at `/run/sdp-results`; a folder that does not pass is left out with one line saying why. One more read-only mount is added for the Chat window when `_chat_folder` passes it: the chat's socket folder (`.sdp/chat/socket`, a real folder of the operator without permission for others) at `/run/sdp-chat`, with the setting of the runner's socket; otherwise one line says why the Chat window will not be available. The one writable mount is `.sdp/webui/cache` at `/run/sdp-cache`, with the setting that names it; when that folder cannot be used (`_cache_folder`), one line says so and the web UI starts without it. It listens on two ports: 127.0.0.1 of the host is published to the local port (8444) and each other listen address the operator named to 8443, so that the web UI tells a login from the machine itself by the port it arrived on and never by the client's address. When the operator answers `all`, the page's port is published once on every address instead (`-p <port>:8443`, which Docker binds on every IPv4 and IPv6 address), nothing is published to the local port (so every login counts as one from elsewhere), and the container gets `SDP_WEBUI_ANY_HOST=1`: the page answers under any `Host`. Docker without user-id mapping is required: rootless Docker and user-namespace remapping are refused (the broker checks the peer's uid, which must be the operator's).
 
 Every Docker call goes through `_docker` (a test replaces it), with an argument list and never a shell; no secret is ever in an argument list (the key is a file in the mounted folder). Standard library and this package only; the setup prompts come from `social_data_pipeline.setup.utils`, imported when `setup` runs.
 """
@@ -31,6 +31,7 @@ ROOT_LABEL = "sdp.webui.root"
 STATE_FOLDER = ".sdp"
 WEBUI_FOLDER = os.path.join(STATE_FOLDER, "webui")
 TLS_FOLDER = os.path.join(WEBUI_FOLDER, "tls")
+CACHE_FOLDER = os.path.join(WEBUI_FOLDER, "cache")
 SOCKET_FOLDER = os.path.join(STATE_FOLDER, "socket")
 CONFIG_NAME = "config.json"
 CERT_NAME = "cert.pem"
@@ -53,6 +54,7 @@ RESULTS_MOUNT = webui_config.RESULTS_MOUNT
 # The chat's socket folder, for the Chat window.
 CHAT_SOCKET_FOLDER = os.path.join(STATE_FOLDER, "chat", "socket")
 CHAT_MOUNT = webui_config.CHAT_MOUNT
+CACHE_MOUNT = webui_config.CACHE_MOUNT
 SOCKET_MOUNT = "/run/sdp"
 TLS_MOUNT = "/tls"
 SOCKET_IN_CONTAINER = SOCKET_MOUNT + "/broker.sock"
@@ -214,8 +216,8 @@ def subject_alt_names(cfg):
 # ── argument lists ──────────────────────────────────────────────────────────
 
 
-def _mount(source, target):
-    return f"type=bind,source={source},target={target},readonly"
+def _mount(source, target, *, writable=False):
+    return f"type=bind,source={source},target={target}" + ("" if writable else ",readonly")
 
 
 def _publish(address, port, container_port):
@@ -223,8 +225,8 @@ def _publish(address, port, container_port):
     return f"{host}:{port}:{container_port}"
 
 
-def create_arguments(root, uid, gid, cfg, gateway, queue_folder=None, results_folder=None, chat_folder=None):
-    """The `docker create` argument list of the web UI's container. `root` is the deployment folder (an absolute path without a comma), `gateway` the IPv4 address of the network's gateway; `queue_folder` and `results_folder` are the scheduler's control folder and results folder (absolute paths without a comma) to mount for the Queue window, `chat_folder` the chat's socket folder for the Chat window, each None when it is left out. With `cfg.every` the page's port is published once on every address and nothing to the local port. 127.0.0.1 is published to the local port, every other listen address to the other one."""
+def create_arguments(root, uid, gid, cfg, gateway, queue_folder=None, results_folder=None, chat_folder=None, cache_folder=None):
+    """The `docker create` argument list of the web UI's container. `root` is the deployment folder (an absolute path without a comma), `gateway` the IPv4 address of the network's gateway; `queue_folder` and `results_folder` are the scheduler's control folder and results folder (absolute paths without a comma) to mount for the Queue window, `chat_folder` the chat's socket folder for the Chat window, `cache_folder` the folder of the saved figures, mounted writable, each None when it is left out. With `cfg.every` the page's port is published once on every address and nothing to the local port. 127.0.0.1 is published to the local port, every other listen address to the other one."""
     arguments = [
         "docker", "create",
         "--name", CONTAINER,
@@ -247,6 +249,8 @@ def create_arguments(root, uid, gid, cfg, gateway, queue_folder=None, results_fo
         arguments += ["--mount", _mount(results_folder, RESULTS_MOUNT)]
     if chat_folder is not None:
         arguments += ["--mount", _mount(chat_folder, CHAT_MOUNT)]
+    if cache_folder is not None:
+        arguments += ["--mount", _mount(cache_folder, CACHE_MOUNT, writable=True)]
     if cfg.every:
         arguments += ["-p", f"{cfg.port}:{LISTEN_PORT}"]
     else:
@@ -267,6 +271,8 @@ def create_arguments(root, uid, gid, cfg, gateway, queue_folder=None, results_fo
         arguments += ["-e", f"{webui_config.ENV_RESULTS}={RESULTS_MOUNT}"]
     if chat_folder is not None:
         arguments += ["-e", f"{webui_config.ENV_CHAT_SOCKET}={webui_config.CHAT_SOCKET_IN_CONTAINER}"]
+    if cache_folder is not None:
+        arguments += ["-e", f"{webui_config.ENV_CACHE}={CACHE_MOUNT}"]
     arguments.append(IMAGE)
     return arguments
 
@@ -776,6 +782,15 @@ def _chat_folder(root, uid):
     return os.path.join(root, CHAT_SOCKET_FOLDER), []
 
 
+def _cache_folder(root):
+    """The folder of the saved figures `.sdp/webui/cache` for the mount, made 0700 when it is missing: (its path or None, the lines to print). `.sdp`, `webui` and `cache` are opened one after the other by the broker's folder rule (a link or a folder of another user is refused)."""
+    try:
+        with files.folder(os.path.join(root, STATE_FOLDER)), files.folder(os.path.join(root, WEBUI_FOLDER)), files.folder(os.path.join(root, CACHE_FOLDER), create=True):
+            return os.path.join(root, CACHE_FOLDER), []
+    except files.BrokerFileError:
+        return None, [f"Overview: its figures will be read again after each restart: {CACHE_FOLDER} is a link, not a folder of yours, or cannot be used."]
+
+
 def _set_up_or_refuse(root):
     """The saved settings as `read_config` gives them. Raises Refused when the web UI is not set up, its settings cannot be used, or the certificate or its key is missing."""
     _check_root(root)
@@ -809,9 +824,10 @@ def _start(root, uid, gid):
     gateway = _network_gateway()
     queue_folder, results_folder, queue_lines = _queue_mounts(root, uid)
     chat_folder, chat_lines = _chat_folder(root, uid)
-    for line in queue_lines + chat_lines:
+    cache_folder, cache_lines = _cache_folder(root)
+    for line in queue_lines + chat_lines + cache_lines:
         print(f"  {line}")
-    for step in (create_arguments(root, uid, gid, cfg, gateway, queue_folder, results_folder, chat_folder), ["docker", "start", CONTAINER]):
+    for step in (create_arguments(root, uid, gid, cfg, gateway, queue_folder, results_folder, chat_folder, cache_folder), ["docker", "start", CONTAINER]):
         result = _docker(step)
         if result.returncode != 0:
             _remove_container()

@@ -878,7 +878,7 @@ document.addEventListener("click", function (event) {
   });
 })();
 
-// The Overview's table of sources (`table.ovt`) is sorted by a click on a column's title (`button[data-sort-by]`): names from A to Z, everything else the largest or newest first, and a second click turns the order round. A cell's value is the `data-sort` of its element, which the parts swap with the cell; a row without one comes last either way. The choice is kept per browser (localStorage `sdp.overviewSort`, "<column>:<direction>") and applied on load and once `/overview/live` has brought the figures, not after one row's refresh, so that a refreshed row stays where it is.
+// The Overview's table of sources (`table.ovt`) is sorted by a click on a column's title (`button[data-sort-by]`): names from A to Z, everything else the largest or newest first, and a second click turns the order round. A cell's value is the `data-sort` of its element, which the parts swap with the cell; a row without one comes last either way. The choice is kept per browser (localStorage `sdp.overviewSort`, "<column>:<direction>") and applied on load, once `/overview/live` has answered and once the background reading of the sources is over (`/overview/figures`), not while it goes on and not after one row's refresh, so that no row moves under the pointer.
 (function () {
   var table = document.querySelector("table.ovt");
   if (!table) {
@@ -950,7 +950,9 @@ document.addEventListener("click", function (event) {
   // The values swapped in are in place once htmx has settled; it says so once per element of the answer.
   document.addEventListener("htmx:afterSettle", function (event) {
     var request = event.detail.requestConfig;
-    if (request && request.path.split("?")[0] === "/overview/live" && event.detail.xhr !== drawn) {
+    var brings = request && ["/overview/live", "/overview/figures"].includes(request.path.split("?")[0]);
+    // While the sources are read, the head's stamp asks for the next figures.
+    if (brings && event.detail.xhr !== drawn && !document.querySelector("#ov-stamp[hx-get]")) {
       drawn = event.detail.xhr;
       applyKept();
     }

@@ -203,7 +203,7 @@ def check_start(deployment):
     check(code == 0 and "Queue:" not in text, "the web UI started with no line about the Queue")
     found = json.loads(deployment.docker("inspect", deployment.name).stdout)[0]
     mounts = sorted((mount["Source"], mount["Destination"], mount["RW"]) for mount in found["Mounts"])
-    check((str(deployment.jobs / "control"), "/run/sdp-jobs", False) in mounts and (str(deployment.jobs / "results"), "/run/sdp-results", False) in mounts and len(mounts) == 4, f"the control folder and the results folder are mounted read-only: {[(mount[1], 'rw' if mount[2] else 'ro') for mount in mounts]}")
+    check((str(deployment.jobs / "control"), "/run/sdp-jobs", False) in mounts and (str(deployment.jobs / "results"), "/run/sdp-results", False) in mounts and len(mounts) == 5, f"the control folder and the results folder are mounted read-only: {[(mount[1], 'rw' if mount[2] else 'ro') for mount in mounts]}")
     settings = [entry.split("=", 1)[0] for entry in found["Config"]["Env"]]
     check("SDP_WEBUI_QUEUE_SOCKET" in settings and "SDP_WEBUI_RESULTS" in settings, "with their two settings")
     deadline = time.monotonic() + 30

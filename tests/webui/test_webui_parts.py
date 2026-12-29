@@ -225,7 +225,7 @@ def test_the_image_copies_what_the_package_imports():
     for line in dockerfile.splitlines():
         if line.startswith("COPY ") and "social_data_pipeline/control/" in line:
             copied |= {Path(part).name for part in line.split()[1:-1]}
-    assert copied == {"__init__.py", "errors.py", "framing.py", "client.py"}
+    assert copied == {"__init__.py", "errors.py", "framing.py", "client.py", "files.py"}
     imported = set()
     for path in (REPO_ROOT / "social_data_pipeline" / "webui").glob("*.py"):
         for line in path.read_text().splitlines():

@@ -1,0 +1,15 @@
+{#- What the Overview asks for while the background reader works (`GET /overview/figures`): the stamp, in the place of the one that asked, then out of band the sources' total size on disk, the cells of each source's row and its dot and size in the left column, all from what is kept; with the last one the runs alive too, whose files done come from the same figures. -#}
+{% import "_overview_row.html" as ov %}
+{%- import "_side_macros.html" as side %}
+{%- include "_overview_stamp.html" %}
+{{ ov.total(total) }}
+{%- for r in rows if r.key %}
+{{ ov.cells(r) }}
+{%- endfor %}
+{%- for row in column.rows or [] if row.key %}
+{{ side.dot(row, oob=true) }}
+{{ side.size(row, oob=true) }}
+{%- endfor %}
+{%- if not stamp.reading %}
+{%- with oob = true %}{% include "_overview_running.html" %}{% endwith %}
+{%- endif %}

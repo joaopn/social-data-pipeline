@@ -47,6 +47,12 @@ def saved_line(name):
     return "Saved."
 
 
+def config_sources(name):
+    """The sources whose figures a change of the file can change: its own for a source's file, none for any other."""
+    parts = name.split("/")
+    return parts[1:2] if parts[0] == "sources" else []
+
+
 def reason(errors):
     """The broker's reason from the end of a command's error output (its last `Error: <message>` line) as a sentence, or None when there is none."""
     if not isinstance(errors, str):
@@ -170,7 +176,8 @@ def install(api, ctx):
             actions.check_fields(actions.TABLE["config.set"], fields)
         except actions.Refused as refused:
             return again(f"{NOT_LISTED if refused.field == 'file' else TEXT_REFUSED} {NOTHING_SAVED}")
-        answer = await ctx.pages.run(lambda: session.kept.outdate_after(lambda: ask(session, "config.set", fields)))
+        # The figures of a source come from its own files, never from a database's or the scheduler's.
+        answer = await ctx.pages.run(lambda: session.kept.outdate_after(lambda: ask(session, "config.set", fields), config_sources(name)))
         if answer is BUSY_GATE:
             return again(BUSY_SAVE)
         kind, value = answer

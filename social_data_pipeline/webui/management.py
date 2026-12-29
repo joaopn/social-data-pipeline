@@ -50,6 +50,11 @@ def _title(action, then):
 RUN_PAGE_LIST_LIMIT = 1000
 # The actions that leave the kept figures as they are: a run's end marks its source's out of date (`kept.Kept.see_runs`).
 RUN_ACTIONS = frozenset({"run.start", "run.cancel"})
+# The actions that change no source's figures, which are counted from the sources' files, their settings and the databases' state files: what they mark out of date is the rest. Every action of neither set marks everything, unless it names a source (`changed_sources`).
+NO_SOURCE_ACTIONS = frozenset({
+    "db.start", "db.stop", "db.setup_jobs", "db.unsetup_jobs", "db.setup_mcp", "db.unsetup_mcp", "worker.add", "worker.remove", "chat.query_limit", "chat.auto_title", "chat.claude_code", "chat.prompt",
+    "session.set_db_password", "session.clear_db_password", "session.check_password",
+})
 # The time limit of the state part of the Services page's GPU workers (`GET /workers/state`): above the 10 s that `worker.list` waits for a worker that does not answer its ping.
 WORKER_STATE_SECONDS = 20
 AUDIT_LINES = 200
@@ -79,6 +84,15 @@ log = logging.getLogger("social_data_pipeline.webui")
 def source_of(action, fields):
     """The source an action of a source's page is about, whose row the left column marks on its confirm and outcome pages; None for any other action."""
     return fields.get("source") or fields.get("name") if ACTIVE.get(action) == "sources" else None
+
+
+def changed_sources(name, fields):
+    """The sources whose figures an action changes, as `kept.Kept.outdate` takes them: the one it names, none for `NO_SOURCE_ACTIONS`, None (every one) for any other."""
+    if name in NO_SOURCE_ACTIONS:
+        return ()
+    if name.startswith("source.") or name == "db.create_indexes":
+        return (fields.get("source") or fields["name"],)
+    return None
 
 
 def _not_found():
@@ -260,19 +274,20 @@ def install(api, ctx, queue_hooks):
         return plan
 
     async def page(request, active, title, template, plan, build, keeps=None):
-        """A page read with `plan` in a worker of the pages' bound and drawn by `build`, once the broker, asked first, still knows the session (`queue.broker_session_error`): the page's figures and the left column's can all be kept ones. `keeps`: it is drawn from the kept figures (`kept`), its head says how old they are, and `?fresh=1` reads again the page's own ("own") or, every one marked out of date, all of them ("all")."""
+        """A page read with `plan` in a worker of the pages' bound and drawn by `build`, once the broker, asked first, still knows the session (`queue.broker_session_error`): the page's figures and the left column's can all be kept ones. `keeps`: it is drawn from the kept figures (`kept`), its head says how old they are, and `?fresh=1` reads again the page's own ("own") or all that are of no source, marked out of date ("all")."""
         session_id, session = ctx.current(request)
         if session is None:
             return ctx.to_login(request, clear_cookie=bool(session_id))
         fresh = kept.wants_fresh(request)
-        ask = kept.Reader(session.kept, asker(session), fresh=fresh and keeps == "own")
+        ask = kept.Reader(session.kept, asker(session), fresh=fresh and keeps == "own", marked_too=("source.size",))
 
         def read():
             error = queue.broker_session_error(ctx, session)
             if error is not None and session_ends(error):
                 return {"session": ("error", error)}
             if fresh and keeps == "all":
-                session.kept.outdate()
+                # Neither of these pages (Services, Health) shows a source's figures: the disks are not read for them.
+                session.kept.outdate(())
             return plan(ask)
 
         answers = await ctx.pages.run(read)
@@ -287,7 +302,7 @@ def install(api, ctx, queue_hooks):
     # ── sources ──
 
     def source_plan(chosen):
-        """The reads of a Sources page: the list, then for the source `chosen(list answer)` names (None: none) the runs (before the source's figures: they say which kept ones are out of date), its state, finished files, files to run, its settings, its folders' files (in the Overview's time limit: a huge tree costs a missing size and count, never a slow page or the session), the GPU workers (the `ml` form's "Run on") and its error logs, stopping once the session has ended."""
+        """The reads of a Sources page: the list, then for the source `chosen(list answer)` names (None: none) the runs (before the source's figures: they say which kept ones are out of date), its state, finished files, files to run, its settings, its folders' files (what is kept although it is out of date, else in the Overview's time limit: a huge tree costs a missing size and count, never a slow page or the session, and the background reader reads it), the GPU workers (the `ml` form's "Run on") and its error logs, stopping once the session has ended."""
 
         def plan(ask):
             answers = {"list": ask("source.list", {})}
@@ -351,14 +366,21 @@ def install(api, ctx, queue_hooks):
     # Before `/sources/<name>`: `_rail` is no plain name, so it is never a source's page.
     @api.get("/sources/_rail")
     async def sources_rail(request: Request):
-        """The left column's figures, a part every Management page asks once it has loaded (`read_rail`): per source its size and its dot, the runs alive and their number, out of band. `?rows=1`: the page had no rows to draw, so the part is the rows themselves (`open`: the source whose page it is), without the figures of each, which they ask for next. `?stamp=1`: the page's head has a stamp, which then says so when reading a figure again failed. Its own bound; a full bound answers 204, which leaves the column as it is, or the rows' line that they could not be read."""
+        """The left column's figures, a part every Management page asks once it has loaded (`read_rail`): per source its size and its dot, the runs alive and their number, out of band. `?rows=1`: the page had no rows to draw, so the part is the rows themselves (`open`: the source whose page it is), without the figures of each, which they ask for next. The sources' figures are those kept: the background reader (`reading`) is started when one is missing or old. `?stamp=1`: the page's head has a stamp, which then says so when reading a figure again failed. Its own bound; a full bound answers 204, which leaves the column as it is, or the rows' line that they could not be read."""
         session_id, session = ctx.current(request)
         if session is None:
             return ctx.to_login(request, clear_cookie=bool(session_id))
 
         ask = kept.Reader(session.kept, lambda verb, fields: call_broker(lambda: ctx.broker(token=session.token, timeout=overview.LIVE_SECONDS), lambda made: actions.call(made, verb, fields)), ends=kept.code_ends)
         whole = request.query_params.get("rows") == "1"
-        made = await rail_gate.run(lambda: read_rail(lambda: queue.broker_session_error(ctx, session, timeout=overview.LIVE_SECONDS), ask, session.kept.alive, rows_only=whole))
+
+        def work():
+            made = read_rail(lambda: queue.broker_session_error(ctx, session, timeout=overview.LIVE_SECONDS), ask, session.kept, rows_only=whole)
+            if not isinstance(made, overview.LiveSessionEnded) and made["rows"] is not None:
+                ctx.reading.go_on(session.token)
+            return made
+
+        made = await rail_gate.run(work)
         if made is BUSY_GATE:
             if not whole:
                 return Response(status_code=204)
@@ -445,7 +467,7 @@ def install(api, ctx, queue_hooks):
                 answers = {"workers": ask("worker.list", {"ping": True})}
             else:
                 answers = {"workers": ask_broker("worker.list", {"ping": True, "name": name})}
-                session.kept.outdate(("worker.list", ("ping", True)))
+                session.kept.outdate_one(("worker.list", ("ping", True)))
             if answers["workers"][0] == "error":
                 return {"error": answers["workers"][1]}
             workers = pages.build(answers, {"workers": pages.workers_block})["workers"]
@@ -676,6 +698,7 @@ def install(api, ctx, queue_hooks):
             outcome.expect_then([(step, actions.TABLE[step].command(step_fields)) for step, step_fields in then])
         # The chain's own copy of the steps: each one's fields are let go once its request was sent; the pending action keeps `then` only until the confirm has answered (or keeps it whole when it is put back for a retry).
         chain = [[name, fields], *([step, step_fields] for step, step_fields in then or ())]
+        changed = {step: changed_sources(step, step_fields) for step, step_fields in chain}
 
         def run():
             try:
@@ -684,7 +707,7 @@ def install(api, ctx, queue_hooks):
                         return call_broker(lambda: ctx.broker(token=token, timeout=None), call)
 
                     # The figures are marked out of date before the outcome is written, so that the page after it reads them again.
-                    return made() if verb in RUN_ACTIONS else figures.outdate_after(made)
+                    return made() if verb in RUN_ACTIONS else figures.outdate_after(made, changed.get(verb, ()))
 
                 if then:
                     run_chain(ask, outcome, chain, step_up, limits.outcome_text_bytes)
@@ -970,8 +993,8 @@ def run_form(forms, graph_view, settings_block, asked):
     return {**form, "label": selected["label"] if selected else form["profile"], "description": graph.DESCRIPTIONS[form["profile"]], "classifiers": classifiers, "preset": selected["classifier"] if selected else None}
 
 
-def read_rail(session_error, ask, kept_alive, rows_only=False, clock=time.monotonic):
-    """The figures of the left column, read after the page was drawn so that a large source never slows it: {"rows": the sources' rows (`source_rows`, a dot None where the page's stays), or None when the list could not be read, "running": the runs alive (`overview.running_rows`), or None when the runs could not be read}, or `overview.LiveSessionEnded`. The runs alive are those kept once `run.list` has answered (`kept_alive()`, `kept.Kept.alive`), as the page draws them: while Docker cannot be asked, a run started in a terminal is missing from the answer and may still be alive. The broker's check of the session first (`session_error()`; any other failure of it: nothing is read), then `source.list` and `run.list`, then, unless `rows_only`, `source.status` and `source.size` per source with a plain name (the first `overview.LIVE_SOURCES_MAX`; `rows` holds these alone) with `ask(verb, fields)` (`overview.LIVE_SECONDS` each), while `overview.LIVE_TOTAL_SECONDS` last; a failed read leaves that row without its figure."""
+def read_rail(session_error, ask, figures, rows_only=False):
+    """The figures of the left column, drawn after the page: {"rows": the sources' rows (`source_rows`, a dot None where the page's stays), or None when the list could not be read, "running": the runs alive (`overview.running_rows`), or None when the runs could not be read}, or `overview.LiveSessionEnded`. The broker's check of the session first (`session_error()`; any other failure of it: nothing is read), then `source.list` and `run.list` with `ask(verb, fields)`. The rest is what `figures` (`kept.Kept`) keeps: the runs alive, as the page draws them (while Docker cannot be asked, a run started in a terminal is missing from the answer and may still be alive), and, unless `rows_only`, each source's loads and size, for the sources with a plain name (`rows` holds these alone)."""
 
     def ended(answer):
         return answer[0] == "error" and getattr(answer[1], "code", None) in SESSION_ENDING_CODES
@@ -985,20 +1008,12 @@ def read_rail(session_error, ask, kept_alive, rows_only=False, clock=time.monoto
         if ended(answers[key]):
             return overview.LiveSessionEnded(answers[key][1])
     blocks = pages.build(answers, {"list": overview.sources_block, "runs": pages.runs_block})
-    alive = kept_alive() if blocks["runs"]["ok"] else None
+    alive = figures.alive() if blocks["runs"]["ok"] else None
     rows = source_rows(blocks["list"], None if alive is None else {run["source"] for run in alive}) if blocks["list"]["ok"] else None
     if rows and not rows_only:
-        rows = [row for row in rows if row["key"]][:overview.LIVE_SOURCES_MAX]
-        deadline = clock() + overview.LIVE_TOTAL_SECONDS
+        rows = [row for row in rows if row["key"]]
         for row in rows:
-            read = {}
-            for verb in ("source.status", "source.size"):
-                if clock() >= deadline:
-                    break
-                read[verb] = ask(verb, {"name": row["name"]})
-                if ended(read[verb]):
-                    return overview.LiveSessionEnded(read[verb][1])
-            add_figures(row, read.get("source.status"), read.get("source.size"))
+            add_figures(row, figures.answer("source.status", name=row["name"]), figures.answer("source.size", name=row["name"]))
     return {"rows": rows, "running": None if alive is None else _running(alive)}
 
 

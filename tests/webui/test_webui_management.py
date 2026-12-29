@@ -31,6 +31,7 @@ from webui_helpers import (
     db_status,
     db_verify,
     error_logs,
+    figures_read,
     form_token,
     log_in,
     main_html,
@@ -164,7 +165,7 @@ def test_no_get_or_head_asks_the_broker_for_anything_but_reads_and_no_head_chang
     live_view = html.unescape(re.search(r'hx-get="([^"]+)" hx-trigger="load"', main_html(client.get("/runs/live-0123456789ab").text)).group(1))
     broker.calls.clear()
     broker.requests.clear()
-    routes = [view, live_view, "/", "/overview", "/sources", "/sources/demo", "/services", "/databases", "/databases/postgres", "/workers", "/runs", f"/runs/{RUN_ID}", f"/runs/{RUN_ID}?offset=5", "/runs/live-0123456789ab", "/system", "/system?tab=activity", "/system?tab=permissions", pending, outcome, "/login", "/healthz", "/static/app.css"]
+    routes = [view, live_view, "/", "/overview", "/sources", "/sources/demo?fresh=1", "/services", "/databases", "/databases/postgres", "/workers", "/runs", f"/runs/{RUN_ID}", f"/runs/{RUN_ID}?offset=5", "/runs/live-0123456789ab", "/system", "/system?tab=activity", "/system?tab=permissions", pending, outcome, "/login", "/healthz", "/static/app.css"]
     before = state_of(app, client)
     for route in routes:
         for headers in ({}, HX):
@@ -312,12 +313,15 @@ def test_the_rail_reads_the_sizes_after_the_page_and_a_failed_read_stays_in_its_
     assert '<span hx-get="/sources/_rail?stamp=1" hx-trigger="load" hx-swap="outerHTML" hidden></span>' in page
     assert f'<span class="sub" id="rs-{big}">\u2013</span>' in page
     broker.requests.clear()
+    # The column waits for no disk: what it has not is read in the background, for the next opening.
+    client.get("/sources/_rail", headers=HX)
+    figures_read(client)
     part = client.get("/sources/_rail", headers=HX)
     assert part.status_code == 200 and "<span hx-get" not in part.text
     assert re.search(f'<span class="sub" id="rs-{demo}" hx-swap-oob="true" title="[^"]*">1.4 GB</span>', part.text)
     assert f'<span class="sub" id="rs-{big}" hx-swap-oob="true">\u2013</span>' in part.text
     assert f'<span class="dot bad" id="rd-{demo}" hx-swap-oob="true" title="failed loads"></span>' in part.text and f'<span class="dot" id="rd-{big}" hx-swap-oob="true"></span>' in part.text
-    assert "big.one" not in part.text and [(request["verb"], request["fields"].get("name")) for request in broker.requests] == [("run.list", None), ("source.status", "big.one"), ("source.size", "big.one")]
+    assert "big.one" not in part.text and [(request["verb"], request["fields"].get("name")) for request in broker.requests] == [("run.list", None), *((verb, "big.one") for _, verb in overview.SOURCE_READS), ("run.list", None)]
 
 
 def marked(page):
@@ -350,7 +354,7 @@ def test_the_left_column_is_drawn_from_what_is_kept(client, broker):
     broker.answers["source.list"] = source_list({"name": "demo", "profiles": ["parse"]}, {"name": "live", "profiles": ["parse"]})
     broker.answers["run.list"] = run_list(a_run(source="live"))
     client.get("/overview")
-    client.get("/sources/_rail", headers=HX)
+    figures_read(client)
     broker.calls.clear()
     column, _ = marked(client.get("/add-source").text)
     assert not {"source.list", "source.status", "source.size", "run.list"} & set(broker.verbs_called())

@@ -710,10 +710,11 @@ def install(api, ctx):
         def ask_broker(verb, fields):
             return call_broker(lambda: ctx.broker(token=session.token, timeout=reach.CALL_SECONDS), lambda made: actions.call(made, verb, fields))
 
-        ask = kept.Reader(session.kept, ask_broker, fresh=kept.wants_fresh(request), ends=kept.code_ends)
+        ask = kept.Reader(session.kept, ask_broker, fresh=kept.wants_fresh(request), ends=kept.code_ends, marked_too=("source.size",))
 
         def work():
             made = reach.read_reach(lambda: queue.broker_session_error(ctx, session, timeout=reach.CALL_SECONDS), lambda: _ask(lambda: runner.hello(timeout=reach.CALL_SECONDS)), ask)
+            session.kept.save()
             if isinstance(made, reach.ReachSessionEnded):
                 return made
             return ctx.render("_chat_reach.html", reach=made, read_at=min(ask.times, default=time.time()), refresh_failed=ask.failed)

@@ -1,4 +1,4 @@
-{#- The Overview: the head with the sources' size on disk, one line of the services, the notices of one line each, the runs alive while there are any (`_overview_running.html`) and the sources as a table (the cells: `_overview_row.html`), drawn by size and sorted in the browser by a click on a column's title (app.js, by the `data-sort` of each cell), the widths of its columns changed by dragging a title's right edge. A row's refresh button asks `/overview/source` for that row alone. The page shows what its five reads say, and of each source what is already kept (`overview.source_rows`); the queue's notice, the GPU workers' states, the runs alive and every source's cells come from `/overview/live` once the page has loaded (`_overview_live.html`). -#}
+{#- The Overview: the head with the sources' size on disk, one line of the services, the notices of one line each, the runs alive while there are any (`_overview_running.html`) and the sources as a table (the cells: `_overview_row.html`), drawn by size and sorted in the browser by a click on a column's title (app.js, by the `data-sort` of each cell), the widths of its columns changed by dragging a title's right edge. A row's refresh button asks `/overview/source` for that row alone. The page shows what its five reads say, and of each source what is already kept (`overview.kept_rows`); the queue's notice, the GPU workers' states and the runs alive come from `/overview/live` once the page has loaded (`_overview_live.html`), and while the sources' figures are read in the background the head's stamp asks for them (`_overview_stamp.html`). -#}
 {% extends "frame.html" %}
 {% import "_forms.html" as forms with context %}
 {% import "_overview_row.html" as ov %}
@@ -8,7 +8,7 @@
 {%- set runs = blocks["run.list"] %}
 {%- set restarts = blocks["db.restart_needed"] %}
 <main class="main overview">
-<div class="head"><h1>Overview</h1>{% if sources.ok and rows %}<span class="muted">{{ rows | length }} source{{ "s" if rows | length != 1 }}<span id="ov-total">{% if total %} · <span title="{{ total.title }}">{{ total.text }}</span> on disk{% endif %}</span></span>{% endif %}{% include "_stamp.html" %}</div>
+<div class="head"><h1>Overview</h1>{% if sources.ok and rows %}<span class="muted">{{ rows | length }} source{{ "s" if rows | length != 1 }}<span id="ov-total">{% if total %} · <span title="{{ total.title }}">{{ total.text }}</span> on disk{% endif %}</span></span>{% endif %}{% include "_overview_stamp.html" %}</div>
 
 <section class="card ov-services" aria-labelledby="services-title">
   <h2 id="services-title" class="ov-h">Services</h2>

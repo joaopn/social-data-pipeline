@@ -1,5 +1,5 @@
 # The web UI (sdp webui setup builds it as sdp-webui; sdp webui start runs it).
-# It holds only what it needs: the broker's client and the web package. It runs as the operator's uid, read-only, without capabilities; the broker's socket folder and the certificate folder are mounted read-only at run time.
+# It holds only what it needs: the broker's client, the rules by which a file of the deployment is opened, and the web package. It runs as the operator's uid, read-only, without capabilities; the broker's socket folder and the certificate folder are mounted read-only at run time, the folder of its saved figures writable.
 FROM python:3.13-slim
 ENV DEBIAN_FRONTEND=noninteractive
 ENV PYTHONUNBUFFERED=1
@@ -15,7 +15,7 @@ COPY docker/requirements-webui.txt ./
 RUN pip install --no-cache-dir -r requirements-webui.txt
 
 COPY social_data_pipeline/__init__.py ./social_data_pipeline/
-COPY social_data_pipeline/control/__init__.py social_data_pipeline/control/errors.py social_data_pipeline/control/framing.py social_data_pipeline/control/client.py ./social_data_pipeline/control/
+COPY social_data_pipeline/control/__init__.py social_data_pipeline/control/errors.py social_data_pipeline/control/framing.py social_data_pipeline/control/client.py social_data_pipeline/control/files.py ./social_data_pipeline/control/
 COPY social_data_pipeline/webui/ ./social_data_pipeline/webui/
 
 # htmx, and the Chat window's chart library (Vega 6.4.0, Vega-Lite 6.5.0, vega-embed 7.3.0, which bundles vega-tooltip and Vega's expression interpreter; BSD-3-Clause), each pinned by version and checked against the sum written here (measured when it was pinned; unpkg and jsdelivr served the same bytes).

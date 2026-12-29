@@ -18,7 +18,7 @@ import pytest
 pytest.importorskip("fastapi")
 pytest.importorskip("starlette.testclient")
 
-from webui_helpers import GATEWAY, HOSTS, ORIGIN, PASSWORD, REMOTE, form_token, log_in
+from webui_helpers import GATEWAY, HOSTS, ORIGIN, PASSWORD, REMOTE, form_token, log_in, pages_verbs
 
 from social_data_pipeline.webui import app as webapp
 from social_data_pipeline.webui import config, guard
@@ -171,7 +171,7 @@ def test_a_missing_or_wrong_form_token_is_refused_and_the_session_stays(logged_i
         response = logged_in.post("/logout", data=data, headers={"origin": ORIGIN})
         assert refused_with(response, 403)
     # The Overview's reads, made once to read the form token, after the session's check.
-    assert broker.verbs_called() == ["audit.list", *webapp.overview.READ_VERBS]
+    assert pages_verbs(broker) == ["audit.list", *webapp.overview.READ_VERBS]
     assert logged_in.get("/overview").status_code == 200
 
 

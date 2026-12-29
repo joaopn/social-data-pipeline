@@ -15,7 +15,7 @@ import pytest
 pytest.importorskip("fastapi")
 pytest.importorskip("starlette.testclient")
 
-from webui_helpers import GATEWAY, HOST, LOCAL_PORT, ORIGIN, PASSWORD, REMOTE, TOKEN, form_token, log_in, session_cookie, source_list, with_cookie
+from webui_helpers import GATEWAY, HOST, LOCAL_PORT, ORIGIN, PASSWORD, REMOTE, TOKEN, form_token, log_in, pages_verbs, session_cookie, source_list, with_cookie
 
 from social_data_pipeline.control import client as broker_client
 from social_data_pipeline.webui import app as webapp
@@ -314,14 +314,15 @@ def test_a_session_the_broker_ends_is_forgotten_and_the_login_page_says_why(clie
     cookie = session_cookie(log_in(client))
     probe = make_client(app)
     assert probe.get("/overview", headers=with_cookie(cookie)).status_code == 200
+    client.get("/overview?fresh=1")
     broker.calls.clear()
     broker.answers["source.list"] = error
-    response = client.get("/overview?fresh=1")
+    response = client.get("/overview")
     assert response.status_code == 303 and response.headers["location"] == f"/login?why={why}"
     assert "__Host-sdp_session=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0" in response.headers.get_list("set-cookie")
     page = client.get(response.headers["location"])
     assert login_line(page) == webapp.LOGIN_LINES[why].replace("'", "&#39;")
-    assert broker.verbs_called() == ["db.status", "source.list"]
+    assert pages_verbs(broker) == ["db.status", "source.list"]
     broker.answers["source.list"] = source_list()
     assert probe.get("/overview", headers=with_cookie(cookie)).status_code == 303
 

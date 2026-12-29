@@ -22,7 +22,7 @@ pytest.importorskip("fastapi")
 pytest.importorskip("starlette.testclient")
 
 from markupsafe import escape
-from webui_helpers import ORIGIN, a_job, a_run, a_worker, choose, confirm, db_status, form_token, log_in, main_html, pending_path, run_list, session_cookie, source_list, source_pending, source_progress, source_settings, source_size, source_status, with_cookie, workers_by_ping
+from webui_helpers import ORIGIN, a_job, a_run, a_worker, choose, confirm, db_status, figures_read, form_token, log_in, main_html, pages_verbs, pending_path, run_list, session_cookie, source_list, source_pending, source_progress, source_settings, source_size, source_status, with_cookie, workers_by_ping
 
 from social_data_pipeline.control import client as broker_client
 from social_data_pipeline.control import verbs
@@ -96,7 +96,7 @@ def test_no_rendered_page_holds_inline_code(client, broker, make_app, make_clien
     broker.answers["run.list"] = run_list(a_run(), docker_available=False)
     pages = [client.get(route).text for route in ("/overview", "/sources", "/sources/demo", "/services", "/runs", "/system")]
     broker.answers["source.list"] = broker_client.BrokerError("failed", "x", details={"errors": HOSTILE})
-    pages.append(client.get("/overview?fresh=1").text)
+    pages.append(client.get("/overview?fresh=1", follow_redirects=True).text)
     stranger = make_client(make_app())
     pages += [stranger.get("/login").text, stranger.get("/login?why=ended").text, log_in(stranger, "made-up-wrong-pw").text]
     for page in pages:
@@ -117,7 +117,7 @@ def test_hostile_text_is_served_escaped(client, broker):
     assert page.count(str(escape(HOSTILE))) >= 5
 
     broker.answers["run.list"] = run_list(a_run(source=HOSTILE, profile=HOSTILE, id=HOSTILE, state="running"))
-    page = client.get("/overview?fresh=1").text
+    page = client.get("/overview?fresh=1", follow_redirects=True).text
     assert HOSTILE not in page and "<script>" not in page
     assert page.count(str(escape(HOSTILE))) >= 3
 
@@ -182,10 +182,10 @@ def test_a_database_without_authentication_gets_a_standing_notice(client, broker
     page = client.get("/overview").text
     assert "<b>No authentication:</b> the database postgres runs without it" in page and "<b>No authentication:</b> the database mongo runs without it" in page
     broker.answers["db.status"] = db_status()
-    page = client.get("/overview?fresh=1").text
+    page = client.get("/overview?fresh=1", follow_redirects=True).text
     assert "No authentication" not in page
     broker.answers["db.status"] = db_status(auth={"enabled": True, "rw_users": [{"db": "postgres", "user": "postgres"}]})
-    page = client.get("/overview?fresh=1").text
+    page = client.get("/overview?fresh=1", follow_redirects=True).text
     assert "the database mongo runs without it" in page and "the database postgres runs" not in page
 
 
@@ -203,7 +203,7 @@ def test_ports_open_beyond_the_machine_get_one_notice(client, broker):
     assert len(notices) == 1
     assert "postgres (5432), starrocks (9030, 8030, 8040), postgres-mcp (8000), jobs (8050)." in " ".join(notices[0].split())
     broker.answers["db.status"] = db_status(databases=[{"db": "postgres", "port": "5432", "running": False}], configured=["postgres"])
-    assert "Open ports" not in client.get("/overview?fresh=1").text
+    assert "Open ports" not in client.get("/overview?fresh=1", follow_redirects=True).text
 
 
 def test_the_pages_call_nothing_but_read_verbs(client, broker, make_app, make_client):
@@ -250,7 +250,7 @@ def test_a_slow_broker_stalls_neither_the_login_page_nor_the_health_check(make_a
         broker.gate.set()
         slow.join(10)
     assert results == [200]
-    assert broker.verbs_called() == ["audit.list", *overview.READ_VERBS]
+    assert pages_verbs(broker) == ["audit.list", *overview.READ_VERBS]
 
 
 # ── j. the Overview's live figures (GET /overview/live) ─────────────────────
@@ -280,8 +280,8 @@ def live_row(part, key):
     return steps, " | ".join(flat(cells[cell]) for cell in ("ro", "rk", "rn", "rx"))
 
 
-def test_the_live_figures_fill_the_queue_line_and_each_sources_graph_from_table_calls_only(client, broker, door, monkeypatch):
-    """Bug class: a step that claims a state or a figure the reads do not give (a running profile not shown running, a load without its failures, a figure where nothing was counted), a graph that differs from the source page's, a wrong number of waiting queries, one source's failed read taking the other sources' graphs or the queue's line with it, a source's size on disk missing from its row, a call outside the table or without the short time limit, every source asked however many there are."""
+def test_the_live_figures_fill_the_queue_line_and_each_sources_graph_from_table_calls_only(client, broker, door):
+    """Bug class: a step that claims a state or a figure the reads do not give (a running profile not shown running, a load without its failures, a figure where nothing was counted), a graph that differs from the source page's, a wrong number of waiting queries, one source's failed read taking the other sources' graphs or the queue's line with it, a source's size on disk missing from its row, a call outside the table or without its time limit, or a page that waits for the figures of the sources instead of having them read in the background."""
     profiles = ["parse", "lingua", "ml", "sr_ingest", "mongo_ingest"]
     broker.answers["source.list"] = source_list({"name": "demo", "profiles": profiles}, {"name": "b.2", "profiles": ["parse", "sr_ingest"]}, {"name": "third", "profiles": ["parse"]})
     broker.answers["source.settings"] = lambda fields: source_settings(fields["name"], profiles=profiles, ml_classifiers=["toxic_roberta", "go_emotions"]) if fields["name"] == "demo" else source_settings(fields["name"], profiles=["parse", "sr_ingest"])
@@ -294,16 +294,30 @@ def test_the_live_figures_fill_the_queue_line_and_each_sources_graph_from_table_
     loads = [{"db_type": "sr_ingest", "has_state_files": True, "entries": [{"label": "comments", "count": 5, "latest": "RC_2024-02", "in_progress": None, "failed_count": 2, "last_updated": None}, {"label": "submissions", "count": 2, "latest": "RS_2024-02", "in_progress": None, "failed_count": 0, "last_updated": None}]}]
     broker.answers["source.status"] = lambda fields: source_status(fields["name"], profiles=profiles, ingestion=loads if fields["name"] == "demo" else [{**loads[0], "entries": [{**loads[0]["entries"][1], "count": 8}]}])
     broker.answers["source.size"] = lambda fields: broker_client.BrokerError("failed", "x") if fields["name"] == "b.2" else source_size(fields["name"], total_bytes=1_449_950_000, complete=False)
+    broker.gate, broker.gate_verbs = threading.Event(), {"source.settings"}
     page = client.get("/overview").text
     demo, other, third = overview.cell_key("demo"), overview.cell_key("b.2"), overview.cell_key("third")
     # Before the live part: the steps the source has, none of them claimed.
     assert all(f'id="{cell}-{key}"' in page for cell in ("ro", "rk", "rp", "rn", "rx") for key in (demo, other, third))
     assert 'title="sr_ingest: not read"' in page and "up to date" not in main_html(page)
+    # The page asks how far the background reader is, and its last answer asks no more.
+    follows = 'hx-get="/overview/figures" hx-trigger="load delay:3s" hx-swap="outerHTML"'
+    assert follows in page and "reading 0 of 3 sources" in page and "Refresh from disk" not in page
+    under_way = client.get("/overview/figures", headers=HX).text
+    assert follows in under_way and live_row(under_way, demo)[0]["parse"] == "not read"
+    broker.gate.set()
+    figures_read(client)
+    last = client.get("/overview/figures", headers=HX).text
+    assert "hx-get" not in last and "Refresh failed · </span>read <span" in last and live_row(last, demo)[0]["parse"] == "up to date · 7 of 7 files" and f'id="rs-{demo}" hx-swap-oob="true"' in last
 
     door.add("pending", a_job())
     door.add("pending", a_job("pg_0123abce"))
-    monkeypatch.setattr(overview, "LIVE_SOURCES_MAX", 2)
+    per_source = ["source.settings", "source.pending", "source.progress", "source.status", "source.size"]
+    asked = [(call[2], call[3]) for call in broker.calls if call[0] == "call"]
+    assert [read for read in asked if read[0] in per_source] == [(verb, {"name": name}) for name in ("demo", "b.2", "third") for verb in per_source]
+    assert {timeout for kind, verb, timeout in broker.timeouts if verb in per_source} == {webapp.BROKER_SECONDS}
     broker.calls.clear()
+    broker.timeouts.clear()
     part = client.get("/overview/live", headers=HX)
     assert part.status_code == 200 and not part.text.startswith("<!doctype")
     assert "<b>Queue:</b> 2 queries wait for approval" in part.text and 'href="/queue"' in part.text
@@ -313,21 +327,20 @@ def test_the_live_figures_fill_the_queue_line_and_each_sources_graph_from_table_
         "sr_ingest": "2 failed · 7 of 9 files", "mongo_ingest": "not readable · 0 files; the step's state file cannot be read",
     }
     assert text.startswith("Custom · submissions | ≥ 1.4 GB 1 dump file | running started ") and text.endswith(" | 2 failed loads mongo_ingest: not readable · 3 unfinished files, left by a run that ended")
-    assert f'title="{overview.SIZE_AT_LEAST}">≥ 1.4 GB</div>' in part.text and '<span id="ov-total" hx-swap-oob="true"> · <span title="at least: a folder of the source could not be read whole">≥ 1.4 GB</span> on disk</span>' in part.text
+    assert f'title="{overview.SIZE_AT_LEAST}">≥ 1.4 GB</div>' in part.text and '<span id="ov-total" hx-swap-oob="true"> · <span title="at least: a folder of the source could not be read whole">≥ 2.9 GB</span> on disk</span>' in part.text
     assert 'href="/sources/demo?tab=files">2 failed loads</a>' in part.text
     steps, text = live_row(part.text, other)
     # Its files to run were not read, so none of its steps claims anything.
     assert steps == {"parse": "not read", "sr_ingest": "not read"}
     assert text == f"Custom · submissions | – | – | Files to run not read: {words.CODE_SENTENCES['timeout']} Finished files not read: {words.CODE_SENTENCES['timeout']} · Size not read: {words.sentence(broker_client.BrokerError('failed', 'x'))}"
-    assert live_row(part.text, third) == ({"parse": "not read"}, "– | – | – | " + overview.LIVE_CUT.format(2, 3))
+    assert live_row(part.text, third)[0]["parse"] == "up to date · 7 of 7 files"
     asked = [(call[2], call[3]) for call in broker.calls if call[0] == "call"]
-    per_source = ["source.settings", "source.pending", "source.progress", "source.status", "source.size"]
     # The workers are pinged in a thread of their own, alongside the rest, with a time limit above the ping's 10 s.
-    assert asked.count(("worker.list", {"ping": True})) == 1 and {timeout for kind, verb, timeout in broker.timeouts[-12:] if verb == "worker.list"} == {overview.LIVE_WORKERS_SECONDS}
+    assert asked.count(("worker.list", {"ping": True})) == 1 and {timeout for kind, verb, timeout in broker.timeouts if verb == "worker.list"} == {overview.LIVE_WORKERS_SECONDS}
     asked.remove(("worker.list", {"ping": True}))
     # The page asked, a moment ago, whether the session lives.
-    assert asked == [("run.list", {})] + [(verb, {"name": name}) for name in ("demo", "b.2") for verb in per_source]
-    assert {timeout for kind, verb, timeout in broker.timeouts[-12:] if verb != "worker.list"} == {overview.LIVE_SECONDS}
+    assert asked == [("run.list", {})]
+    assert {timeout for kind, verb, timeout in broker.timeouts if verb != "worker.list"} == {overview.LIVE_SECONDS}
     assert door.ops() == ["counts"] and door.timeouts == [("counts", overview.LIVE_SECONDS)]
 
     door.jobs.clear()
@@ -349,7 +362,8 @@ def test_a_source_whose_settings_cannot_be_read_says_so_in_its_row_only(client, 
     """Bug class: a graph drawn without the source's settings (guessed steps), its progress and loads asked for nothing, or one source's failed read taking another source's graph or the page with it."""
     broker.answers["source.list"] = source_list({"name": "demo", "profiles": ["parse"]}, {"name": "gone", "profiles": ["parse"]}, {"name": "odd", "profiles": ["parse"]})
     broker.answers["source.settings"] = lambda fields: {"demo": source_settings("demo", profiles=["parse"]), "gone": broker_client.BrokerError("timeout", "x"), "odd": {"data": {**source_settings("odd")["data"], "not_readable": "bad yaml"}}}[fields["name"]]
-    broker.calls.clear()
+    client.get("/overview")
+    figures_read(client)
     part = client.get("/overview/live", headers=HX).text
     assert live_row(part, overview.cell_key("demo"))[0] == {"parse": "up to date · 3 of 3 files"}
     assert live_row(part, overview.cell_key("gone")) == ({"parse": "not read"}, f"– | 1.4 GB 1 dump file | – | Settings not read: {words.CODE_SENTENCES['timeout']}")
@@ -369,11 +383,12 @@ def test_a_second_opening_asks_for_the_runs_and_no_kept_figure(client, broker):
     for paths in openings:
         for path in paths:
             assert client.get(path).status_code == 200
+        figures_read(client)
     for paths, asked in zip(openings, (["run.list"] * 2, ["run.list"] * 2, [])):
         broker.calls.clear()
         pages = [client.get(path) for path in paths]
         assert [page.status_code for page in pages] == [200] * len(paths) and [verb for verb in broker.verbs_called() if verb != "audit.list"] == asked
-        assert 'figures from <span title="' in pages[0].text
+        assert ('read <span title="' if paths[0] == "/overview" else 'figures from <span title="') in pages[0].text
     # Refresh keeps the page's own address, and reads the page's figures again.
     assert 'href="/sources/demo?tab=files&amp;fresh=1"' in client.get("/sources/demo?tab=files").text
     broker.calls.clear()
@@ -386,12 +401,14 @@ def test_a_run_that_ended_reads_its_source_again_and_no_other(client, broker):
     broker.answers["source.list"] = source_list({"name": "one", "profiles": ["parse"]}, {"name": "two", "profiles": ["parse"]})
     broker.answers["run.list"] = run_list(a_run(id="live-0123456789ab", kind="terminal", source="one"))
     client.get("/overview")
+    figures_read(client)
     client.get("/overview/live")
     # A run started in a terminal leaves the list when it ends, without an end time.
     broker.answers["run.list"] = run_list()
     broker.calls.clear()
     client.get("/overview")
     client.get("/overview/live")
+    figures_read(client)
     asked = [(call[2], call[3]["name"]) for call in broker.calls if call[0] == "call" and "name" in call[3]]
     assert asked == [("source.pending", "one"), ("source.progress", "one"), ("source.status", "one"), ("source.size", "one")]
 
@@ -408,13 +425,16 @@ def test_a_confirmed_action_reads_the_kept_figures_again(client, broker):
 
 
 def test_a_fresh_read_asks_every_verb_and_replaces_the_kept_answers(client, broker):
-    """Bug class: `?fresh=1` drawn from the kept read (the page never refreshes), or not keeping what it read (the next opening shows the first read for ever)."""
+    """Bug class: `?fresh=1` drawn from the kept read (the page never refreshes), not keeping what it read (the next opening shows the first read for ever), or left in the address, so that a reload reads the disks again."""
     assert "PostgreSQL MongoDB stopped" in flat(client.get("/overview").text)
+    figures_read(client)
     broker.answers["db.status"] = db_status(databases=[{"db": "postgres", "port": "5432", "running": False}], configured=["postgres"])
     broker.calls.clear()
     fresh = client.get("/overview?fresh=1")
-    assert fresh.status_code == 200 and sorted(broker.verbs_called()) == sorted(overview.READ_VERBS)
-    assert "PostgreSQL stopped" in flat(fresh.text)
+    assert (fresh.status_code, fresh.headers["location"]) == (303, "/overview")
+    assert "PostgreSQL stopped" in flat(client.get("/overview").text)
+    figures_read(client)
+    assert sorted(broker.verbs_called()) == sorted([*overview.READ_VERBS, *kept.SOURCE_FIGURES])
     broker.calls.clear()
     again = client.get("/overview")
     assert broker.verbs_called() == ["run.list"] and "PostgreSQL stopped" in flat(again.text) and "MongoDB" not in flat(again.text)
@@ -434,6 +454,7 @@ def test_a_second_login_draws_what_the_first_one_read(app, client, make_client, 
     figures = (("/overview", "PostgreSQL MongoDB stopped"), ("/sources/demo", "1.4 GB"), ("/services", "27017"))
     for path, _ in figures:
         client.get(path)
+        figures_read(client)
     refuse_kept_reads(broker)
     second = make_client(app)
     log_in(second)
@@ -448,14 +469,22 @@ def test_a_refresh_that_fails_keeps_the_figures_and_says_so(client, broker):
     """Bug class: a Refresh while the host is busy that takes the figures away, says nothing of its failure, or is tried again by every view after it."""
     failed_part = '<span id="stamp-failed" hx-swap-oob="true">Refresh failed · </span>'
     # Each page with a figure of it, and the parts it asks once it has loaded that read figures it did not.
-    openings = (("/overview", "PostgreSQL MongoDB stopped", ("/overview/live",)), ("/services", "27017", ("/workers/state", "/sources/_rail?stamp=1")), ("/sources/demo", "1.4 GB", ()))
+    openings = (("/services", "27017", ("/workers/state", "/sources/_rail?stamp=1")), ("/sources/demo", "1.4 GB", ()))
     for path, _, parts in openings:
         assert all("Refresh failed" not in client.get(address).text for address in (path, *parts)), path
+        figures_read(client)
     refuse_kept_reads(broker)
+    assert client.get("/overview?fresh=1").status_code == 303
+    figures_read(client)
+    # What the background reader could not read is said by every view until it has read again.
+    for _ in range(2):
+        page = flat(client.get("/overview").text)
+        assert "PostgreSQL MongoDB stopped" in page and "1.4 GB on disk" in page and "Refresh failed · read just now Refresh from disk" in page
     for path, figure, parts in openings:
         page = flat(client.get(path + "?fresh=1").text)
         assert figure in page and "Refresh failed · figures from just now Refresh" in page, path
         assert all(failed_part in client.get(address).text for address in parts), path
+        figures_read(client)
         broker.calls.clear()
         again = [flat(client.get(address).text) for address in (path, *parts)]
         assert figure in again[0] and not any("Refresh failed" in text for text in again) and kept_reads(broker) == [], path
@@ -546,6 +575,8 @@ def test_a_malformed_size_answer_is_a_shape_failure_of_its_row_only(client, brok
     with pytest.raises(overview.ShapeError):
         overview.size_figure(answer)
     broker.answers["source.size"] = answer
+    client.get("/overview")
+    figures_read(client)
     part = client.get("/overview/live", headers=HX)
     steps, text = live_row(part.text, overview.cell_key("demo"))
     assert part.status_code == 200 and "ov-total" not in part.text and steps["parse"] == "up to date · 3 of 3 files"

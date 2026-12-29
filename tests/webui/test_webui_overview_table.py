@@ -9,7 +9,7 @@ import pytest
 pytest.importorskip("fastapi")
 pytest.importorskip("starlette.testclient")
 
-from webui_helpers import a_run, log_in, run_list, source_list, source_pending, source_settings, source_status
+from webui_helpers import a_run, figures_read, log_in, run_list, source_list, source_pending, source_settings, source_status
 
 from social_data_pipeline.webui import overview
 
@@ -34,7 +34,7 @@ def test_a_row_holds_only_the_steps_the_source_has_with_the_files_left_to_run(cl
     broker.answers["source.settings"] = lambda fields: source_settings(fields["name"], profiles=profiles[fields["name"]], ml_classifiers=["go_emotions"])
     broker.answers["source.pending"] = lambda fields: source_pending(fields["name"], steps=steps if fields["name"] == "full" else {"parse": (0, 7)})
     client.get("/overview")
-    client.get("/overview/live")
+    figures_read(client)
     drawn = [re.findall(r'<div class="l1">([^<]*)</div><div class="l2">([^<]*)</div></a>', row.split('class="steps"')[1]) for row in rows_of(client.get("/overview").text)]
     assert drawn == [[("parse", "4 to run"), ("lingua", "after parse"), ("go_emotions", "after parse"), ("mongo_ingest", "up to date")], [("parse", "up to date")]]
 
@@ -45,7 +45,7 @@ def test_a_step_leads_to_its_own_panel_on_the_sources_page(client, broker):
     broker.answers["source.settings"] = lambda fields: source_settings(fields["name"], profiles=["parse", "ml"], ml_classifiers=["go_emotions"])
     broker.answers["source.pending"] = lambda fields: source_pending(fields["name"], steps={"parse": (4, 32), "ml.go_emotions": (0, 0)})
     client.get("/overview")
-    client.get("/overview/live")
+    figures_read(client)
     steps = re.findall(r'<a class="step [^>]*?href="([^"]*)".*?<div class="l1">([^<]*)</div>', rows_of(client.get("/overview").text)[0])
     assert [label for _, label in steps] == ["parse", "go_emotions"]
     for href, label in steps:
@@ -57,7 +57,7 @@ def test_a_rows_refresh_asks_for_its_source_only_and_answers_only_its_row(client
     """Bug class: one row's refresh that reads every source again, sends another row (which would undo what it shows) or takes a name `source.list` does not give to the broker."""
     broker.answers["source.list"] = source_list({"name": "one", "profiles": ["parse"]}, {"name": "two", "profiles": ["parse"]})
     client.get("/overview")
-    client.get("/overview/live")
+    figures_read(client)
     broker.answers["source.pending"] = lambda fields: source_pending(fields["name"], steps={"parse": (5, 3), "lingua": (0, 3)})
     broker.calls.clear()
     part = client.get("/overview/source?name=two").text
@@ -72,7 +72,7 @@ def test_the_running_block_is_there_only_while_a_run_is_alive_and_leads_to_its_l
     """Bug class: a run started in a terminal left out, a run that ended still listed, or a run without the way to its log and its cancel."""
     broker.answers["run.list"] = run_list(a_run(state="finished", exit_code=0, ended="2026-11-21T10:20:00Z"), a_run(id="live-0123456789ab", kind="terminal", profile="lingua", flags={"worker": "gpu-01"}))
     client.get("/overview")
-    client.get("/overview/live")
+    figures_read(client)
     for path in ("/overview", "/overview/live", "/overview/source?name=demo"):
         block = re.search(r'<div id="ov-running".*?</section>\s*</div>', client.get(path).text, re.DOTALL)[0]
         assert block.count("<tr>") == 1 and ">lingua</b> on" in block and "3/3 files" in block and "on GPU worker gpu-01" in block, path
@@ -90,7 +90,8 @@ def test_a_second_opening_asks_for_the_runs_only_and_draws_the_rows_whole(client
     broker.answers["source.settings"] = lambda fields: source_settings(fields["name"], profiles=["parse", "mongo_ingest"])
     broker.answers["source.status"] = lambda fields: source_status(fields["name"], profiles=("parse", "mongo_ingest"), ingestion=failed)
     broker.answers["source.pending"] = lambda fields: source_pending(fields["name"], steps={"parse": (0, 3), "mongo_ingest": (2, 1)})
-    assert "1.4 GB" not in rows_of(client.get("/overview").text)[0]
+    client.get("/overview")
+    figures_read(client)
     client.get("/overview/live")
     for path in ("/overview", "/overview/live"):
         broker.calls.clear()

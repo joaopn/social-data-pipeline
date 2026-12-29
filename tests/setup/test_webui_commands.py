@@ -7,7 +7,7 @@ The contracts pinned here, each test naming the bug class it catches:
 - `start`: refused when not set up, under rootless Docker or user-namespace remapping, for a container of another deployment; "already running" with exit code 0; a failed create or start removes the container and returns 1 with Docker's last line; a server that ends right after its start is reported with its last log lines, removed, and the command returns 1; the broker is asked from inside the container. 127.0.0.1 is published to the local port 8444, every other listen address (IPv6 ones included) to 8443.
 - `unsetup` removes nothing through a symbolic link: a linked `.sdp` is refused and what it points at stays.
 - The Queue window's mounts (`_queue_mounts`): the `docker create` list pinned with none, one and both; `start` makes `data/jobs/control` 0700 whatever the umask; a linked or foreign control folder, a missing or linked `data/jobs`: no mount and the line; the results folder from `.env` (by its key), its default, a comma in its path, `data/jobs` itself, a folder above it (through a link too), a folder inside the control folder: each with its line and the right mounts; `.env` is never printed; `status` says which are mounted.
-- The Chat window's mount (`_chat_folder`): pinned with all three optional mounts; `.sdp/chat/socket` present (mounted with its setting), missing, a link (itself or a folder above it), of another user, open to others: the line and no mount; `status` says whether it is mounted.
+- The Chat window's mount (`_chat_folder`): pinned with all four optional mounts (the folder of the saved figures is the only writable one); `.sdp/chat/socket` present (mounted with its setting), missing, a link (itself or a folder above it), of another user, open to others: the line and no mount; `status` says whether it is mounted.
 - `rebuild`: the image is built first, as setup builds it, then the container is stopped and started again (the argument lists in order); a web UI that does not run is started; refused before any Docker call when not set up or without the certificate; a failed build stops nothing; a container that could not be stopped is not taken for the web UI started again.
 - `stop` and `status` exit codes; `unsetup` asks first and removes the container, the network, the image and `.sdp/webui`.
 - `setup` refuses without a management password before asking anything; the state folder and its files have modes 0700 and 0600; no argument list holds the key or a password; every prompt has a tag listed in `tests/e2e/questions.yaml`.
@@ -332,20 +332,22 @@ def test_the_create_argument_list_with_the_queue_mounts_is_pinned():
 
 
 def test_the_create_argument_list_with_the_chat_mount_is_pinned():
-    """Bug class: the chat's socket folder mounted writable (the web UI could then replace the runner's socket), at another place, or without its setting; with all three optional mounts, one of them dropped or reordered."""
+    """Bug class: the chat's socket folder mounted writable (the web UI could then replace the runner's socket), at another place, or without its setting; with all four optional mounts, one of them dropped or reordered, or any but the folder of the saved figures writable."""
     cfg = host.WebuiConfig(port=8443)
     chat_mount = ["--mount", "type=bind,source=/srv/deploy/.sdp/chat/socket,target=/run/sdp-chat,readonly"]
     chat_setting = ["-e", "SDP_WEBUI_CHAT_SOCKET=/run/sdp-chat/runner.sock"]
     assert host.create_arguments("/srv/deploy", 1000, 1001, cfg, "172.30.0.1", chat_folder="/srv/deploy/.sdp/chat/socket") == [*PINNED_START, *chat_mount, *PINNED_PORTS_AND_SETTINGS, *chat_setting, "sdp-webui"]
-    assert host.create_arguments("/srv/deploy", 1000, 1001, cfg, "172.30.0.1", "/srv/deploy/data/jobs/control", "/srv/results", "/srv/deploy/.sdp/chat/socket") == [
+    assert host.create_arguments("/srv/deploy", 1000, 1001, cfg, "172.30.0.1", "/srv/deploy/data/jobs/control", "/srv/results", "/srv/deploy/.sdp/chat/socket", "/srv/deploy/.sdp/webui/cache") == [
         *PINNED_START,
         "--mount", "type=bind,source=/srv/deploy/data/jobs/control,target=/run/sdp-jobs,readonly",
         "--mount", "type=bind,source=/srv/results,target=/run/sdp-results,readonly",
         *chat_mount,
+        "--mount", "type=bind,source=/srv/deploy/.sdp/webui/cache,target=/run/sdp-cache",
         *PINNED_PORTS_AND_SETTINGS,
         "-e", "SDP_WEBUI_QUEUE_SOCKET=/run/sdp-jobs/door.sock",
         "-e", "SDP_WEBUI_RESULTS=/run/sdp-results",
         *chat_setting,
+        "-e", "SDP_WEBUI_CACHE=/run/sdp-cache",
         "sdp-webui",
     ]
 
@@ -397,11 +399,11 @@ def test_start_creates_starts_and_asks_the_broker_from_inside(root, docker, caps
 
     assert host._start(str(root), UID, GID) == 0
     assert docker.words() == ["info", "container inspect", "ps", "network inspect", "network create", "network inspect", "create", "start", "exec", "container inspect"]
-    assert docker.calls[6] == host.create_arguments(str(root), UID, GID, host.read_config(str(root))[0], "172.30.0.1")
+    assert docker.calls[6] == host.create_arguments(str(root), UID, GID, host.read_config(str(root))[0], "172.30.0.1", cache_folder=str(root / ".sdp" / "webui" / "cache"))
     assert docker.calls[8] == ["docker", "exec", "sdp-webui", "python", "-m", "social_data_pipeline.webui.probe"]
     out = capsys.readouterr().out
     assert "The web UI is started." in out and host.PROBE_LINES["answered"] in out and "https://[2001:db8::5]:8443/" in out
-    assert stat.S_IMODE(os.lstat(root / ".sdp" / "socket").st_mode) == 0o700
+    assert [stat.S_IMODE(os.lstat(root / ".sdp" / name).st_mode) for name in ("socket", "webui/cache")] == [0o700, 0o700]
 
 
 @pytest.mark.parametrize("probe", ["no_socket", "refused", "no_reply", "permission_denied"])
@@ -505,7 +507,7 @@ def start_calls(root):
     """What `start` runs from no container, with the network already made."""
     return [
         ["docker", "info", "--format", "{{json .SecurityOptions}}"], INSPECT, LISTING, NETWORK_INSPECT,
-        host.create_arguments(str(root), os.getuid(), os.getgid(), host.read_config(str(root))[0], "172.30.0.1"),
+        host.create_arguments(str(root), os.getuid(), os.getgid(), host.read_config(str(root))[0], "172.30.0.1", cache_folder=str(root / ".sdp" / "webui" / "cache")),
         ["docker", "start", "sdp-webui"],
         ["docker", "exec", "sdp-webui", "python", "-m", "social_data_pipeline.webui.probe"],
         INSPECT,

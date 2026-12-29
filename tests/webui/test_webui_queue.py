@@ -48,6 +48,7 @@ from webui_helpers import (
     good_lstat,
     log_in,
     main_html,
+    pages_verbs,
     pending_path,
     wait_until,
 )
@@ -315,8 +316,8 @@ def test_no_get_or_head_of_the_window_asks_the_socket_for_a_change(client, token
             assert client.head(route, headers=headers).status_code == 405, route
     assert door.requests and set(door.ops()) <= READ_OPS and changes(door) == []
     assert {"counts", "stats", "jobs", "job", "preview", "auto_accept"} <= set(door.ops())
-    # The only broker request of the window's reads is the session's check.
-    assert {request["verb"] for request in broker.requests} - {"db.status", "source.list", "run.list", "db.restart_needed", "worker.list"} == {"audit.list"}
+    # The only broker request of the window's reads is the session's check (the others are the Overview's, opened for the form token).
+    assert set(pages_verbs(broker)) - {"db.status", "source.list", "run.list", "db.restart_needed", "worker.list"} == {"audit.list"}
     assert all(request["fields"] == {"limit": 1} for request in broker.requests if request["verb"] == "audit.list")
 
 

@@ -1,4 +1,4 @@
-{#- The Overview's live figures (`GET /overview/live`, `overview.read_live`): the notices of the queue, the GPU workers in trouble and the failed reads in the place of their placeholder, then out of band the GPU workers of the services line, the runs alive, the sources' total size on disk and the cells of each source's row, in place of what the page drew. Every text is escaped. No element here asks again. -#}
+{#- The Overview's live figures (`GET /overview/live`, `overview.read_live`): the notices of the queue, the GPU workers in trouble and the failed reads in the place of their placeholder, then out of band the GPU workers of the services line, the runs alive, the sources' total size on disk and the cells of each source's row, in place of what the page drew, and while the sources' figures are read in the background the stamp that asks for them. Every text is escaped. -#}
 {% import "_overview_row.html" as ov %}
 {%- set troubled = live.workers.rows | selectattr("attention") | list if live.workers and live.workers.ok else [] %}
 {%- set queue = live.queue or {} %}
@@ -22,20 +22,27 @@
 {%- if live.sources %}
 {{ ov.notice("Sources", "they could not be read.", more=live.sources, bad=true) }}
 {%- endif %}
-{%- if live.runs %}
-{{ ov.notice("Runs", "they could not be read, so no step says running.", more=live.runs, bad=true) }}
+{%- set unread = live.runs and not live.runs.ok %}
+{%- if unread %}
+{{ ov.notice("Runs", "they could not be read, so no step says running.", more=live.runs.sentence, bad=true) }}
 {%- endif %}
-{%- if quiet and not live.broker and not queue.get("failed") and not queue.get("pending") and not live.sources and not live.runs and not troubled and not (live.workers and not live.workers.ok) %}
+{%- if quiet and not live.broker and not queue.get("failed") and not queue.get("pending") and not live.sources and not unread and not troubled and not (live.workers and not live.workers.ok) %}
 <p class="ov-quiet">Nothing needs attention.</p>
 {%- endif %}
 {%- if live.workers and live.workers.ok %}
 {{ ov.workers(live.workers.rows, oob=true) }}
 {%- endif %}
-{%- if live.running is not none %}
+{%- if live.listed is not none %}
+{%- if live.runs.ok %}
 {%- with running = live.running, oob = true %}{% include "_overview_running.html" %}{% endwith %}
 {%- endif %}
 {{ ov.total(live.total) }}
-{%- for r in live.rows %}
+{%- for r in live.rows if r.key %}
 {{ ov.cells(r) }}
 {%- endfor %}
+{%- endif %}
+{%- if live.listed is not none and live.stamp.reading %}
+{%- with stamp = live.stamp, oob = true %}{% include "_overview_stamp.html" %}{% endwith %}
+{%- else %}
 {%- include "_stamp_failed.html" %}
+{%- endif %}

@@ -10,9 +10,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Web UI: the Management window's left column lists the runs alive above the sources, each with its step, its source and where it runs (a GPU worker or this machine), and a click opens its log. The list is read when a page loads. Run `python sdp.py webui rebuild` to pick it up.
 - Web UI: the widths of the Overview's columns can be changed by dragging the right edge of a column's title, and are kept in the browser; a double-click gives a column its default width again. Run `python sdp.py webui rebuild` to pick it up.
+- Web UI: the Overview's figures of the sources are saved in `.sdp/webui/cache` and are still there after the web UI was restarted or rebuilt. The folder is the only one its container can write to; `python sdp.py webui start` makes it. Run `python sdp.py webui rebuild` to pick it up.
 
 ### Changed
 
+- Web UI: the Overview opens at once from the figures last read, however slow the disks are. The figures of the sources are read in the background, one source after the other and without a limit on their number, while the page's head says how far it is and the rows fill in; **Refresh from disk** reads them all again, and figures older than a day are read again by themselves. The left column of the other Management pages is filled the same way. Run `python sdp.py webui rebuild` to pick it up.
+- Web UI: an action marks only the figures it changes: one on a source, or a save of one of its configuration files, those of that source; starting and stopping services and the MCP servers', scheduler's, workers', chat's and session's actions no source's. A source's **↻** has up to 75 seconds for each figure instead of 30. Run `python sdp.py webui rebuild` to pick it up.
 - Web UI: a run's page opens at the end of its log (the last 64 KiB, with **Show from the start** for the rest) and stays at the bottom as output arrives, until you scroll up. Run `python sdp.py webui rebuild` to pick it up.
 - Web UI: the steps in the Overview's **Pipeline** column are shorter, so that more of them fit on a line. Run `python sdp.py webui rebuild` to pick it up.
 - `lingua` and `ml` print the share of skipped rows with one decimal: a share under 0.5% was printed as 0%.

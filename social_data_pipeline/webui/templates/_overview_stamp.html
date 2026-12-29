@@ -1,0 +1,6 @@
+{#- What the Overview's head says of the sources' figures (`stamp`, `app.of_sources`): when the oldest was read, whether a read failed, and the button that reads them all again; or, while the background reader works, how far it is, and then it asks for `/overview/figures` 3 seconds later, whose answer takes its place: the last one asks no more. A row's refresh and the page's parts fill #stamp-failed (`_stamp_failed.html`). `oob`: sent out of band. -#}
+<span id="ov-stamp" class="fresh right"{% if oob | default(false) %} hx-swap-oob="true"{% endif %}{% if stamp.reading %} hx-get="/overview/figures" hx-trigger="load delay:3s" hx-swap="outerHTML"{% endif %}><span id="stamp-failed">{% if stamp.failed and not stamp.reading %}Refresh failed · {% endif %}</span>
+{%- if stamp.reading %}reading {% if stamp.total is none %}the sources{% else %}{{ stamp.done }} of {{ stamp.total }} source{{ "s" if stamp.total != 1 }}{% endif %}
+{%- else %}
+{%- if stamp.at is none %}not read yet{% else %}{% set when = stamp.at | ago %}read <span title="{{ when.title }}">{{ when.text }}</span>{% endif %} <a class="btn sm" href="/overview?fresh=1">Refresh from disk</a>
+{%- endif %}</span>

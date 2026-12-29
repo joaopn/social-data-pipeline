@@ -457,9 +457,22 @@ def main_html(page):
     return found.group(1) if found else page
 
 
+def figures_read(client):
+    """Wait until the background reader of the sources' figures has read what the pages asked for so far."""
+    assert client.app.reading.wait(), "the figures were not read in time"
+
+
+def pages_verbs(broker):
+    """The verbs the broker was asked for, in order, without the sources' figures, which the background reader asks for at any moment."""
+    from social_data_pipeline.webui import kept
+
+    return [verb for verb in broker.verbs_called() if verb not in kept.SOURCE_FIGURES]
+
+
 def form_token(client):
-    """The current form token, read from the Overview's logout form."""
+    """The current form token, read from the Overview's logout form, once the figures that opening it asks for are read."""
     page = client.get("/overview")
+    figures_read(client)
     assert page.status_code == 200, page.status_code
     found = re.search(r'name="form_token" value="([^"]+)"', page.text)
     assert found, "no form token in the page"

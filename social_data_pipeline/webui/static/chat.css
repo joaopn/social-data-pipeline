@@ -64,16 +64,14 @@
 /* the notice of Claude Code above the answer box (_claude_code_install.html, asked by .cc-slot): nothing while the slot is empty */
 .cw .cc-slot:empty { display: none; }
 .cw .mid .composer { margin-top: auto; padding: 4px max(16px, calc((100% - 820px) / 2)) 20px; flex: none; flex-wrap: wrap; border-top: 0; background: none; }
-/* the answer box (.box: the send form, or a disabled one with no chat open): one rounded box, the text without a border of its own, under it the chat's model (`_chat_model.html`: the picker, or the one model's name) and Send at the right end */
+/* the answer box (.box: the send form, or a disabled one with no chat open): one rounded box, the text without a border of its own, under it Configure agent on the left and Send on the right */
 .cw .composer .box { flex: 1 1 420px; min-width: 0; padding: 8px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--page); }
 .cw .composer .box:focus-within { border-color: var(--accent); }
 .cw .composer .box textarea { display: block; height: auto; min-height: 44px; padding: 2px 4px 6px; border: 0; outline: 0; background: none; }
-.cw .composer .box .row { justify-content: flex-end; }
-.cw .composer .box button { flex: none; }
-.cw .composer .mdl { min-width: 0; font-size: 12px; color: var(--ink-2); overflow-wrap: anywhere; }
-.cw .composer select.mdl { padding: 3px 22px 3px 6px; border-color: transparent; background: none; text-align-last: right; }
-.cw .composer select.mdl:hover { border-color: var(--line-2); }
-.cw .composer select.mdl:focus-visible { border-color: var(--accent); }
+.cw .composer .box .row { justify-content: space-between; margin-top: 8px; }
+.cw .composer .box button { flex: none; height: 33px; font-size: 13px; font-weight: 600; }
+.cw .composer .box .primary { padding-inline: 15px; }
+
 .cw #chat-controls:empty { display: none; }
 .cw #chat-controls .stop { display: flex; align-items: center; gap: 8px; height: 40px; }
 
@@ -240,3 +238,40 @@ a.thumb { color: inherit; } a.thumb:hover { border-color: var(--muted); text-dec
 #vg-tooltip-element td { padding: 1px 0; vertical-align: text-top; overflow: hidden; text-overflow: ellipsis; }
 #vg-tooltip-element td.key { color: var(--muted); max-width: 150px; text-align: right; padding-right: 6px; }
 #vg-tooltip-element td.value { display: block; max-width: 300px; max-height: 7em; text-align: left; }
+
+/* Configure agent opens above the composer, outside the scrolling conversation. */
+.cw .configure-agent { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent), var(--line-2) 60%); }
+.cw .configure-agent:hover, body:has(#agent-settings:popover-open) .configure-agent { border-color: var(--accent); }
+.configure-agent svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+#agent-settings { position: fixed; inset: auto 0 85px; margin: 0 auto; width: min(486px, calc(100vw - 24px)); max-height: calc(100dvh - 100px); overflow: auto; padding: 17px 19px; background: var(--surface); color: var(--ink); border: 1px solid var(--line-2); border-radius: 12px; box-shadow: var(--shadow); font-size: 13px; }
+@media (min-width: 1150px) {
+  :root:not([data-chat-left="closed"]) .cw:not(.with-doc) + #agent-settings { left: var(--chat-left-w, 236px); }
+  :root:not([data-chat-panel="closed"]) .cw:not(.with-doc) + #agent-settings { right: var(--chat-right-w, 330px); }
+  .cw.with-doc + #agent-settings { margin-right: 12px; }
+}
+#agent-settings::backdrop { background: linear-gradient(#0005, #0004 calc(100% - 155px), transparent calc(100% - 120px)); }
+#agent-settings h2 { font-size: 16px; margin: 0; }
+#agent-settings .close { font-size: 22px; line-height: 20px; padding: 2px 6px; }
+#agent-settings .agents { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--line-2); border-radius: 7px; background: var(--page); padding: 2px; margin: 14px 0; height: 35px; }
+#agent-settings .agents label { display: grid; place-items: center; cursor: pointer; font-size: 13px; font-weight: 600; border-radius: 5px; border: 1px solid transparent; }
+#agent-settings .agents input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+#agent-settings .agents input:checked + label { background: var(--accent-soft); border-color: var(--accent); color: var(--ink); }
+#agent-settings .agents input:focus-visible + label { outline: 2px solid var(--accent); }
+#agent-settings:has(#pi:checked) .claude, #agent-settings:has(#claude:checked) .pi, #agent-settings [hidden] { display: none; }
+#agent-settings .connections { border: 1px solid var(--line-2); border-radius: 8px; background: color-mix(in srgb, var(--page) 40%, var(--surface)); margin-bottom: 12px; overflow-wrap: anywhere; }
+#agent-settings .connections > * { padding: 10px 12px; }
+#agent-settings .connections > .row { justify-content: space-between; min-height: 58px; flex-wrap: wrap; }
+#agent-settings .connections > * + * { border-top: 1px solid var(--line); }
+#agent-settings .connections .small { gap: 6px; margin-top: 2px; }
+#agent-settings .connections button { min-width: 79px; justify-content: center; }
+#agent-settings .field { display: flex; flex-direction: row; justify-content: space-between; align-items: center; gap: 10px; min-height: 43px; flex-wrap: wrap; }
+#agent-settings .field, #agent-settings .field label { color: var(--ink); font-size: 13px; }
+#agent-settings .field select { max-width: 78%; text-overflow: ellipsis; }
+#agent-settings h4 { margin: 12px 0 4px; padding-top: 14px; border-top: 1px solid var(--line-2); font-size: 11px; }
+#agent-settings input[type="number"] { width: 75px; }
+#setting-claude-code { width: 98px; }
+#agent-settings footer { display: flex; justify-content: flex-end; margin-top: 12px; }
+#setting-auto-title { appearance: none; cursor: pointer; background: var(--muted); width: 34px; height: 20px; border-radius: 14px; padding: 3px; }
+#setting-auto-title:checked { background: var(--accent); }
+#setting-auto-title::before { content: ""; display: block; background: white; width: 14px; height: 14px; border-radius: 50%; }
+#setting-auto-title:checked::before { margin-left: auto; }

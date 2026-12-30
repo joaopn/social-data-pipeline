@@ -169,7 +169,7 @@ def test_the_settings_box_is_a_dialog_controlled_by_the_gear_on_every_page(clien
         assert gear and box and page.index("settings-button") < page.index('<span class="pill">operator</span>'), route
     selects = dict(re.findall(r'data-setting="([^"]+)">(.*?)</select>', box.group(1), re.DOTALL))
     assert re.findall(r'<option value="([^"]*)"', selects["sdp.theme"]) == ["dark", "nord", "dracula", "gruvbox-dark", "light", "solarized-light", "catppuccin-latte", "nord-light", "system"]
-    assert re.findall(r'<option value="([^"]*)"', selects["sdp.defaultModel"]) == ["", "opus", "sonnet", "haiku"]
+    assert set(selects) == {"sdp.theme"} and "/settings/deployment" not in box.group(1)
 
 
 def test_the_theme_is_drawn_before_the_page_and_light_is_a_palette_of_the_kit(client, app, make_client):
@@ -198,7 +198,7 @@ def test_the_right_column_is_this_chat_with_its_controls(client, scripted):
     aside = re.search(r'<aside class="rightp" id="chat-panel" aria-label="This chat">(.*?)</aside>', page, re.DOTALL).group(1)
     buttons = re.findall(r'<button type="button" class="([^"]+)" data-chat-panel="(open|close)" aria-expanded="true" aria-controls="chat-panel"', page)
     assert buttons == [("btn sm panel-handle", "open"), ("btn ghost sm right", "close")]
-    assert "<h4>This chat</h4>" in aside and "<dt>Backend</dt><dd>Claude Code</dd>" in aside
+    assert "<h4>This chat</h4>" in aside and "<dt>Agent</dt><dd data-agent-name>Claude Code</dd>" in aside
     summary = re.search(r'<details class="card sandbox">\s*<summary class="row">(.*?)</summary>(.*?)</details>', aside, re.DOTALL)
     assert text_of(summary.group(1)) == "Claude Code \u00b7 sandbox up \u00b7 read-only access to 2 databases"
     assert [text_of(term) for term in re.findall(r"<dt>(.*?)</dt>", summary.group(2))] == ["Can reach", "Cannot", "Reads", "Writes to"]
@@ -207,31 +207,24 @@ def test_the_right_column_is_this_chat_with_its_controls(client, scripted):
     scripted.answers["hello"] = {**HELLO, "backend": "openai-compatible", "databases": ["mongo"]}
     page = client.get("/chat").text
     assert '<aside class="rightp" id="chat-panel" aria-label="Sandbox">' in page and "OpenAI-compatible \u00b7 sandbox up \u00b7 read-only access to 1 database<" in page
-    assert "/totals" not in page and "<dt>Backend</dt>" not in page
+    assert "/totals" not in page and "<dt>Agent</dt>" not in page
 
 
-def test_the_answer_box_names_the_chats_model_once_as_the_picker_or_as_text(client, scripted):
-    """Bug class: a second field named `model` in the send form (the guard refuses a repeated name, so every question would be refused), a repeated id, the model shown twice (as text beside the picker, or in the right column too), the picker choosing another model than the chat's, or a model shown when the sandbox did not answer."""
+def test_only_agent_settings_offers_the_model_picker(client, scripted):
     scripted.answers["hello"] = {**HELLO, "models": ["opus", "sonnet", "haiku"], "model_default": None}
     scripted.chats[0]["model"] = "sonnet"
     page = client.get(f"/chat/{CHAT_ID}").text
     aside = re.search(r'<aside class="rightp" id="chat-panel"[^>]*>(.*?)</aside>', page, re.DOTALL).group(1)
     box = page.split('<div class="composer">')[1].split("</form>")[0]
-    assert "<dt>Backend</dt><dd>Claude Code</dd>" in aside and "Model</" not in aside and "sonnet" not in aside
-    assert page.count('id="chat-model"') == 1 and page.count('class="mdl"') == 1 and 'form="chat-send"' not in page
-    assert '<option value="sonnet" selected>sonnet</option>' in box
+    assert "<dt>Agent</dt><dd data-agent-name>Claude Code</dd>" in aside and "sonnet" not in aside
+    assert '<select' not in box and 'name="model" value="sonnet"' in box
+    assert 'popovertarget="agent-settings"' in box and 'form="chat-send"' not in page
     scripted.chats[0]["model"] = None
-    assert '<option value="" selected>backend default</option>' in client.get(f"/chat/{CHAT_ID}").text
-    scripted.answers["hello"] = {**HELLO, "backend": "openai-compatible", "models": ["vendor/m-1"], "model_default": "vendor/m-1"}
-    page = client.get(f"/chat/{CHAT_ID}").text
-    box = page.split('<div class="composer">')[1].split("</form>")[0]
-    assert "<dt>Backend</dt><dd>OpenAI-compatible</dd>" in page and page.count("vendor/m-1") == 1 and ">vendor/m-1</span>" in box and 'id="chat-model"' not in page
+    assert 'name="model" value=""' in client.get(f"/chat/{CHAT_ID}").text
     scripted.answers["hello"] = refuse("internal")
-    assert 'class="mdl"' not in client.get(f"/chat/{CHAT_ID}").text
-    assert 'class="mdl"' not in client.get("/chat").text
+    assert 'name="model"' not in client.get(f"/chat/{CHAT_ID}").text
+    assert 'aria-label="Configure agent"' in client.get("/chat").text
 
-
-# ── the layout without a conversation header (PLAN_CHAT_LAYOUT) ──
 
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
 
@@ -296,7 +289,7 @@ def test_the_title_opens_this_chat_escaped(client, scripted):
     assert first.group(1) == "form" and 'class="chat-title-form"' in first.group(0)
     field, _chain = title_field(page)
     assert field[1]["value"] == "a <i>b</i> & \"c\"" and field[1]["data-saved"] == field[1]["value"] and "<i>b" not in page
-    assert body.index('id="chat-title"') < body.index("<dt>Backend</dt>")
+    assert body.index('id="chat-title"') < body.index("<dt>Agent</dt>")
     scripted.chats[0]["title"] = ""
     field, _chain = title_field(client.get(f"/chat/{CHAT_ID}").text)
     assert field[1]["value"] == "" and field[1]["placeholder"] == "(no question yet)"
@@ -395,15 +388,15 @@ def test_a_form_with_another_field_is_refused_and_sends_nothing(client, scripted
     assert answer.status_code == 400 and renames(scripted) == []
 
 
-def test_the_picker_is_in_the_answer_box_and_the_one_model_field_of_the_send_form(client, scripted):
-    """Bug class: the picker drawn outside the answer box, a second field that posts `model` with the question (the guard refuses a repeated name), or the picker outside the send form (the question would go without its model)."""
+def test_the_agent_button_and_one_hidden_model_field_in_the_send_form(client, scripted):
+    """Bug class: the settings button drawn outside the answer box, a second field that posts `model` with the question (the guard refuses a repeated name), or the picker outside the send form (the question would go without its model)."""
     scripted.answers["hello"] = {**HELLO, "models": ["opus", "sonnet", "haiku"], "model_default": None}
     page = client.get(f"/chat/{CHAT_ID}").text
     found = elements(page)
-    picker = [chain for element, chain in found if element[1].get("id") == "chat-model"]
+    picker = [chain for element, chain in found if element[1].get("aria-label") == "Configure agent"]
     assert len(picker) == 1 and inside(picker[0], "div", "composer")
     sent = [element for element, chain in found if element[1].get("name") == "model" and (element[1].get("form") == "chat-send" or any(outer[0] == "form" and outer[1].get("id") == "chat-send" for outer in chain))]
-    assert len(sent) == 1 and sent[0][0] == "select"
+    assert len(sent) == 1 and sent[0][0] == "input" and sent[0][1]["type"] == "hidden"
 
 
 def test_the_answer_box_follows_the_conversation_in_its_scroller(client, scripted):

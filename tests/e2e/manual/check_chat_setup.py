@@ -74,7 +74,7 @@ def modes(deployment):
     return {str(path.relative_to(chat)): oct(stat.S_IMODE(path.lstat().st_mode)) for path in [chat, *chat.rglob("*")]}
 
 
-EXPECTED_MODES = {".": "0o700", "config.json": "0o600", "credential": "0o700", "credential/model.token": "0o600", "work": "0o700", "socket": "0o700"}
+EXPECTED_MODES = {".": "0o700", "config.json": "0o600", "credential": "0o700", "credential/model.token": "0o600", "credential/agents": "0o700", "credential/agents/claude.json": "0o600", "prompt": "0o700", "prompt/agents.json": "0o600", "work": "0o700", "socket": "0o700"}
 
 
 def own_lines(text):
@@ -101,9 +101,9 @@ def check_setup(deployment):
     check("a new secret is needed" in text, "the stored token of the other back end is not offered to keep")
     check(KEY not in text and TOKEN not in text and str(len(KEY)) not in own_lines(text), "neither secret is in the output, nor the key's length in the command's own lines")
     check(host.DEFAULT_UPSTREAM in text and MODEL in text and "7 GiB" in text, "the summary names the address, the model and the cap")
-    check(modes(deployment) == EXPECTED_MODES, f"the modes: {modes(deployment)}")
+    check(modes(deployment) == {**EXPECTED_MODES, "credential/agents/compatible.json": "0o600"}, f"the modes: {modes(deployment)}")
     saved = json.loads((chat / "config.json").read_text())
-    check(saved == {"backend": "openai-compatible", "upstream": host.DEFAULT_UPSTREAM, "model": MODEL, "work_cap_gib": 7}, f"the settings: {saved}")
+    check(saved == {"backend": "openai-compatible", "upstream": host.DEFAULT_UPSTREAM, "model": MODEL, "work_cap_gib": 7, "legacy_model": ""}, f"the settings: {saved}")
     check((chat / "credential" / "model.token").read_text() == KEY, "the token file holds the new key")
 
 

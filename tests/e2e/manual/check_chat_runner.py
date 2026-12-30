@@ -3,7 +3,7 @@
 
 It is not collected by pytest. It builds the gateway and sandbox images under throwaway names, makes the chat's two networks under throwaway names (`chat_host._make_networks`) and writes the gateway's config as `sdp chat start` does (`chat_host.gateway_config`, so the measured `anthropic-beta` values and tool types are the deployment's), with a made-up credential. The gateway's model upstream is fixed to the vendor's API, so the gateway container runs the gateway package with its test-only `test_upstream` (a loopback address) and a STAND-IN API runs in the gateway's network namespace: a small Messages-API server on loopback (a `tool_use` of `Bash` writing `plot.png` for a first message, a `tool_use` of the mongo MCP tool for a second, a reply held open for a third, a final text after a `tool_result`) and a small MCP server for mongo, both recording every request. Claude Code at the tested version (`chat_host.CLAUDE_CODE_VERSION`, with which the gateway's lists were measured) is installed into the throwaway deployment by `chat_host.install_claude_code` (as `sdp chat claude-code --install <version>` does: the sandbox's image holds none), and the sandbox is created by `chat_host.sandbox_arguments`, so it runs the runner as `sdp chat start` would with generated titles off (a title job would take one of the stand-in API's scripted answers), the installed folder mounted read-only where the runner looks for it. A helper speaks the framed protocol on the runner's socket from this machine, through the mounted socket folder. What it shows:
 
-1. `hello` names the back end, mongo and the models a chat may be given (no default of its own) and says the query queue is not attached. `chat.new`, then a `chat.send` whose turn ends with the events `user`, `tool` (Bash), `tool_result` (the marker the command printed), `text`, `file` (`plot.png`) and `end` without error; `chat.files` lists `plot.png` and `chat.file` returns its bytes.
+1. `hello` names the back end, mongo and the models a chat may be given (sonnet by default) and says the query queue is not attached. `chat.new`, then a `chat.send` whose turn ends with the events `user`, `tool` (Bash), `tool_result` (the marker the command printed), `text`, `file` (`plot.png`) and `end` without error; `chat.files` lists `plot.png` and `chat.file` returns its bytes.
 2. A second `chat.send` resumes the session (the stand-in sees the first turn's message in the second turn's first request) and calls the mongo tool through the gateway's MCP port.
 3. `chat.stop` on a turn whose reply is held open ends it with the stopped `error` event, and no process of the turn is left in the sandbox (`docker top`).
 4. Every request the stand-in saw passed the gateway (its log: status 200 and nothing refused); the measured body keys, tool names and types and `anthropic-beta` values are printed; the stand-in saw the made-up credential of this check, never the sandbox's placeholder. `chat.delete` removes the chat's folder.
@@ -36,9 +36,10 @@ MARKER = "MARKER-7f3a"
 # The gateway with its loopback test upstream, otherwise as `python -m social_data_pipeline.gateway` runs it.
 GATEWAY = f"""import signal, threading
 from social_data_pipeline.gateway.server import Gateway
-from social_data_pipeline.gateway.table import Upstream, load, read_credential
+from social_data_pipeline.gateway.table import Upstream, load, read_secret
 table = load("/run/sdp-gateway/config.json")
-gateway = Gateway(table, read_credential(table.credential_file), test_upstream=Upstream("http", "127.0.0.1", {MODEL_PORT}))
+secrets = [read_secret(lst.secret_file, "secret_file") if lst.secret_file else "" for lst in table.listeners]
+gateway = Gateway(table, "", secrets=secrets, test_upstream=Upstream("http", "127.0.0.1", {MODEL_PORT}))
 gateway.start()
 for lst, port in zip(table.listeners, gateway.ports):
     print(f"gateway: {{lst.kind}} listening on port {{port}}", flush=True)
@@ -48,13 +49,13 @@ stop.wait()
 gateway.stop()
 """
 STANDIN = r'''
-import http.server, json, sys, threading, time
+import http.server, json, sys, threading, time, uuid
 lock = threading.Lock()
 def record(entry):
     with lock, open("/standin/record.jsonl", "a") as f:
         f.write(json.dumps(entry) + "\n")
 def sse(block, stop):
-    events = [("message_start", {"type": "message_start", "message": {"id": "msg_standin", "type": "message", "role": "assistant", "model": "claude-standin", "content": [], "stop_reason": None, "stop_sequence": None, "usage": {"input_tokens": 10, "output_tokens": 1}}})]
+    events = [("message_start", {"type": "message_start", "message": {"id": "msg_" + uuid.uuid4().hex, "type": "message", "role": "assistant", "model": "claude-standin", "content": [], "stop_reason": None, "stop_sequence": None, "usage": {"input_tokens": 10, "output_tokens": 1}}})]
     if block["type"] == "text":
         events += [("content_block_start", {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}), ("content_block_delta", {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": block["text"]}})]
     else:
@@ -153,12 +154,17 @@ class Check:
         host.NETWORK, host.UP_NETWORK = f"sdp-chat-check-{suffix}", f"sdp-chat-up-check-{suffix}"
         self.networks = []
         chat = self.root / ".sdp" / "chat"
-        for folder in (self.root / ".sdp", chat, chat / "credential", chat / "work", chat / "socket", chat / "gateway", chat / "prompt", self.root / "standin"):
+        for folder in (self.root / ".sdp", chat, chat / "credential", chat / "work", chat / "socket", chat / "gateway", chat / "prompt", chat / "claude-code", self.root / "standin"):
             folder.mkdir(mode=0o700)
         (chat / "credential" / "model.token").write_text(TOKEN)
         os.chmod(chat / "credential" / "model.token", 0o600)
         self.work, self.socket = chat / "work", chat / "socket" / "runner.sock"
         self.record = self.root / "standin" / "record.jsonl"
+
+    def configure(self, settings):
+        with host._chat_folder(str(self.root), create=False) as chat, host._agent_files(chat) as (credential, agents, prompt):
+            host._seed_legacy(credential, agents, settings)
+            host._publish(agents, prompt, settings)
 
     def docker(self, *argv, timeout=300):
         return subprocess.run(["docker", *argv], capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
@@ -192,13 +198,15 @@ def start(c):
     version, _, _ = host.install_claude_code(str(c.root), host.CLAUDE_CODE_VERSION)
     print(f"  ok: Claude Code {version} installed in {host.CLAUDE_CODE_FOLDER}, mounted read-only at {host.CLAUDE_CODE_MOUNT}")
     address = host._make_networks(str(c.root), c.networks)
-    config = host.gateway_config(address, {"backend": host.CLAUDE_CODE}, [host.DATABASES[1]])
-    config["listeners"][1]["upstream"] = f"http://127.0.0.1:{MCP_PORT}"
+    settings = {"backend": host.CLAUDE_CODE}
+    c.configure(settings)
+    config = host.gateway_config(address, settings, [host.DATABASES[1]])
+    config["listeners"][-1]["upstream"] = f"http://127.0.0.1:{MCP_PORT}"
     host._write_gateway_config(str(c.root), config)
     c.step(*host.gateway_arguments(str(c.root), os.getuid(), os.getgid(), address)[1:], "python", "-c", GATEWAY)
     c.step("start", c.gateway)
     deadline = time.monotonic() + 30
-    while c.docker("logs", c.gateway).stdout.count(" listening on port ") < 2:
+    while c.docker("logs", c.gateway).stdout.count(" listening on port ") < len(config["listeners"]):
         within(deadline, "the gateway listens")
         time.sleep(0.2)
     c.step("run", "-d", "--name", c.standin, "--network", f"container:{c.gateway}", "--user", f"{os.getuid()}:{os.getgid()}", "--mount", f"type=bind,source={c.root / 'standin'},target=/standin", ALPINE, "python", "-c", STANDIN, str(MODEL_PORT), str(MCP_PORT))
@@ -224,7 +232,7 @@ def wait(client, chat, seconds=120):
 def check_turns(c, client):
     print("1. hello, a new chat, a turn that writes a plot")
     hello = client.request({"op": "hello"})
-    check(hello == {"version": 1, "backend": "claude-code", "databases": ["mongo"], "queue": False, "models": list(claude.MODELS), "model_default": None}, f"hello: {hello}")
+    check(hello == {"version": 1, "backend": "agents", "databases": ["mongo"], "queue": False, "models": list(claude.MODELS), "model_default": "sonnet"}, f"hello: {hello}")
     chat = client.request({"op": "chat.new"})["chat"]
     check(client.request({"op": "chat.send", "chat": chat, "text": "PLOT-TURN draw the counts"}) == {"offset": 0}, f"chat.send on {chat}")
     events = wait(client, chat)

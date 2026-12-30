@@ -21,7 +21,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_chat_queue import Deployment, check_start
-from check_chat_runner import ALPINE, REPO_ROOT, Check, check, wait, within
+from check_chat_runner import ALPINE, GATEWAY, MODEL_PORT, REPO_ROOT, Check, check, wait, within
 
 from social_data_pipeline import chat_host as host
 from social_data_pipeline.control.client import Client
@@ -29,25 +29,8 @@ from social_data_pipeline.control.client import Client
 TARGET = "warehouse"
 DONE_ID = "pg_c4c4c4c4"
 MODEL = "standin/model-for-the-check:free"
-MODEL_PORT, RECORDER_PORT = 9090, 8090
+RECORDER_PORT = 8090
 JOB_ID = re.compile(r"pg_[0-9a-f]{8}")
-# The gateway as `python -m social_data_pipeline.gateway` runs it (each listener's secret read from its file), with its loopback test upstream for the model (for `openai-compatible` also its base path there).
-GATEWAY = f"""import dataclasses, signal, sys, threading
-from social_data_pipeline.gateway.server import Gateway
-from social_data_pipeline.gateway.table import MODEL_OPENAI, Upstream, load, read_credential, read_secret
-table = load("/run/sdp-gateway/config.json")
-local = Upstream("http", "127.0.0.1", {MODEL_PORT}, "/api/v1")
-table = dataclasses.replace(table, listeners=tuple(dataclasses.replace(lst, upstream=local) if lst.kind == MODEL_OPENAI else lst for lst in table.listeners))
-secrets = [read_secret(lst.secret_file, "secret_file") if lst.secret_file else "" for lst in table.listeners]
-gateway = Gateway(table, read_credential(table.credential_file), secrets=secrets, test_upstream=Upstream("http", "127.0.0.1", {MODEL_PORT}))
-gateway.start()
-for lst, port in zip(table.listeners, gateway.ports):
-    print(f"gateway: {{lst.kind}} listening on port {{port}}", flush=True)
-stop = threading.Event()
-signal.signal(signal.SIGTERM, lambda *_: stop.set())
-stop.wait()
-gateway.stop()
-"""
 # Between the gateway and the scheduler: one request per connection (the gateway sends `Connection: close`), its head written down by name and passed on with everything after it.
 RECORDER = r'''
 import json, socket, sys, threading
@@ -86,7 +69,7 @@ while True:
     threading.Thread(target=handle, args=(server.accept()[0],), daemon=True).start()
 '''
 STANDIN = r'''
-import http.server, json, re, sys, threading
+import http.server, json, re, sys, threading, uuid
 TARGET, DONE_ID = sys.argv[2], sys.argv[3]
 # The questions whose tool call was given: the next request of the turn gets the text (the shape of a request after a tool's result differs between the back ends and Claude Code's turns).
 served, lock = set(), threading.Lock()
@@ -109,11 +92,11 @@ def decide(said, after_result, anthropic):
         return "tool", shell, {"command": FETCH, **({"description": "fetch the result"} if anthropic else {})}
     return "text", None, "plain answer"
 def sse(kind, name, value):
-    events = [("message_start", {"type": "message_start", "message": {"id": "msg_standin", "type": "message", "role": "assistant", "model": "claude-standin", "content": [], "stop_reason": None, "stop_sequence": None, "usage": {"input_tokens": 10, "output_tokens": 1}}})]
+    events = [("message_start", {"type": "message_start", "message": {"id": "msg_" + uuid.uuid4().hex, "type": "message", "role": "assistant", "model": "claude-standin", "content": [], "stop_reason": None, "stop_sequence": None, "usage": {"input_tokens": 10, "output_tokens": 1}}})]
     if kind == "text":
         events += [("content_block_start", {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}), ("content_block_delta", {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": value}})]
     else:
-        events += [("content_block_start", {"type": "content_block_start", "index": 0, "content_block": {"type": "tool_use", "id": "toolu_1", "name": name, "input": {}}}), ("content_block_delta", {"type": "content_block_delta", "index": 0, "delta": {"type": "input_json_delta", "partial_json": json.dumps(value)}})]
+        events += [("content_block_start", {"type": "content_block_start", "index": 0, "content_block": {"type": "tool_use", "id": "toolu_" + uuid.uuid4().hex, "name": name, "input": {}}}), ("content_block_delta", {"type": "content_block_delta", "index": 0, "delta": {"type": "input_json_delta", "partial_json": json.dumps(value)}})]
     events += [("content_block_stop", {"type": "content_block_stop", "index": 0}), ("message_delta", {"type": "message_delta", "delta": {"stop_reason": "tool_use" if kind == "tool" else "end_turn", "stop_sequence": None}, "usage": {"output_tokens": 5}}), ("message_stop", {"type": "message_stop"})]
     return "".join(f"event: {e}\ndata: {json.dumps(d)}\n\n" for e, d in events).encode()
 class Model(http.server.BaseHTTPRequestHandler):
@@ -141,8 +124,9 @@ class Model(http.server.BaseHTTPRequestHandler):
         else:
             message = {"role": "assistant", "content": value if kind == "text" else None}
             if kind == "tool":
-                message["tool_calls"] = [{"id": "call_1", "type": "function", "function": {"name": name, "arguments": json.dumps(value)}}]
-            data, kind_header = json.dumps({"id": "chatcmpl-standin", "object": "chat.completion", "choices": [{"index": 0, "message": message, "finish_reason": "tool_calls" if kind == "tool" else "stop"}]}).encode(), "application/json"
+                message["tool_calls"] = [{"index": 0, "id": "call_" + uuid.uuid4().hex, "type": "function", "function": {"name": name, "arguments": json.dumps(value)}}]
+            chunk = {"id": "chatcmpl-standin", "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": message, "finish_reason": "tool_calls" if kind == "tool" else "stop"}]}
+            data, kind_header = f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n".encode(), "text/event-stream"
         self.send_response(200)
         self.send_header("Content-Type", kind_header)
         self.send_header("Content-Length", str(len(data)))
@@ -168,6 +152,7 @@ def set_up(d, c):
     for arguments in host.build_arguments(str(REPO_ROOT)):
         result = c.docker(*arguments[1:], timeout=3600)
         check(result.returncode == 0, f"built {arguments[arguments.index('-t') + 1]}" + ("" if result.returncode == 0 else ": " + result.stderr.strip()[-1500:]))
+    host.install_claude_code(str(c.root), host.CLAUDE_CODE_VERSION)
     address = host._make_networks(str(c.root), c.networks)
     c.step("network", "connect", "--alias", host.QUEUE_ALIAS, host.UP_NETWORK, d.container())
     (c.root / "record").mkdir(mode=0o700)
@@ -198,16 +183,18 @@ def start_chat(c, address, backend):
     if c.socket.exists():
         c.socket.unlink()
     settings = {"backend": backend} if backend == host.CLAUDE_CODE else {"backend": backend, "upstream": "https://openrouter.ai/api/v1", "model": MODEL}
-    host._write_gateway_config(str(c.root), host.gateway_config(address, settings, [], queue_port=RECORDER_PORT))
+    c.configure(settings)
+    config = host.gateway_config(address, settings, [], queue_port=RECORDER_PORT)
+    host._write_gateway_config(str(c.root), config)
     c.step(*host.gateway_arguments(str(c.root), os.getuid(), os.getgid(), address)[1:], "python", "-c", GATEWAY)
     c.step("network", "connect", host.UP_NETWORK, c.gateway)
     c.step("start", c.gateway)
     deadline = time.monotonic() + 30
-    while c.docker("logs", c.gateway).stdout.count(" listening on port ") < 2:
+    while c.docker("logs", c.gateway).stdout.count(" listening on port ") < len(config["listeners"]):
         within(deadline, "the gateway listens")
         time.sleep(0.2)
     c.step("run", "-d", "--name", c.standin, "--network", f"container:{c.gateway}", "--user", f"{os.getuid()}:{os.getgid()}", "--mount", f"type=bind,source={c.root / 'standin'},target=/standin", ALPINE, "python", "-c", STANDIN, str(MODEL_PORT), TARGET, DONE_ID)
-    c.step(*host.sandbox_arguments(str(c.root), os.getuid(), os.getgid(), address, backend, [], 10, MODEL, queue=True)[1:])
+    c.step(*host.sandbox_arguments(str(c.root), os.getuid(), os.getgid(), address, backend, [], 10, MODEL, queue=True, auto_title=False)[1:])
     c.step("start", c.sandbox)
     deadline = time.monotonic() + 30
     while not c.socket.exists():
@@ -237,10 +224,14 @@ def check_back_end(d, c, address, data, backend):
         path.unlink(missing_ok=True)
     client = Client(str(c.socket), timeout=15)
     hello = client.request({"op": "hello"})
-    check(hello == {"version": 1, "backend": backend, "databases": [], "queue": True}, f"hello: {hello}")
+    models = list(host.CLAUDE_MODELS)
+    if backend == host.OPENAI_COMPATIBLE:
+        models.append("compatible:" + MODEL)
+    model = "sonnet" if backend == host.CLAUDE_CODE else "compatible:" + MODEL
+    check(hello == {"version": 1, "backend": "agents", "databases": [], "queue": True, "models": models, "model_default": model}, f"hello: {hello}")
     found = c.step("exec", c.sandbox, "sh", "-c", "command -v curl wget || echo none").strip()
     check(found == "none", f"neither curl nor wget is in the sandbox image ({found})")
-    chat = client.request({"op": "chat.new"})["chat"]
+    chat = client.request({"op": "chat.new", "model": model})["chat"]
 
     events = turn(c, client, chat, "SUBMIT-TURN run the heavy query", 0)
     check([e["type"] for e in events] == ["user", "tool", "tool_result", "text", "end"] and events[1]["name"] == prefix + "submit_postgres_query" and events[2]["is_error"] is False, "the submit tool was called and answered")

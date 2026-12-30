@@ -6,7 +6,7 @@ It is not collected by pytest (no test can run the page's script). In headless C
 - the settings box: the gear opens it (`aria-expanded`, the focus inside), Escape closes it and gives the focus back to the gear, a click outside closes it; the theme is dark by default, light once chosen and after a reload, and follows the browser's scheme when "Follow the browser" is chosen; the default model is kept in `sdp.defaultModel`;
 - every page (the Overview, a source page, Queue, Chat, a chat, a confirm page and the login) in both themes: no Content-Security-Policy violation, no console error, no failed request of the page's own origin; a screenshot of each when a folder is given;
 - the conversation's scroller: only `.convo` scrolls, it opens at its bottom with the answer box (which follows the conversation) in view, and a view scrolled up stays where it is;
-- the answer box: a box of blanks and Enter sends nothing, Shift+Enter makes a new line, an Enter while an input method composes (`isComposing`, and `keyCode` 229) does nothing, Enter sends the question, and the turn totals of the right column are asked again once the turn has ended; the model picker, when the back end offers a choice, is in the box and posts the model once;
+- the answer box: a box of blanks and Enter sends nothing, Shift+Enter makes a new line, an Enter while an input method composes (`isComposing`, and `keyCode` 229) does nothing, Enter sends the question, and the turn totals of the right column are asked again once the turn has ended; the model picker is only in Configure agent and posts the model once;
 - the folded steps: made-up tool calls and results, swapped in by htmx as a part of the events is, are one closed line with their count, which opens to the rows; a later part joins it, an opened one stays open, and an error in it is said in words;
 - a generated title: after a new chat's first question, the chat list's label and the title's field change to the generated title without a reload, the conversation shows nothing of it (no "not understood" line) and the turn totals' Cost says it includes the title; while the field has the focus, or holds an edit, it is left as it is (the list still changes), and a reload shows the generated title in the field;
 - the chat's title (the first line of the right column, a field of its own form): idle it has no box and no Save button, focused it shows Save; Enter saves it (one POST to `/title`, none to `/send`) and after the reload the field and the open chat's entry in the left list show it; Escape puts the saved title back, takes the focus away and hides Save again; a title of blanks is refused with the sentence under the field and what was typed kept; an empty field is stopped by the browser (nothing posted); screenshots of the column idle, focused and refused when a folder is given;
@@ -124,12 +124,11 @@ def main():
         expect(box.is_hidden(), "a click outside closes it")
         gear.click()
         page.select_option("#setting-theme", "light")
-        page.select_option("#setting-model", "sonnet")
+        expect(box.locator("select").count() == 1, "the gear holds only Theme")
         expect(theme() == "light", "choosing Light draws the light theme at once")
         page.reload()
         page.wait_for_load_state("networkidle")
         expect(theme() == "light" and page.input_value("#setting-theme") == "light", "the theme is kept after a reload")
-        expect(page.evaluate("localStorage.getItem('sdp.defaultModel')") == "sonnet" and page.input_value("#setting-model") == "sonnet", "the default model is kept as sdp.defaultModel")
         gear.click()
         page.select_option("#setting-theme", "system")
         page.emulate_media(color_scheme="dark")
@@ -149,13 +148,26 @@ def main():
         expect(pending.startswith("/pending/"), f"an action of the Services page leads to its confirm page ({pending})")
         page.goto(base + "chat")
         page.wait_for_load_state("networkidle")
+        page.click(".configure-agent")
+        page.wait_for_selector("#agent-settings [data-model]:visible")
+        expect(page.locator("#agent-settings .agents label").all_text_contents() == ["Pi", "Claude Code"], "both agents are in Configure agent without an open chat")
+        picker = page.locator("#agent-settings [data-model]:visible")
+        choice = picker.input_value()
+        if not picker.is_disabled():
+            if picker.get_attribute("data-model") == "claude":
+                choice = "sonnet"
+            picker.select_option(choice)
+            expect(page.evaluate("localStorage.getItem('sdp.defaultModel')") == choice, "Model sets the browser default")
+        page.click("#agent-settings footer button")
+        page.reload()
+        page.wait_for_load_state("networkidle")
         with page.expect_request(lambda request: request.method == "POST" and request.url.endswith("/chat/new")) as made:
             page.click("aside.left form[action='/chat/new'] button")
         page.wait_for_load_state("networkidle")
         chat = urllib.parse.urlsplit(page.url).path
         expect(chat.startswith("/chat/c_"), f"New chat leads to {chat}")
         if page.locator("input.default-model").count():
-            expect(urllib.parse.parse_qs(made.value.post_data or "").get("model") == ["sonnet"], "New chat sends this browser's default model (sonnet) once")
+            expect(urllib.parse.parse_qs(made.value.post_data or "").get("model") == [choice], "New chat sends this browser's default model once")
         page.evaluate("localStorage.setItem('sdp.defaultModel', '')")
         for scheme in ("dark", "light"):
             page.evaluate(f"localStorage.setItem('sdp.theme', '{scheme}')")
@@ -184,16 +196,20 @@ def main():
         page.wait_for_timeout(600)
         expect(page.evaluate("window.__sdpMark") == "not reloaded", "nothing was sent while composing")
         totals_before = page.inner_text("#chat-totals")
-        picker = page.locator("#chat-model")
-        expect(picker.count() == page.locator("form#chat-send #chat-model").count() and page.locator("aside.rightp select").count() == 0, "the model picker is in the answer box")
-        if picker.count():
-            picker.select_option("haiku")
+        expect(page.locator("form#chat-send select, aside.rightp select").count() == 0, "the model picker is outside the answer box and sidebar")
+        page.click("form#chat-send .configure-agent")
+        expect(picker.input_value() == choice, "Configure agent opens on the chat's model")
+        if picker.get_attribute("data-model") == "claude":
+            choice = "haiku"
+            picker.select_option(choice)
+        page.click("#agent-settings footer button")
+        posts_model = page.locator("form#chat-send [name=model]").count()
         with page.expect_navigation(), page.expect_request(lambda request: request.method == "POST" and request.url.endswith("/send")) as sent:
             box_text.press("Enter")
         fields = urllib.parse.parse_qs(sent.value.post_data or "", keep_blank_values=True)
         expect(fields.get("text") == ["first line\nsecond line"] or fields.get("text") == ["first line\r\nsecond line"], "the question was sent whole")
-        if picker.count():
-            expect(fields.get("model") == ["haiku"], f"the picker posts the model once ({fields.get('model')})")
+        if posts_model:
+            expect(fields.get("model") == [choice], f"the picker posts the model once ({fields.get('model')})")
         page.wait_for_load_state("networkidle")
         expect(page.evaluate("window.__sdpMark") is None and page.locator(".cw .chat .msg.user").count() == before + 1, "Enter sent the question (the page was posted and shows it)")
         ends = page.locator(".cw .chat .chat-end").count()

@@ -52,7 +52,7 @@ RUN_PAGE_LIST_LIMIT = 1000
 RUN_ACTIONS = frozenset({"run.start", "run.cancel"})
 # The actions that change no source's figures, which are counted from the sources' files, their settings and the databases' state files: what they mark out of date is the rest. Every action of neither set marks everything, unless it names a source (`changed_sources`).
 NO_SOURCE_ACTIONS = frozenset({
-    "db.start", "db.stop", "db.setup_jobs", "db.unsetup_jobs", "db.setup_mcp", "db.unsetup_mcp", "worker.add", "worker.remove", "chat.query_limit", "chat.auto_title", "chat.claude_code", "chat.prompt",
+    "db.start", "db.stop", "db.setup_jobs", "db.unsetup_jobs", "db.setup_mcp", "db.unsetup_mcp", "worker.add", "worker.remove", "chat.connect", "chat.query_limit", "chat.auto_title", "chat.claude_code", "chat.prompt",
     "session.set_db_password", "session.clear_db_password", "session.check_password",
 })
 # The time limit of the state part of the Services page's GPU workers (`GET /workers/state`): above the 10 s that `worker.list` waits for a worker that does not answer its ping.
@@ -76,7 +76,7 @@ RUN_STATES = {
 # A graph step's state: its icon and word (`graph_model`).
 STEP_STATES = {"done": ("✓", "done"), "run": ("▶", "running"), "fail": ("✕", "failed"), "queued": ("…", "waiting"), "idle": ("○", "not run")}
 # The Management page each action belongs to.
-ACTIVE = {"run.start": "sources", "source.remove": "sources", "run.cancel": "runs", "source.add": "add-source", "source.configure": "sources", "source.add_classifiers": "sources", "chat.query_limit": "chat:list", "chat.auto_title": "chat:list", "chat.claude_code": "chat:list", "worker.add": "services", "worker.remove": "services"}
+ACTIVE = {"run.start": "sources", "source.remove": "sources", "run.cancel": "runs", "source.add": "add-source", "source.configure": "sources", "source.add_classifiers": "sources", "chat.connect": "chat:list", "chat.query_limit": "chat:list", "chat.auto_title": "chat:list", "chat.claude_code": "chat:list", "worker.add": "services", "worker.remove": "services"}
 
 log = logging.getLogger("social_data_pipeline.webui")
 
@@ -788,6 +788,12 @@ def install(api, ctx, queue_hooks):
         outcome = Outcome(new_id(), taken.action, command, ctx.clock())
         if taken.action == "db.setup" and isinstance(taken.shown, dict):
             outcome.back = taken.shown.get("back")
+        if taken.action in {"chat.connect", "chat.query_limit", "chat.auto_title"}:
+            address = f"/chat/{session.last_chat}" if session.last_chat else "/chat"
+            operation = taken.fields.get("operation")
+            tab = "claude" if operation in ("claude", "remove-claude") else "pi" if operation else "settings"
+            label = "Continue signing in to ChatGPT" if operation == "login" else "Configure agent"
+            outcome.back = (f"{address}#agent-{tab}", label)
         outcome.source = source_of(taken.action, taken.fields)
         work.add_outcome(outcome)
         try:

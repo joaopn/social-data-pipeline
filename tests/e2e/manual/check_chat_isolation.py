@@ -65,7 +65,7 @@ def resolves(name):
 
 out["wrong_path"] = request(8080, "GET", "/wrong")
 out["mcp"] = request(8002, "POST", "/mcp", b'{"jsonrpc": "2.0", "id": 1, "method": "ping"}')
-out["gateway_open"] = {str(p): connects((gateway, p)) for p in (8080, 8001, 8002, 8003)}
+out["gateway_open"] = {str(p): connects((gateway, p)) for p in (8080, 8081, 8082, 8083, 8001, 8002, 8003)}
 with concurrent.futures.ThreadPoolExecutor(32) as pool:
     out["reached"] = [t for t, ok in zip(spec["targets"], pool.map(connects, spec["targets"])) if ok]
     out["resolved"] = [n for n, ok in zip(spec["names"], pool.map(resolves, spec["names"])) if ok]
@@ -260,7 +260,7 @@ def check_sandbox(d, link_local):
     model_lines = [line for line in (logs.stdout + logs.stderr).splitlines() if " port=8080 " in line and " method=-" not in line]
     check(len(model_lines) == 1 and "method=GET path=- status=404 in=0 out=0" in model_lines[0] and model_lines[0].endswith("reason=not_in_table"), "the gateway's log says it refused the request itself, with nothing sent on (nothing was forwarded)" + ("" if len(model_lines) == 1 else f": {model_lines}"))
     check(out["mcp"] == [200, '{"stand-in": "mongo-mcp"}'], f"port 8002 /mcp reaches the mongo stand-in through the gateway: {out['mcp']}")
-    check(out["gateway_open"] == {"8080": True, "8001": False, "8002": True, "8003": False}, f"8001 (postgres, left out) and 8003 (starrocks, not running) are closed: {out['gateway_open']}")
+    check(out["gateway_open"] == {"8080": True, "8081": True, "8082": True, "8083": False, "8001": False, "8002": True, "8003": False}, f"8001 (postgres, left out) and 8003 (starrocks, not running) are closed: {out['gateway_open']}")
     check(out["reached"] == [], f"none of {len(targets)} targets is reached: an internet address, the stand-in by its own address, the gateway's sdp-chat-up address, the published port and port 22 through {len(gateways)} network gateways and {len(addresses)} addresses of this machine" + (f" (reached: {len(out['reached'])})" if out["reached"] else ""))
     check(out["resolved"] == [], f"no name resolves: two on the internet, the stand-in's alias and container names ({out['resolved']})")
     check(out["inet6_interfaces"] in ([], ["lo"]), f"no interface of the sandbox but loopback has an IPv6 address (/proc/net/if_inet6: {out['inet6_interfaces']})")
@@ -284,7 +284,7 @@ def check_sandbox(d, link_local):
 
 def check_outside(d, gateway_up):
     print("3. from sdp-chat-up and from this machine")
-    pairs = [[gateway_up, p] for p in (8080, 8001, 8002, 8003)]
+    pairs = [[gateway_up, p] for p in (8080, 8081, 8082, 8083, 8001, 8002, 8003)]
     seen = d.docker("run", "--rm", "--network", d.up, ALPINE, "python", "-c", REACH, json.dumps(pairs))
     check(seen.returncode == 0 and json.loads(seen.stdout) == [], "from a container on sdp-chat-up, the gateway's ports are closed on its address there (it listens on sdp-chat only)")
     inspected = d.docker("inspect", d.gateway, d.sandbox)

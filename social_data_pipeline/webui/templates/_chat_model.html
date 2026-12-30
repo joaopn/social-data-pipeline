@@ -1,13 +1,1 @@
-{#- The open chat's model in the answer box, beside Send (chat.html, inside `form#chat-send`): when the back end offers a choice, the picker, with the models of `hello` (the runner's allow-list) and "backend default", the open chat's model (`chat_model`, from `chat.list`) chosen; the one field of the page that posts `model` (the guard refuses a repeated name), so the next question is sent with it and its turn runs on it. A back end without a choice (OpenAI-compatible) shows its one configured model as text; without `hello`, or when it names no model, nothing. Every name is escaped. -#}
-{%- if hello and hello.models %}
-{%- if hello.choosable %}
-<select class="mdl" id="chat-model" name="model" aria-label="The model of this chat's next turns">
-  <option value=""{% if chat_model not in hello.models %} selected{% endif %}>backend default</option>
-  {%- for name in hello.models %}
-  <option value="{{ name }}"{% if name == chat_model %} selected{% endif %}>{{ name }}</option>
-  {%- endfor %}
-</select>
-{%- else %}
-<span class="mdl" title="The model of this chat">{{ hello.models[0] }}</span>
-{%- endif %}
-{%- endif %}
+<button type="button" class="btn configure-agent" popovertarget="agent-settings" aria-label="Configure agent" title="Configure agent"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 7h3m5 0h12M2 17h12m5 0h3"/><circle cx="7.5" cy="7" r="2.5"/><circle cx="16.5" cy="17" r="2.5"/></svg></button>

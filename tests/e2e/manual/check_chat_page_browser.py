@@ -56,7 +56,7 @@ def main():
         chat = urllib.parse.urlsplit(page.url).path
         expect(chat.startswith("/chat/c_"), f"New chat leads to {chat}")
         page.fill("textarea[name=text]", "PLOT-TURN by clicking")
-        page.click("form.send[action$='/send'] button")
+        page.click("form.send[action$='/send'] button[type=submit]")
         page.wait_for_load_state("domcontentloaded")
         page.evaluate("window.__sdpMark = 'not reloaded'")
         page.wait_for_function(LOADED, timeout=180000)

@@ -76,7 +76,9 @@
   <p class="notice">It was not started, because the action above did not end with exit code 0.</p>
   {%- endif %}
   {%- endfor %}
-  {%- if outcome.queue and outcome.back %}
+  {%- if outcome.verb in ("chat.connect", "chat.auto_title", "chat.query_limit") and outcome.back %}
+  <a class="btn primary" href="{{ outcome.back[0] }}">{{ outcome.back[1] }}</a>
+  {%- elif outcome.queue and outcome.back %}
   <p><a href="{{ outcome.back[0] }}">{{ outcome.back[1] }}</a></p>
   {%- endif %}
 </section>

@@ -1,58 +1,121 @@
-{#- The settings box's section "This deployment" (`GET /settings/deployment`, models `pages.query_limit_model` as `limit`, `pages.auto_title_model` as `titles` and `pages.claude_code_model` as `claude`, all from one `chat.settings`): the read-only query limit for chats in force, and a form that posts `chat.query_limit` to /pending, whose page asks for the management password before anything changes; then the switch of generated chat titles in force, and a form that posts `chat.auto_title` to /pending (a write action: its page asks no password); then the installed and the tested Claude Code version, a warning when they differ, and a form that installs a version with one click (`POST /chat/claude-code/install`, `chat.claude_code`, no pending page; default `latest`), the login's install that runs or ended (`install`) drawn under it by `_claude_code_install.html`. A failed read of any part says why and offers no form for it. -#}
-{%- if limit.failure %}
-<p class="small muted">The read-only query limit for chats could not be read: {{ limit.failure }}</p>
-{%- else %}
-<form class="col" method="post" action="/pending">
+{# Agent settings use broker state, never runner-supplied links or connection status. #}
+{% macro action(name, operation=none) -%}
   <input type="hidden" name="form_token" value="{{ form_token }}">
-  <input type="hidden" name="action" value="chat.query_limit">
-  <label for="setting-query-limit">Read-only query limit for chats (seconds)</label>
-  <span class="row"><input class="grow" type="number" id="setting-query-limit" name="seconds" min="1" max="{{ limit.max_seconds }}" step="1" required{% if limit.seconds is not none %} value="{{ limit.seconds }}"{% endif %}><button type="submit" class="btn">Save…</button></span>
-  {%- if limit.problem %}
-  <p class="small muted">Now: {{ limit.problem }}</p>
-  {%- else %}
-  <p class="small muted">Now: {{ limit.seconds }} s{% if limit.default %} (the default){% endif %}.</p>
-  {%- endif %}
-</form>
-{%- endif %}
-<p class="small muted">MongoDB and StarRocks stop a chat's query after this many seconds. PostgreSQL ignores it (its MCP server keeps its own limit). Running chats keep their own waits until restarted.</p>
-{%- if titles.failure %}
+  <input type="hidden" name="action" value="{{ name }}">
+  {% if operation %}<input type="hidden" name="operation" value="{{ operation }}">{% endif %}
+{%- endmacro %}
+{% macro connect(operation, label) -%}
+  <form method="post" action="/pending">{{ action('chat.connect', operation) }}<button class="btn" type="submit">{{ label }}</button></form>
+{%- endmacro %}
+{% macro status(name, provider, connected, label='Signed in') -%}
+  <div><b>{{ name }}</b><div class="row small ink2"><span class="dot{{ ' ok' if connected else '' }}"></span>{{ provider }} · {{ label if connected else 'Not connected' }}</div></div>
+{%- endmacro %}
+<div class="agents" role="radiogroup" aria-label="Agent">
+  <input type="radio" name="agent" id="pi" value="pi" checked><label for="pi">Pi</label>
+  <input type="radio" name="agent" id="claude" value="claude"><label for="claude">Claude Code</label>
+</div>
+{% if not connections %}<p class="small muted">Connection status unavailable.</p>{% endif %}
+<div class="pi">
+  {% if connections %}
+  <div class="connections">
+    <div class="row">
+      {{ status('Subscription', 'ChatGPT', connections.codex) }}
+      {% if connections.codex %}{{ connect('remove-codex', 'Sign out') }}{% else %}{{ connect('login', 'Start over' if connections.login_url else 'Sign in') }}{% endif %}
+    </div>
+    {% if connections.login_url %}
+    <form class="col" method="post" action="/pending">
+      {{ action('chat.connect', 'finish') }}
+      <a href="{{ connections.login_url }}" target="_blank" rel="noopener noreferrer">Sign in to ChatGPT ↗</a>
+      <label>Paste the final localhost address, even if it won’t load.
+        <input type="password" name="secret" required maxlength="1024" autocomplete="off" aria-label="Return URL">
+      </label>
+      <button class="btn" type="submit">Finish sign-in</button>
+    </form>
+    {% endif %}
+    <div class="row">
+      {{ status('API', 'OpenAI', connections.api, 'Connected') }}
+      <button type="button" class="btn" aria-controls="api-settings" aria-expanded="false">{{ 'Manage' if connections.api else 'Connect' }}</button>
+    </div>
+    <div id="api-settings" class="col" hidden>
+      <form class="col" method="post" action="/pending">
+        {{ action('chat.connect', 'api') }}
+        <label>OpenAI API key<input type="password" name="secret" required maxlength="1024" autocomplete="off"></label>
+        <label>Model IDs (up to 16, separated by spaces)<input type="text" name="models" value="{{ connections.api_models | join(' ') }}" required maxlength="3400" autocomplete="off" spellcheck="false"></label>
+        <button class="btn" type="submit">Save API connection…</button>
+      </form>
+      {% if connections.api %}{{ connect('remove-api', 'Disconnect') }}{% endif %}
+    </div>
+    {% for name in connections.compatible_models %}<div class="row">{{ status('Compatible endpoint', name, true, 'Connected') }}</div>{% endfor %}
+  </div>
+  {% endif %}
+  <label class="field">Model<select data-model="pi" aria-describedby="model-note">
+    <option value="" disabled>Choose a model</option>
+    {% if connections %}
+    {% for prefix, group, source, names in [('codex', 'Subscription · ChatGPT', 'Subscription', connections.codex_models), ('api', 'API · OpenAI', 'API', connections.api_models), ('compatible', 'Compatible endpoint', 'Compatible API', connections.compatible_models)] if names %}
+    <optgroup label="{{ group }}">
+      {% for name in names %}<option value="{{ prefix }}:{{ name }}">{{ name }} · {{ source }}</option>{% endfor %}
+    </optgroup>
+    {% endfor %}
+    {% endif %}
+  </select></label>
+</div>
+<div class="claude">
+  <div class="connections">
+    {% if connections %}
+    <div class="row">
+      {{ status('Subscription', 'Claude', connections.claude) }}
+      {% if connections.claude %}{{ connect('remove-claude', 'Sign out') }}{% else %}<button type="button" class="btn" aria-controls="claude-settings" aria-expanded="false">Sign in</button>{% endif %}
+    </div>
+    {% if not connections.claude %}
+    <form id="claude-settings" class="col" method="post" action="/pending" hidden>
+      {{ action('chat.connect', 'claude') }}
+      <label>Claude subscription token<input type="password" name="secret" required maxlength="1024" autocomplete="off"></label>
+      <button class="btn" type="submit">Connect Claude…</button>
+    </form>
+    {% endif %}
+    {% endif %}
+    {% if claude.failure %}
+    <p class="small muted">Claude Code could not be read: {{ claude.failure }}</p>
+    {% else %}
+    <form class="row" hx-post="/chat/claude-code/install" hx-target="next .cc-out" hx-swap="innerHTML">
+      <div><b>Claude Code</b><div class="row small ink2"><span class="dot{{ ' ok' if claude.installed else '' }}"></span>{{ claude.problem or (claude.installed ~ ' installed' if claude.installed else 'Not installed') }}</div></div>
+      <div class="row">
+        <input type="hidden" name="form_token" value="{{ form_token }}">
+        <input type="hidden" name="place" value="settings">
+        <input type="text" id="setting-claude-code" aria-label="Version to install" name="version" list="claude-code-channels" required maxlength="20" pattern="stable|latest|[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}" value="latest" autocomplete="off" spellcheck="false">
+        <datalist id="claude-code-channels"><option value="latest"></option><option value="stable"></option><option value="{{ claude.tested }}">Tested</option></datalist>
+        <button type="submit" class="btn">Install</button>
+      </div>
+    </form>
+    {% if claude.differs %}<p class="small muted">Tested with {{ claude.tested }}. Other versions may send unsupported models or headers.</p>{% endif %}
+    {% endif %}
+  </div>
+  <div class="cc-out">{% if install %}{% include "_claude_code_install.html" %}{% endif %}</div>
+  <label class="field">Model<select data-model="claude" aria-describedby="model-note">
+    <option value="" disabled>Choose a model</option>
+    {% if connections %}{% for name in connections.claude_models %}<option value="{{ name }}">{{ name | capitalize }} · Subscription</option>{% endfor %}{% endif %}
+  </select></label>
+</div>
+<p class="small muted" id="model-note">Your choice also becomes the default for new chats with this agent.</p>
+<h4>Shared by both agents</h4>
+<div class="field">Starting prompt<button type="button" class="btn" hx-get="/settings/prompt" hx-target="#prompt-box" hx-swap="innerHTML" popovertarget="agent-settings" popovertargetaction="hide">Edit prompt…</button></div>
+{% if titles.failure %}
 <p class="small muted">Generated chat titles could not be read: {{ titles.failure }}</p>
-{%- else %}
-<form class="col" method="post" action="/pending">
-  <input type="hidden" name="form_token" value="{{ form_token }}">
-  <input type="hidden" name="action" value="chat.auto_title">
-  {%- if titles.problem %}
-  <p class="small">Generated chat titles: {{ titles.problem }}</p>
-  {%- else %}
-  <p class="small">Generated chat titles: {{ "on" if titles.on else "off" }}{% if titles.default %} (the default){% endif %}.</p>
-  {%- endif %}
-  <label for="setting-auto-title">Generated chat titles</label>
-  <span class="row"><select class="grow" id="setting-auto-title" name="value" required>
-    <option value="on"{% if titles.on is true %} selected{% endif %}>on</option>
-    <option value="off"{% if titles.on is false %} selected{% endif %}>off</option>
-  </select><button type="submit" class="btn">Save…</button></span>
+{% else %}
+<form method="post" action="/pending">
+  {{ action('chat.auto_title') }}
+  {% if titles.problem %}<p class="small">Generated chat titles: {{ titles.problem }}</p>{% endif %}
+  <input type="hidden" name="value" value="{{ 'off' if titles.on else 'on' }}">
+  <label class="field" title="Generated chat titles: {{ 'on' if titles.on else 'off' }}{% if titles.default %} (the default){% endif %}. A change applies at the chat's next start.">Generated chat titles<input type="checkbox" id="setting-auto-title" role="switch"{% if titles.on %} checked{% endif %}></label>
 </form>
-{%- endif %}
-<p class="small muted">A new chat gets a short title made from its first question by the chat's model; a title you set is never replaced, and its cost counts in the chat's Cost. A change applies at the chat's next start.</p>
-{%- if claude.failure %}
-<p class="small muted">Claude Code could not be read: {{ claude.failure }}</p>
-{%- else %}
-<form class="col" hx-post="/chat/claude-code/install" hx-target="next .cc-out" hx-swap="innerHTML">
-  <input type="hidden" name="form_token" value="{{ form_token }}">
-  <input type="hidden" name="place" value="settings">
-  {%- if claude.problem %}
-  <p class="small">Claude Code installed: {{ claude.problem }}</p>
-  {%- else %}
-  <p class="small">Claude Code installed: {{ claude.installed if claude.installed else "not installed" }}; tested with {{ claude.tested }}.</p>
-  {%- endif %}
-  {%- if claude.differs %}
-  <p class="small">The installed version is not the tested one: the gateway's lists of model ids and headers were measured with {{ claude.tested }}, so another version may send a model id the gateway refuses or a header it drops.</p>
-  {%- endif %}
-  <label for="setting-claude-code">Install Claude Code (latest, stable or an exact version such as {{ claude.tested }})</label>
-  <span class="row"><input class="grow" type="text" id="setting-claude-code" name="version" list="claude-code-channels" required maxlength="20" pattern="stable|latest|[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}" value="latest" autocomplete="off" spellcheck="false"><button type="submit" class="btn">Install</button></span>
-  <datalist id="claude-code-channels"><option value="latest"></option><option value="stable"></option><option value="{{ claude.tested }}"></option></datalist>
+{% endif %}
+{% if limit.failure %}
+<p class="small muted">The read-only query limit for chats could not be read: {{ limit.failure }}</p>
+{% else %}
+<form class="field" method="post" action="/pending">
+  {{ action('chat.query_limit') }}
+  <label for="setting-query-limit" title="{% if not limit.problem %}Now: {{ limit.seconds }} s{% if limit.default %} (the default){% endif %}. {% endif %}PostgreSQL ignores it (its MCP server keeps its own limit).">Read-only query limit</label>
+  <span class="row"><input type="number" id="setting-query-limit" name="seconds" min="1" max="{{ limit.max_seconds }}" step="1" required{% if limit.seconds is not none %} value="{{ limit.seconds }}"{% endif %}> seconds <button type="submit" class="btn">Save…</button></span>
 </form>
-<div class="cc-out">{% if install %}{% include "_claude_code_install.html" %}{% endif %}</div>
-{%- endif %}
-<p class="small muted">The chat's Claude Code back end needs an installed version: one click downloads it on this machine (a few hundred MB), checks it against the release manifest, and the chat uses it from its next turn on.</p>
-<button type="button" class="btn" hx-get="/settings/prompt" hx-target="#prompt-box" hx-swap="innerHTML">Edit starting prompt…</button>
+{% if limit.problem %}<p class="small muted">Now: {{ limit.problem }}</p>{% endif %}
+{% endif %}

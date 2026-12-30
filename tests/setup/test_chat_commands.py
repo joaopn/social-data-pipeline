@@ -184,7 +184,7 @@ def test_setup_gives_every_folder_and_file_its_mode_whatever_the_umask(root, doc
         os.umask(old)
     chat = root / CHAT
     modes = {str(path.relative_to(root)): stat.S_IMODE(path.lstat().st_mode) for path in [root / ".sdp", chat, *chat.rglob("*")]}
-    assert modes == {".sdp": 0o700, ".sdp/chat": 0o700, ".sdp/chat/config.json": 0o600, ".sdp/chat/credential": 0o700, ".sdp/chat/credential/model.token": 0o600, ".sdp/chat/work": 0o700, ".sdp/chat/socket": 0o700, ".sdp/chat/prompt": 0o700}
+    assert modes == {".sdp": 0o700, ".sdp/chat": 0o700, ".sdp/chat/config.json": 0o600, ".sdp/chat/credential": 0o700, ".sdp/chat/credential/model.token": 0o600, ".sdp/chat/work": 0o700, ".sdp/chat/socket": 0o700, ".sdp/chat/prompt": 0o700, ".sdp/chat/prompt/agents.json": 0o600, ".sdp/chat/credential/agents": 0o700, ".sdp/chat/credential/agents/claude.json": 0o600}
 
 
 def test_setup_makes_an_existing_folder_private(root, docker):
@@ -219,7 +219,7 @@ def test_setup_saves_the_answers_and_prints_the_summary(root, docker, capsys):
     for text in ("openai-compatible", "https://openrouter.ai/api/v1", "vendor/model-1.5", "25 GiB", "Set up. Start the chat with `python sdp.py chat start`.", host.CHAT_WINDOW):
         assert text in out
     assert set_up(root, ["claude-code", False, "10"])[0] == 0
-    assert json.loads((root / CHAT / "config.json").read_text()) == {"backend": "claude-code", "work_cap_gib": 10}
+    assert json.loads((root / CHAT / "config.json").read_text()) == {"backend": "claude-code", "work_cap_gib": 10, "legacy_model": "vendor/model-1.5"}
     out = capsys.readouterr().out
     assert "claude setup-token" in out and "YOUR Claude subscription, under the vendor's terms for it" in out
 
@@ -244,7 +244,7 @@ def test_a_second_setup_keeps_or_replaces_the_credential(root, docker, capsys, r
     assert ("Credential: saved" if replace else "Credential: kept") in capsys.readouterr().out
 
 
-FOLDERS = [".sdp", ".sdp/chat", ".sdp/chat/credential", ".sdp/chat/work", ".sdp/chat/socket", ".sdp/chat/prompt"]
+FOLDERS = [".sdp", ".sdp/chat", ".sdp/chat/credential", ".sdp/chat/credential/agents", ".sdp/chat/work", ".sdp/chat/socket", ".sdp/chat/prompt"]
 
 
 @pytest.mark.parametrize("folder", FOLDERS)
@@ -495,6 +495,7 @@ def test_changing_the_back_end_needs_a_new_secret(root, docker, capsys, first, s
     capsys.readouterr()
     code, asked = set_up(root, list(second), secret=OTHER)
     assert code == 0 and "chat_replace_credential" not in asked and "chat_secret" in asked
+    assert host._settings_or_refuse(root)["legacy_model"] == (OPENAI[2] if first == OPENAI else "")
     assert (root / CHAT / "credential" / "model.token").read_text() == OTHER
     assert "a new secret is needed" in capsys.readouterr().out
 
@@ -548,7 +549,7 @@ def test_setup_sweeps_a_leftover_temporary_token(root, docker):
     leftover = root / CHAT / "credential" / "model.token.0a1b2c3d.tmp"
     leftover.write_text("made-up-leftover\n")
     assert set_up(root, ["claude-code", False, ""])[0] == 0
-    assert sorted(os.listdir(root / CHAT / "credential")) == ["model.token"]
+    assert sorted(os.listdir(root / CHAT / "credential")) == ["agents", "model.token"]
 
 
 @pytest.mark.parametrize("failure", ["build", "folder"])
@@ -672,3 +673,51 @@ def test_the_sweep_leaves_anything_but_a_regular_file(root, docker):
     odd.mkdir()
     assert set_up(root, ["claude-code", False, ""])[0] == 0
     assert odd.is_dir()
+
+
+def test_pi_setup_and_login_keep_the_verifier_and_credentials_out_of_settings(root, docker, monkeypatch, capsys):
+    """Bug class: a ChatGPT-only setup needing a different provider's key, a login publishing its verifier, or an old callback still working after sign-out."""
+    from urllib.parse import parse_qs, urlsplit
+
+    from social_data_pipeline.gateway import codex
+
+    monkeypatch.setattr(sdp, "ROOT", root)
+    code, asked = set_up(root, ["pi", "10"])
+    assert code == 0 and "chat_secret" not in asked
+    assert host._settings_or_refuse(root)["backend"] == "pi"
+    catalog = root / CHAT / "prompt" / "agents.json"
+    assert json.loads(catalog.read_text()) == {"models": [], "default": None}
+    monkeypatch.setattr(codex, "_exchange", lambda **kwargs: {"access": MARKER, "refresh": OTHER})
+    assert sdp.do_chat_connect(operation="login") == 0
+    status = sdp.get_chat_settings()["connections"]
+    state, = parse_qs(urlsplit(status["login_url"]).query)["state"]
+    assert not status["codex"] and "verifier" not in json.dumps(status)
+    callback = f"http://localhost:1455/auth/callback?state={state}&code={MARKER}"
+    assert sdp.do_chat_connect(operation="finish", secret=callback) == 0
+    status = sdp.get_chat_settings()["connections"]
+    assert status["codex"] and status["login_url"] is None and "codex:gpt-6.3-astra" in status["models"]
+    visible = json.dumps(status) + catalog.read_text() + capsys.readouterr().out
+    assert MARKER not in visible and OTHER not in visible
+    assert sdp.do_chat_connect(operation="remove-codex") == 0
+    with pytest.raises(sdp.ActionError):
+        sdp.do_chat_connect(operation="finish", secret=callback)
+    assert sdp.get_chat_settings()["connections"]["models"] == []
+
+
+def test_setup_keeps_connections_separate_and_does_not_restore_a_removed_token(root, docker, monkeypatch):
+    """Bug class: native API setup replacing the compatible route, or a removed Claude connection reappearing on restart from the legacy token."""
+    monkeypatch.setattr(sdp, "ROOT", root)
+    model = "m," + "x" * 198
+    assert set_up(root, ["openai-compatible", OPENAI[1], model, "10"])[0] == 0
+    assert set_up(root, ["claude-code", "10"], secret=OTHER)[0] == 0
+    assert sdp.do_chat_connect(operation="api", secret=OTHER, models="gpt-4o gpt-6.3-astra") == 0
+    with pytest.raises(sdp.ActionError):
+        sdp.do_chat_connect(operation="api", secret=MARKER, models="unknown")
+    assert sdp.do_chat_connect(operation="remove-claude") == 0
+    settings = host._settings_or_refuse(root)
+    assert settings["compatible"] == {"upstream": OPENAI[1], "model": model}
+    assert sdp.get_chat_settings()["connections"] == {"api": True, "claude": False, "codex": False, "models": ["api:gpt-4o", "api:gpt-6.3-astra", "compatible:" + model], "login_url": None}
+    assert not (root / CHAT / "credential" / "model.token").exists()
+    assert sdp.do_chat_connect(operation="remove-api") == 0
+    assert sdp.do_chat_connect(operation="claude", secret=OTHER) == 0
+    assert sdp.get_chat_settings()["connections"]["models"] == ["opus", "sonnet", "haiku", "compatible:" + model]

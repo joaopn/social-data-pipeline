@@ -16,29 +16,14 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check_chat_runner import ALPINE, REPO_ROOT, TOKEN, Check, check, wait, within
+from check_chat_runner import ALPINE, GATEWAY, MODEL_PORT, REPO_ROOT, TOKEN, Check, check, wait, within
 
 from social_data_pipeline import chat_host as host
 from social_data_pipeline.control.client import Client
 
 MODEL = "standin/model-for-the-check:free"
-MODEL_PORT, MCP_PORT = 9090, 3000
+MCP_PORT = 3000
 MARKER = "MARKER-5c2e"
-GATEWAY = f"""import dataclasses, signal, threading
-from social_data_pipeline.gateway.server import Gateway
-from social_data_pipeline.gateway.table import MODEL_OPENAI, Upstream, load, read_credential
-table = load("/run/sdp-gateway/config.json")
-local = Upstream("http", "127.0.0.1", {MODEL_PORT}, "/api/v1")
-table = dataclasses.replace(table, listeners=tuple(dataclasses.replace(lst, upstream=local) if lst.kind == MODEL_OPENAI else lst for lst in table.listeners))
-gateway = Gateway(table, read_credential(table.credential_file), test_upstream=Upstream("http", "127.0.0.1", {MODEL_PORT}))
-gateway.start()
-for lst, port in zip(table.listeners, gateway.ports):
-    print(f"gateway: {{lst.kind}} listening on port {{port}}", flush=True)
-stop = threading.Event()
-signal.signal(signal.SIGTERM, lambda *_: stop.set())
-stop.wait()
-gateway.stop()
-"""
 STANDIN = r'''
 import json, sys, threading
 sys.path.insert(0, "/code")
@@ -62,10 +47,19 @@ def answer(doc):
     if "HOLD-TURN" in users[-1]:
         return 200, reply(calls=[tool_call("run_shell", {"command": "sleep 600 & sleep 600; wait"})])
     return 200, reply("plain answer")
+class StreamingModel(standins.Model):
+    def send(self, status, data):
+        chunk = json.loads(data)
+        chunk["object"] = "chat.completion.chunk"
+        choice = chunk["choices"][0]
+        choice["delta"] = choice.pop("message")
+        for i, call in enumerate(choice["delta"].get("tool_calls", [])):
+            call["index"] = i
+        super().send(status, f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n".encode(), "text/event-stream")
 class Mcp(standins.Mcp):
     def note(self, rpc=None):
         record({"mcp": rpc, "method": self.command, "path": self.path, "headers": sorted(k.lower() for k in self.headers)})
-model = standins.serve(standins.Model, int(sys.argv[1]), answer=answer)
+model = standins.serve(StreamingModel, int(sys.argv[1]), answer=answer)
 standins.serve(Mcp, int(sys.argv[2]), tools=standins.ping_tools("mongo"), call=standins.ping_call("mongo"))
 print("stand-in ready", flush=True)
 threading.Event().wait()
@@ -79,19 +73,21 @@ def start(c):
         check(result.returncode == 0, f"built {arguments[arguments.index('-t') + 1]}" + ("" if result.returncode == 0 else ": " + result.stderr.strip()[-1500:]))
     address = host._make_networks(str(c.root), c.networks)
     databases = [db for db in host.DATABASES if db.name in ("postgres", "mongo")]
-    config = host.gateway_config(address, {"backend": host.OPENAI_COMPATIBLE, "upstream": "https://openrouter.ai/api/v1", "model": MODEL}, databases)
-    for listener in config["listeners"][1:]:
+    settings = {"backend": host.OPENAI_COMPATIBLE, "upstream": "https://openrouter.ai/api/v1", "model": MODEL}
+    c.configure(settings)
+    config = host.gateway_config(address, settings, databases)
+    for listener in config["listeners"][-len(databases):]:
         listener["upstream"] = f"http://127.0.0.1:{MCP_PORT}"
     host._write_gateway_config(str(c.root), config)
     c.step(*host.gateway_arguments(str(c.root), os.getuid(), os.getgid(), address)[1:], "python", "-c", GATEWAY)
     c.step("start", c.gateway)
     deadline = time.monotonic() + 30
-    while c.docker("logs", c.gateway).stdout.count(" listening on port ") < 3:
+    while c.docker("logs", c.gateway).stdout.count(" listening on port ") < len(config["listeners"]):
         within(deadline, "the gateway listens")
         time.sleep(0.2)
     c.step("run", "-d", "--name", c.standin, "--network", f"container:{c.gateway}", "--user", f"{os.getuid()}:{os.getgid()}", "--mount", f"type=bind,source={c.root / 'standin'},target=/standin",
            "--mount", f"type=bind,source={REPO_ROOT / 'tests' / 'chat'},target=/code,readonly", ALPINE, "python", "-c", STANDIN, str(MODEL_PORT), str(MCP_PORT))
-    c.step(*host.sandbox_arguments(str(c.root), os.getuid(), os.getgid(), address, host.OPENAI_COMPATIBLE, [db.name for db in databases], 10, MODEL)[1:])
+    c.step(*host.sandbox_arguments(str(c.root), os.getuid(), os.getgid(), address, host.OPENAI_COMPATIBLE, [db.name for db in databases], 10, MODEL, auto_title=False)[1:])
     c.step("start", c.sandbox)
     deadline = time.monotonic() + 30
     while not c.socket.exists():
@@ -104,7 +100,7 @@ def start(c):
 def check_turns(c, client):
     print("1. hello, a new chat, a turn that writes a plot")
     hello = client.request({"op": "hello"})
-    check(hello == {"version": 1, "backend": "openai-compatible", "databases": ["postgres", "mongo"], "queue": False}, f"hello: {hello}")
+    check(hello == {"version": 1, "backend": "agents", "databases": ["postgres", "mongo"], "queue": False, "models": ["compatible:" + MODEL], "model_default": "compatible:" + MODEL}, f"hello: {hello}")
     chat = client.request({"op": "chat.new"})["chat"]
     client.request({"op": "chat.send", "chat": chat, "text": "PLOT-TURN draw the counts"})
     events = wait(client, chat)

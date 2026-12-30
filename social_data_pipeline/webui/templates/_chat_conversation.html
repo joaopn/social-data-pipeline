@@ -28,10 +28,13 @@
   <div class="composer">
     <form class="send box" id="chat-send" method="post" action="/chat/{{ chat_id }}/send">
       <input type="hidden" name="form_token" value="{{ form_token }}">
+      {% if draft_choice or (hello and hello.choosable) %}<input type="hidden" name="model" value="{{ chat_model or '' }}">{% endif %}
       <textarea name="text" rows="2" maxlength="{{ text_max }}" required aria-label="Your question" placeholder="{{ 'Ask, or change the document…' if document else 'Ask about the data, or ask for a plot…' }} (Enter to send, Shift+Enter for a new line)">
 {{ draft }}</textarea>
       <div class="row">{% include "_chat_model.html" %}<button type="submit" class="btn primary sm">Send</button></div>
     </form>
     {% include "_chat_controls.html" %}
   </div>
+  {%- else %}
+  {% include "_chat_model.html" %}
   {%- endif %}

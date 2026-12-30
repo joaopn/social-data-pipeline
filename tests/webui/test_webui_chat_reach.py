@@ -1,4 +1,4 @@
-"""The Chat window's data in reach (`GET /chat/reach`, `webui.reach`) and the model of a chat (the answer box's picker, the new-chat form's default, `hello`'s allow-list), through the whole application with the stand-in broker and the scripted stand-in of the runner (`webui_helpers.ScriptedRunner`).
+"""The Chat window's data in reach (`GET /chat/reach`, `webui.reach`) and the model of a chat (the agent settings picker, the new-chat form's default, `hello`'s allow-list), through the whole application with the stand-in broker and the scripted stand-in of the runner (`webui_helpers.ScriptedRunner`).
 
 The contracts pinned here, each test naming the bug class it catches: a database is listed with sources only when the chat attaches it, it runs and its read-only MCP server runs, each condition alone excludes it with its line; a source only under a database that holds data loaded from it; every failure confined to the block; the broker asked before anything else; the picker's model sent to the runner exactly; `hello`'s new fields checked with bounds.
 """
@@ -333,9 +333,21 @@ def test_the_picker_shows_the_allow_list_with_the_chats_model_chosen(client, scr
     scripted.answers["hello"] = HELLO
     scripted.chats = [{**scripted.chats[0], "model": "haiku"}]
     page = client.get(f"/chat/{CHAT_ID}").text
-    picker = re.search(r'<select class="mdl" id="chat-model" name="model"[^>]*>(.*?)</select>', page.split('id="chat-send"')[1].split("</form>")[0], re.DOTALL)
-    assert picker
-    assert re.findall(r'<option value="([^"]*)"( selected)?>', picker.group(1)) == [("", ""), ("opus", ""), ("sonnet", ""), ("haiku", " selected")]
+    assert 'data-models="opus sonnet haiku"' in page
+    box = page.split('id="chat-send"')[1].split("</form>")[0]
+    assert 'name="model" value="haiku"' in box and '<select' not in box
+
+
+def test_agents_preserve_the_saved_choice_even_when_disconnected(client, scripted):
+    model = "compatible:" + "a," * 100
+    scripted.answers["hello"] = {**HELLO, "backend": "agents", "models": [model], "model_default": model}
+    scripted.chats[0]["model"] = "codex:gpt-5"
+    page = client.get(f"/chat/{CHAT_ID}").text
+    assert f'data-default="{model}"' in page
+    assert 'name="model" value="codex:gpt-5"' in page.split('id="chat-send"')[1].split("</form>")[0]
+    scripted.answers["hello"].update(models=[], model_default=None)
+    empty = client.get("/chat").text
+    assert 'aria-label="Configure agent"' in empty and 'hx-get="/settings/deployment"' in empty
 
 
 @pytest.mark.parametrize("fields, expected", [({"model": "opus"}, {"model": "opus"}), ({"model": ""}, {"model": None}), ({}, {})])
@@ -346,7 +358,7 @@ def test_the_picker_posts_the_model_and_the_runner_receives_exactly_it(client, s
     assert sent(scripted, "chat.send") == [{"op": "chat.send", "chat": CHAT_ID, "text": "a question", **expected}]
 
 
-@pytest.mark.parametrize("value", ["a b", "x" * 201, "é", "opus\n"])
+@pytest.mark.parametrize("value", ["a b", "x" * 212, "é", "opus\n"])
 def test_a_model_field_outside_the_rule_is_refused_and_nothing_is_sent(client, scripted, token, value):
     assert post(client, f"/chat/{CHAT_ID}/send", token, text="q", model=value).status_code == 400
     assert post(client, "/chat/new", token, model=value).status_code == 400
@@ -354,8 +366,11 @@ def test_a_model_field_outside_the_rule_is_refused_and_nothing_is_sent(client, s
 
 
 def test_a_refused_model_says_so(client, scripted, token):
+    scripted.answers["hello"] = {**HELLO, "backend": "agents", "models": ["api:gpt-5"], "model_default": "api:gpt-5"}
+    scripted.chats[0]["model"] = "api:gpt-5"
     scripted.answers["chat.send"] = refuse("model_not_allowed")
-    answer = post(client, f"/chat/{CHAT_ID}/send", token, text="q", model="opus")
+    answer = post(client, f"/chat/{CHAT_ID}/send", token, text="q", model="codex:gpt-5")
+    assert 'name="model" value="codex:gpt-5"' in answer.text.split('id="chat-send"')[1].split("</form>")[0]
     assert answer.status_code == 409 and words.CHAT_CODE_SENTENCES["model_not_allowed"] in html.unescape(answer.text)
 
 
@@ -370,7 +385,7 @@ def test_a_new_chat_sends_the_default_model_of_its_form(client, scripted, token,
 def test_the_new_chat_form_carries_the_offered_models_for_app_js(client, scripted):
     scripted.answers["hello"] = HELLO
     page = client.get("/chat").text
-    assert page.count('<input type="hidden" class="default-model" name="model" value="" data-models="opus sonnet haiku">') == 2
+    assert page.count('<input type="hidden" class="default-model" name="model" value="">') == 2 and 'data-models="opus sonnet haiku"' in page
     scripted.answers["hello"] = {**HELLO, "models": ["vendor/m-1"], "model_default": "vendor/m-1"}
     assert "default-model" not in client.get("/chat").text
 
@@ -379,7 +394,7 @@ def test_an_openai_compatible_back_end_shows_its_one_model_not_choosable(client,
     scripted.answers["hello"] = {**HELLO, "backend": "openai-compatible", "models": ["vendor/m-1"], "model_default": "vendor/m-1"}
     page = client.get(f"/chat/{CHAT_ID}").text
     box = page.split('id="chat-send"')[1].split("</form>")[0]
-    assert 'id="chat-model"' not in page and 'name="model"' not in page and re.search(r'<span class="mdl"[^>]*>vendor/m-1</span>', box) and page.count("vendor/m-1") == 1
+    assert 'id="chat-model"' not in page and 'name="model"' not in page and "vendor/m-1" not in box and "<dt>Model</dt><dd>vendor/m-1</dd>" in page
 
 
 HOSTILE_HELLOS = [
@@ -387,7 +402,7 @@ HOSTILE_HELLOS = [
     {**HELLO, "models": ["opus"] * 2},
     {**HELLO, "models": [f"m{index}" for index in range(assistant.MODELS_MAX + 1)]},
     {**HELLO, "models": ["a b"]},
-    {**HELLO, "models": ["x" * 201]},
+    {**HELLO, "models": ["x" * 212]},
     {**HELLO, "models": ["é"]},
     {**HELLO, "models": [5]},
     {**HELLO, "model_default": "gpt"},
@@ -405,10 +420,10 @@ def test_a_hello_with_hostile_model_fields_is_not_understood(client, scripted, h
     with pytest.raises(assistant.NotUnderstood):
         assistant.Assistant(scripted.path).hello()
     page = client.get(f"/chat/{CHAT_ID}").text
-    assert NOT_UNDERSTOOD in html.unescape(page) and MARK not in page and 'id="chat-model"' not in page
+    assert NOT_UNDERSTOOD in html.unescape(page) and MARK not in page and 'data-models=""' in page
 
 
-@pytest.mark.parametrize("model", [5, "a b", "x" * 201, ["opus"]])
+@pytest.mark.parametrize("model", [5, "a b", "x" * 212, ["opus"]])
 def test_a_chat_list_with_a_hostile_model_is_not_understood(scripted, model):
     scripted.chats = [{**scripted.chats[0], "model": model}]
     with pytest.raises(assistant.NotUnderstood):

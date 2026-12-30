@@ -63,7 +63,8 @@ def test_the_part_shows_the_switch_in_its_form(client, broker, reply, line, sele
     assert line in text
     assert 'name="action" value="chat.auto_title"' in text and 'name="action" value="chat.query_limit"' in text
     other = "off" if selected == "on" else "on"
-    assert f'<option value="{selected}" selected>' in text and f'<option value="{other}">' in text
+    assert f'name="value" value="{other}"' in text
+    assert ('role="switch" checked' in text) == (selected == "on")
     assert "A change applies at the chat's next start." in text
     # No password field: the switch is a `write` action.
     assert 'type="password"' not in text

@@ -69,6 +69,7 @@ Usage:
     sdp.py chat stop                         Stop and remove the chat's containers and networks, and detach the databases
     sdp.py chat rebuild                      Rebuild the chat's images from the saved settings and restart it (no questions)
     sdp.py chat status                       Say whether the chat runs, which databases it can read now and the size of its work folder
+    sdp.py chat connect <operation> [--models IDS]  Change one connection (credential or callback asked without echo)
     sdp.py chat settings                     Show the chat's settings for the whole deployment (the read-only query limit)
     sdp.py chat query-limit [<seconds>]      Show or set the read-only query limit of the chat's MongoDB and StarRocks MCP servers
     sdp.py chat auto-title [on|off]          Show or set whether a new chat gets a short title made by the chat's model (on by default)
@@ -7968,6 +7969,27 @@ def cmd_chat_status(args):
     return _chat_host().cmd_status(ROOT)
 
 
+def cmd_chat_connect(args):
+    prompts = {"finish": "ChatGPT callback URL", "api": "OpenAI API key", "claude": "Claude Code token"}
+    secret = getpass(f"  {prompts[args.operation]} (not shown as you type): ") if args.operation in prompts else None
+    try:
+        return do_chat_connect(operation=args.operation, secret=secret, models=args.models)
+    except ActionError as error:
+        print(f"  Error: {error.message}.")
+        return error.exit_code
+
+
+def do_chat_connect(*, operation, secret=None, models=None):
+    """Change one chat connection. The public sign-in link is available only through the settings read."""
+    host = _chat_host()
+    try:
+        host.connect(str(ROOT), operation, secret, models)
+    except host.Refused as error:
+        raise ActionError(error.message) from None
+    print("  Continue ChatGPT sign-in in Agent settings." if operation == "login" else "  Chat connection updated.")
+    return 0
+
+
 def cmd_chat_settings(args):
     """Show the chat's settings for the whole deployment that the web UI can change: the read-only query limit."""
     data = get_chat_settings()
@@ -7976,9 +7998,9 @@ def cmd_chat_settings(args):
 
 
 def get_chat_settings():
-    """The chat's settings for the whole deployment: `query_limit`, the query time limit of the chat's MongoDB and StarRocks MCP servers (`chat_host.query_setting`: `seconds`, `default`, `default_seconds`, `max_seconds`, `problem`), `auto_title`, the switch of generated chat titles (`chat_host.auto_title_setting`: `on`, `default`, `problem`), `prompt`, the starting prompt of new chats (`chat_host.prompt_setting`: `saved`, `builtin`, `facts`, `max_bytes`, `problem`), and `claude_code`, the installed and the tested Claude Code version (`chat_host.claude_code_setting`: `installed`, `tested`, `problem`); `chat settings` prints only the first (`chat auto-title`, `chat prompt` and `chat claude-code` print the others). Only those two values of .env, the saved prompt's file and the installed Claude Code's pointer are read, nothing over the network. Prints nothing; never raises."""
+    """The chat's settings for the whole deployment: `query_limit`, the query time limit of the chat's MongoDB and StarRocks MCP servers (`chat_host.query_setting`: `seconds`, `default`, `default_seconds`, `max_seconds`, `problem`), `auto_title`, the switch of generated chat titles (`chat_host.auto_title_setting`: `on`, `default`, `problem`), `prompt`, the starting prompt of new chats (`chat_host.prompt_setting`: `saved`, `builtin`, `facts`, `max_bytes`, `problem`), and `claude_code`, the installed and the tested Claude Code version (`chat_host.claude_code_setting`: `installed`, `tested`, `problem`); `chat settings` prints only the first (`chat auto-title`, `chat prompt` and `chat claude-code` print the others). The connection status includes available models and a pending authorization link, not credentials. Nothing is read over the network. Prints nothing; never raises."""
     host = _chat_host()
-    return {"query_limit": host.query_setting(str(ROOT)), "auto_title": host.auto_title_setting(str(ROOT)), "prompt": host.prompt_setting(str(ROOT)), "claude_code": host.claude_code_setting(str(ROOT))}
+    return {"query_limit": host.query_setting(str(ROOT)), "auto_title": host.auto_title_setting(str(ROOT)), "prompt": host.prompt_setting(str(ROOT)), "claude_code": host.claude_code_setting(str(ROOT)), "connections": host.connection_setting(str(ROOT))}
 
 
 def print_chat_settings(data):
@@ -8781,6 +8803,11 @@ def build_parser():
 
     chat_status_p = chat_sub.add_parser("status", help="Say whether the chat runs, which databases it can read now and the size of its work folder (exit code 0 when it runs, 1 when not)")
     chat_status_p.set_defaults(func=cmd_chat_status)
+
+    chat_connect_p = chat_sub.add_parser("connect", help="Change a chat connection; credentials are asked without echo")
+    chat_connect_p.add_argument("operation", choices=("login", "finish", "api", "claude", "remove-codex", "remove-api", "remove-claude"))
+    chat_connect_p.add_argument("--models", help="Space-separated OpenAI model IDs for api")
+    chat_connect_p.set_defaults(func=cmd_chat_connect)
 
     chat_settings_p = chat_sub.add_parser("settings", help="Show the chat's settings for the whole deployment: the read-only query limit of its MongoDB and StarRocks MCP servers")
     chat_settings_p.set_defaults(func=cmd_chat_settings)

@@ -34,9 +34,9 @@ DOCUMENT_BYTES = 64 * 1024
 QUESTIONS_MAX = 100
 VERSIONS_MAX = 20
 CHANGE_NAMES_MAX = 50
-# A model's name as the runner gives it (`hello`'s `models` and `model_default`, a chat's `model`): visible ASCII, at most 200 characters (the rule of `chat_host.parse_model`); at most MODELS_MAX of them.
-MODEL = re.compile(r"[\x21-\x7e]{1,200}")
-MODELS_MAX = 8
+# A model's name as the runner gives it (`hello`'s `models` and `model_default`, a chat's `model`): visible ASCII, at most 211 characters (a 200-character id plus `compatible:`); at most MODELS_MAX of them.
+MODEL = re.compile(r"[\x21-\x7e]{1,211}")
+MODELS_MAX = 64
 # `send` without `model`: the chat keeps the model it has.
 KEEP = object()
 # The most lines a chat's log holds (16 MiB, one line per 32 bytes), so the largest offset there is.

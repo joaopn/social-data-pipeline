@@ -438,7 +438,8 @@ def create_app(settings, *, broker, scheduler=None, assistant=None, clock=time.m
             model = pages_data.query_limit_model(kind, value)
             titles = pages_data.auto_title_model(kind, value)
             claude = pages_data.claude_code_model(kind, value)
-        return render("_settings_deployment.html", limit=model, titles=titles, claude=claude, install=claude_install.install_model(session.claude_install, "settings"), form_token=session.form_token)
+        connections = None if answer is BUSY_GATE else pages_data.connections_model(*answer)
+        return render("_settings_deployment.html", connections=connections, limit=model, titles=titles, claude=claude, install=claude_install.install_model(session.claude_install, "settings"), form_token=session.form_token)
 
     def prompt_model(kind, value):
         """The starting prompt's box (`_settings_prompt.html`) from an answer of `chat.settings`: `instructions` and `queue` (the saved part, else the built-in one), `problem` (why the saved prompt cannot be shown, cleaned; the built-in texts are shown then) and `failure` (the sentence of a failed read or of an answer of another shape: no form)."""

@@ -6,7 +6,7 @@ As in `overview`, each block is made on its own from one answer: a failed read, 
 import json
 import re
 
-from social_data_pipeline.webui import actions, words
+from social_data_pipeline.webui import actions, assistant, words
 from social_data_pipeline.webui.cleaning import clean_log_text
 from social_data_pipeline.webui.overview import ALIVE_STATES, SHAPE_SENTENCE, STAGE_PROFILES, ShapeError, failure, link, text, unfinished_words
 
@@ -386,6 +386,27 @@ def build(answers, makers):
         blocks[key] = {"ok": False, "code": getattr(value, "code", None), **failure(value)}
     return blocks
 
+
+
+def connections_model(kind, value):
+    """Only the broker can report connections or supply a sign-in link. Older brokers omit this section."""
+    if kind != "ok":
+        return None
+    try:
+        data = _dict(_data(value))
+        state = _dict(data.get("connections"))
+        _need(all(isinstance(state.get(key), bool) for key in ("claude", "api", "codex")))
+        models = state.get("models")
+        _need(isinstance(models, list) and len(models) <= assistant.MODELS_MAX and all(assistant.is_model(name) for name in models))
+    except ShapeError:
+        return None
+    url = state.get("login_url")
+    return {
+        **{key: state[key] for key in ("claude", "api", "codex")},
+        "login_url": url if isinstance(url, str) and url.startswith("https://auth.openai.com/") else None,
+        "claude_models": [name for name in models if name in ("opus", "sonnet", "haiku")],
+        **{key + "_models": [name.split(":", 1)[1] for name in models if name.startswith(key + ":")] for key in ("codex", "api", "compatible")},
+    }
 
 
 def query_limit_model(kind, value):

@@ -53,7 +53,7 @@ TERMINAL_ONLY = MappingProxyType({
     ("webui", "rebuild"): "Rebuilds and restarts the web UI's container; a session would stop the page it is using.",
     ("webui", "status"): "Says whether the web UI's container runs, which only someone outside the web UI needs to ask.",
     ("webui", "unsetup"): "Removes the web UI itself, which a session of that web UI must not be able to do.",
-    ("chat", "setup"): "Asks for the model's secret at the terminal, without echo; a session must never be able to set or see it.",
+    ("chat", "setup"): "Chooses the initial back end, work folder cap and compatible endpoint, and builds the images; a session may only change individual connections.",
     ("chat", "start"): "Starts the chat's gateway, which holds the model's secret, and its sandbox; the web UI's Chat page is to work with a chat started at the terminal.",
     ("chat", "stop"): "Stops the chat's containers and detaches the databases from it, which only the operator at the terminal decides.",
     ("chat", "rebuild"): "Rebuilds and restarts the chat's gateway, which holds the model's secret, and its sandbox, which only the operator at the terminal decides.",
@@ -292,6 +292,13 @@ DB_SETUP_INPUTS = {
     "ro_password": Field(Secret()),
     "ro_password_confirm": Field(Secret()),
 }
+
+
+def _check_chat_connect(fields):
+    operation = fields["operation"]
+    for key, needed in (("secret", operation in ("api", "claude", "finish")), ("models", operation == "api")):
+        if needed != (key in fields):
+            raise FieldRefused(key, "is required for this operation" if needed else "is not accepted for this operation")
 
 
 def _check_chat_prompt(fields):
@@ -633,6 +640,15 @@ VERBS = _registry(
         # What it holds: the read-only query limit, generated chat titles and the starting prompt of new chats (`sdp.py` `get_chat_settings`).
         socket_enabled=True,
         action="get_chat_settings",
+    ),
+    Verb(
+        name="chat.connect", cls="step_up", cli=("chat", "connect"),
+        cli_inputs={"operation", "models"}, prompted_inputs={"secret"},
+        socket_inputs={"operation": Field(Enum(("login", "finish", "api", "claude", "remove-codex", "remove-api", "remove-claude")), required=True), "secret": Field(Secret()), "models": Field(Text(3400, multiline=False))},
+        socket_enabled=True,
+        check=_check_chat_connect,
+        note="Changes a single chat connection. The gateway holds the credentials; the sandbox sees the connected models only.",
+        action="do_chat_connect",
     ),
     Verb(
         name="chat.query_limit", cls="step_up", cli=("chat", "query-limit"),

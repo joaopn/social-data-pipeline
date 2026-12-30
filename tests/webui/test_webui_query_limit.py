@@ -91,3 +91,31 @@ def test_a_value_outside_the_bounds_is_refused_before_anything_is_kept(client, b
     response = choose(client, "chat.query_limit", token, seconds=value)
 
     assert response.status_code == 400 and broker.requests == []
+
+
+def test_connections_come_from_the_broker_and_only_link_to_openai(client, broker):
+    connections = {"claude": False, "codex": False, "api": True, "models": ["api:gpt-5", "compatible:a,b"], "login_url": "https://auth.openai.com/authorize?state=demo"}
+    broker.answers["chat.settings"] = {"data": {"connections": connections}}
+    page = client.get("/settings/deployment").text
+    assert 'href="https://auth.openai.com/authorize?state=demo"' in page and 'value="finish"' in page
+    assert 'value="remove-api"' in page and 'value="remove-claude"' not in page
+    assert 'value="compatible:a,b"' in page and 'value="api:gpt-5"' in page
+    connections["login_url"] = "https://auth.openai.com@other.invalid/"
+    assert "other.invalid" not in client.get("/settings/deployment").text
+
+
+def test_chat_connection_secrets_stay_off_the_confirm_page_and_require_step_up(client, broker, token):
+    broker.answers["chat.connect"] = dict(DONE)
+    login = pending_path(choose(client, "chat.connect", token, operation="login"))
+    outcome = confirm(client, login, token, PASSWORD)
+    assert 'href="/chat#agent-pi">Continue signing in to ChatGPT' in client.get(outcome.headers["location"]).text
+    fields = {"operation": "finish", "secret": "synthetic-return"}
+    path = pending_path(choose(client, "chat.connect", token, **fields))
+    page = client.get(path).text
+    assert fields["secret"] not in page and 'name="management_password"' in page
+    broker.requests.clear()
+    assert confirm(client, path, token).status_code == 400 and not broker.requests
+    assert confirm(client, path, token, PASSWORD).status_code == 303
+    assert broker.requests == [{"verb": "chat.connect", "fields": fields, "step_up": True}]
+    assert choose(client, "chat.connect", token, operation="api", secret="example").status_code == 400
+    assert choose(client, "chat.connect", token, operation="login", secret="example").status_code == 400

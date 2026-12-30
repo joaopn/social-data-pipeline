@@ -1,6 +1,6 @@
 """The host side of the Chat window: `sdp chat setup`, `start`, `stop`, `rebuild`, `status` and `unsetup` (the `cmd_*` functions; `sdp.py` only passes the deployment folder and the questions of unsetup).
 
-What it keeps, in `<root>/.sdp/chat/` (0700): `config.json` (0600: the back end, for an OpenAI-compatible one its address and model, the soft cap of the work folder in GiB), `credential/` (0700) with `model.token` (0600: the model's secret, asked without echo, never printed, logged, put on a command line or in an environment), `work/` (0700: one folder per chat, later), `socket/` (0700) and `claude-code/` (0700: the installed Claude Code, `install_claude_code`; the sandbox's image holds none). Every folder is opened relative to the one above it without following a link, must be a real folder of the operator and is given mode 0700 whatever the umask; files are written by the broker's file rules (`control.files`: a temporary file made exclusively with mode 0600, then renamed).
+What it keeps, in `<root>/.sdp/chat/` (0700): `config.json` (0600: the back end, for an OpenAI-compatible one its address and model, the soft cap of the work folder in GiB), `credential/` (0700) with a private `agents/` folder of separate gateway credentials, any pending sign-in and the legacy `model.token` (0600: the model's secret, asked without echo, never printed, logged, put on a command line or in an environment), `work/` (0700: one folder per chat, later), `socket/` (0700) and `claude-code/` (0700: the installed Claude Code, `install_claude_code`; the sandbox's image holds none). Every folder is opened relative to the one above it without following a link, must be a real folder of the operator and is given mode 0700 whatever the umask; files are written by the broker's file rules (`control.files`: a temporary file made exclusively with mode 0600, then renamed).
 
 `setup` builds two images, `sdp-gateway` (the sandbox's only network peer, which holds the credential) and `sdp-sandbox` (where the assistant works). `start` runs them as two containers of the same names: the sandbox on the internal network `sdp-chat` only, the gateway on it (listening on its address there only) and on the ordinary bridge `sdp-chat-up`, to which, for each database whose MCP server runs on a read-only user, an MCP container is attached under an alias (for MongoDB and StarRocks the chat's own copy of the server, the compose service `chat-<db>-mcp`, which `start` starts and `stop` removes, with the query time limit `CHAT_QUERY_TIMEOUT_SECONDS` of the deployment's `.env` that the database enforces; for PostgreSQL, whose server ignores that limit, the shared server itself), and the query scheduler's container when it runs with a control folder of the operator (the assistant's endpoint, behind a secret: see `_find_queue` and `_queue_secret`); `stop` removes all of it (see `_start`); `rebuild` builds both images again from the saved settings, then stops and starts the chat. `apply_query_limit` (`chat query-limit <seconds>`, after `sdp` wrote the value to `.env`) starts the copies that run now again with the new limit and attaches them again, leaving the gateway and the sandbox running. The switch of generated chat titles, `CHAT_AUTO_TITLE` of `.env` (`auto_title`, set by `chat auto-title on|off`), is handed to the sandbox at `start` only. Every Docker call goes through `_docker` (a test replaces it), with an argument list and never a shell. Standard library and this package only; the prompts come from `social_data_pipeline.setup.utils` and `getpass`, imported when `setup` runs.
 """
@@ -68,8 +68,9 @@ CONFIG_MAX_BYTES = 64 * 1024
 
 CLAUDE_CODE = "claude-code"
 OPENAI_COMPATIBLE = "openai-compatible"
-BACKENDS = (CLAUDE_CODE, OPENAI_COMPATIBLE)
-BACKEND_TEXT = {CLAUDE_CODE: "Claude Code on your own Claude subscription login", OPENAI_COMPATIBLE: "an OpenAI-compatible endpoint"}
+PI = "pi"
+BACKENDS = (CLAUDE_CODE, OPENAI_COMPATIBLE, PI)
+BACKEND_TEXT = {CLAUDE_CODE: "Claude Code on your own Claude subscription login", OPENAI_COMPATIBLE: "an OpenAI-compatible endpoint", PI: "Pi (connect ChatGPT or OpenAI in Agent settings)"}
 DEFAULT_UPSTREAM = "https://openrouter.ai/api/v1"
 DEFAULT_CAP_GIB = 10
 CAP_MAX_GIB = 10000
@@ -285,12 +286,21 @@ def _previous(chat_fd):
                 found[key] = parse(saved[key])
     if saved.get("backend") in BACKENDS:
         found["backend"] = saved["backend"]
+    if "legacy_model" in saved:
+        legacy = saved["legacy_model"]
+        if not isinstance(legacy, str):
+            raise Refused("The previous chat model cannot be read")
+        found["legacy_model"] = parse_model(legacy) if legacy else ""
     return found
 
 
-def config_payload(backend, upstream, model, cap):
+def config_payload(backend, upstream, model, cap, previous):
     """The bytes of `config.json`."""
     saved = {"backend": backend}
+    # Before agent selection, null meant the configured endpoint's model or Claude's default. Freeze that meaning before replacing the setup.
+    if previous.get("backend"):
+        original = previous.get("model", "") if previous["backend"] == OPENAI_COMPATIBLE else ""
+        saved["legacy_model"] = previous.get("legacy_model", original)
     if backend == OPENAI_COMPATIBLE:
         saved.update(upstream=upstream, model=model)
     saved.update(work_cap_gib=cap)
@@ -298,6 +308,174 @@ def config_payload(backend, upstream, model, cap):
 
 
 # ── setup ───────────────────────────────────────────────────────────────────
+
+
+# Pi 1.12.0's openai-codex and openai catalogs. Only the latter takes a user-selected subset.
+CODEX_MODELS = (
+    "gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna", "gpt-6-astra", "gpt-5.6-terra", "gpt-5.6-sol", "gpt-5.6-luna",
+)
+API_MODELS = {
+    *CODEX_MODELS, "chat-latest", "gpt-4.1", "gpt-4.1-mini", "gpt-4o", "gpt-4o-2024-08-06", "gpt-4o-2024-11-20", "gpt-4o-mini", "gpt-5.1", "gpt-5.2", "gpt-5.2-pro", "gpt-5.3-codex", "gpt-5.4", "gpt-5.4-mini", "gpt-5.4-nano", "gpt-5.4-pro", "gpt-5.5", "gpt-5.5-pro", "gpt-5.6-cyber", "gpt-6-cyber", "gpt-daybreak-blue-latest", "gpt-daybreak-red-latest",
+    "gpt-6-astra-healthcare", "gpt-6-luna-healthcare", "gpt-6.1-sol-healthcare", "gpt-6.1-terra-healthcare", "gpt-6.2-astra-healthcare", "gpt-6.2-sol-healthcare", "gpt-6.3-astra-healthcare",
+}
+AGENTS = "agents"
+CATALOG = "agents.json"
+PENDING = "pending.json"
+
+
+@contextlib.contextmanager
+def _agent_files(chat_fd):
+    """Serialize host changes with the gateway's token refresh. Only the agents subfolder is shared with the gateway."""
+    import fcntl
+
+    try:
+        with contextlib.ExitStack() as stack:
+            credential = _subfolder(chat_fd, CREDENTIAL_NAME, CREDENTIAL_NAME, create=True)
+            stack.callback(os.close, credential)
+            agents = _subfolder(credential, AGENTS, AGENTS, create=True)
+            stack.callback(os.close, agents)
+            fcntl.flock(agents, fcntl.LOCK_EX)
+            prompt = _prompt_folder(chat_fd, create=True)
+            stack.callback(os.close, prompt)
+            yield credential, agents, prompt
+    except (OSError, ValueError, KeyError, TypeError, RecursionError, files.BrokerFileError):
+        raise Refused("Could not update chat connections. Check the settings and try again") from None
+
+
+def _write_json(folder, name, data):
+    files.replace_file(folder, name, json.dumps(data).encode())
+
+
+def _read_json(folder, name):
+    raw = files.read_file(folder, name, CONFIG_MAX_BYTES)
+    if raw is None:
+        return None
+    data = json.loads(raw)
+    if not isinstance(data, dict):
+        raise ValueError
+    return data
+
+
+def _present(folder, name):
+    fd = files.open_file(folder, name, os.O_RDONLY)
+    if fd is None:
+        return False
+    os.close(fd)
+    return True
+
+
+def _seed_legacy(credential, agents, settings):
+    """Import only the credential bound to the old setup. Never replace an active connection on restart."""
+    backend = settings.get("backend")
+    if backend == CLAUDE_CODE:
+        name, fields = "claude.json", {}
+    elif backend == OPENAI_COMPATIBLE and "upstream" in settings and "model" in settings:
+        name, fields = "compatible.json", {"upstream": settings["upstream"], "model": settings["model"]}
+    else:
+        return
+    if not _present(agents, name):
+        token = files.read_file(credential, TOKEN_NAME, SECRET_MAX)
+        if token is not None:
+            _write_json(agents, name, {**fields, "token": check_secret(token.decode("ascii"))})
+
+
+def _api_models(models):
+    if not isinstance(models, list) or not 1 <= len(models) <= 16 or not set(models) <= API_MODELS or len(set(models)) != len(models):
+        raise Refused("Choose 1 to 16 distinct OpenAI models supported by Pi")
+    return models
+
+
+def _publish(agents, prompt, settings):
+    """Publish only model names, never tokens or account data. Keep a compatible endpoint even if setup chose another initial agent."""
+    models = list(CLAUDE_MODELS) if _present(agents, "claude.json") else []
+    if _present(agents, "codex.json"):
+        models.extend(f"codex:{name}" for name in CODEX_MODELS)
+    api = _read_json(agents, "api.json")
+    if api is not None:
+        models.extend(f"api:{name}" for name in _api_models(api["models"]))
+    compatible = _read_json(agents, "compatible.json")
+    if compatible is not None:
+        if settings["backend"] == OPENAI_COMPATIBLE and (settings["model"] != compatible["model"] or settings["upstream"] != compatible["upstream"]):
+            raise Refused("The compatible endpoint has changed. Set it up again with a new key")
+        settings["compatible"] = {"model": parse_model(compatible["model"]), "upstream": parse_upstream(compatible["upstream"])}
+        models.append("compatible:" + settings["compatible"]["model"])
+    default = {CLAUDE_CODE: "sonnet", OPENAI_COMPATIBLE: "compatible:" + settings.get("model", ""), PI: "codex:" + CODEX_MODELS[0]}[settings["backend"]]
+    _write_json(prompt, CATALOG, {"models": models, "default": default if default in models else next(iter(models), None)})
+
+
+def connection_setting(root):
+    """Read the host's public catalog and pending login link, never the gateway credentials or a sandbox reply."""
+    status = {"claude": False, "codex": False, "api": False, "models": [], "login_url": None}
+    try:
+        with _chat_folder(root, create=False) as chat_fd, contextlib.ExitStack() as stack:
+            if chat_fd is None:
+                return status
+            prompt = _prompt_folder(chat_fd, create=False)
+            if prompt is not None:
+                stack.callback(os.close, prompt)
+                catalog = _read_json(prompt, CATALOG)
+                if catalog is not None:
+                    models = catalog["models"]
+                    if not isinstance(models, list) or len(models) > 64 or not all(isinstance(m, str) and 1 <= len(m) <= 211 and _VISIBLE.fullmatch(m) for m in models):
+                        raise ValueError
+                    status.update(models=models, claude="sonnet" in models, codex=any(m.startswith("codex:") for m in models), api=any(m.startswith("api:") for m in models))
+            credential = _subfolder(chat_fd, CREDENTIAL_NAME, CREDENTIAL_NAME, create=False)
+            if credential is not None:
+                stack.callback(os.close, credential)
+                pending = _read_json(credential, PENDING)
+                if pending and pending["pending"]["expires"] > time.time() and isinstance(pending["url"], str) and pending["url"].startswith("https://auth.openai.com/"):
+                    status["login_url"] = pending["url"]
+    except (Refused, OSError, ValueError, TypeError, KeyError, RecursionError):
+        pass
+    return status
+
+
+def connect(root, operation, secret, models):
+    """Change one provider under the same lock as refresh. Only the host sees the pending authorization verifier."""
+    if operation not in ("login", "finish", "api", "claude", "remove-codex", "remove-api", "remove-claude") or (secret is not None) != (operation in ("finish", "api", "claude")) or (models is not None) != (operation == "api"):
+        raise Refused("Check the fields for this connection")
+    if secret is not None:
+        secret = check_secret(secret)
+    if models is not None:
+        models = _api_models(models.split())
+    with _chat_folder(root, create=False) as chat_fd:
+        if chat_fd is None:
+            raise Refused("Chat is not set up")
+        with _agent_files(chat_fd) as (credential, agents, prompt):
+            settings = _previous(chat_fd)
+            if "backend" not in settings:
+                raise Refused("Chat is not set up")
+            _seed_legacy(credential, agents, settings)
+            if operation in ("login", "finish"):
+                from social_data_pipeline.gateway import codex
+
+                try:
+                    if operation == "login":
+                        url, pending = codex.begin()
+                        _write_json(credential, PENDING, {"url": url, "pending": pending})
+                    else:
+                        pending = _read_json(credential, PENDING)
+                        if not pending:
+                            raise ValueError
+                        auth = codex.finish(pending["pending"], secret)
+                        _write_json(agents, "codex.json", {"auth": auth, "models": CODEX_MODELS})
+                        _remove(credential, PENDING, PENDING, folder=False)
+                except ValueError:
+                    raise Refused("ChatGPT sign-in failed. Start sign-in again") from None
+            elif operation == "api":
+                _write_json(agents, "api.json", {"token": secret, "models": models})
+            elif operation == "claude":
+                if settings["backend"] == CLAUDE_CODE:
+                    files.replace_file(credential, TOKEN_NAME, secret.encode("ascii"))
+                _write_json(agents, "claude.json", {"token": secret})
+            else:
+                if operation == "remove-claude" and settings["backend"] == CLAUDE_CODE:
+                    _remove(credential, TOKEN_NAME, TOKEN_PATH, folder=False)
+                if operation == "remove-codex":
+                    _remove(credential, PENDING, PENDING, folder=False)
+                name = operation.removeprefix("remove-") + ".json"
+                _remove(agents, name, name, folder=False)
+            _publish(agents, prompt, settings)
 
 
 def _check_root(root):
@@ -336,42 +514,58 @@ def _setup(root, ask, ask_choice, ask_bool, ask_secret):
         stored = _token_present(chat_fd)
 
     print()
-    backend = ask_choice(f"Back end of the chat ({CLAUDE_CODE}: {BACKEND_TEXT[CLAUDE_CODE]}; {OPENAI_COMPATIBLE}: {BACKEND_TEXT[OPENAI_COMPATIBLE]} such as OpenRouter)", list(BACKENDS), default=previous.get("backend", CLAUDE_CODE), tag="chat_backend")
+    backend = ask_choice(f"Back end of the chat ({CLAUDE_CODE}: {BACKEND_TEXT[CLAUDE_CODE]}; {OPENAI_COMPATIBLE}: {BACKEND_TEXT[OPENAI_COMPATIBLE]} such as OpenRouter; {PI}: {BACKEND_TEXT[PI]})", list(BACKENDS), default=previous.get("backend", CLAUDE_CODE), tag="chat_backend")
     upstream = model = None
     if backend == CLAUDE_CODE:
         print("  The token comes from running `claude setup-token` on a machine where you are logged in to Claude Code.")
         print("  This uses YOUR Claude subscription, under the vendor's terms for it.")
         secret_prompt = "Claude Code token (not shown as you type)"
-    else:
+    elif backend == OPENAI_COMPATIBLE:
         upstream = _ask_valid(ask, parse_upstream, "Address of the endpoint (https)", previous.get("upstream", DEFAULT_UPSTREAM), tag="chat_upstream")
         model = _ask_valid(ask, parse_model, "Model name", previous.get("model"), tag="chat_model")
         secret_prompt = "API key of the endpoint (not shown as you type)"
     secret = None
-    if stored and previous.get("backend") != backend:
+    if stored and backend == OPENAI_COMPATIBLE and previous.get("backend") == backend and previous.get("upstream") != upstream:
+        print("  The endpoint has changed: a new secret is needed.")
+        stored = False
+    if stored and backend != PI and previous.get("backend") != backend:
         if previous.get("backend") is None:
             print("  The stored credential's back end is not known (the settings are missing or cannot be read): a new secret is needed.")
         else:
             print(f"  The stored credential is for the back end {previous['backend']}, which does not work with {backend}: a new secret is needed.")
         stored = False
-    if not stored or ask_bool(f"A credential is stored ({TOKEN_PATH}). Replace it?", default=False, tag="chat_replace_credential"):
+    if backend != PI and (not stored or ask_bool(f"A credential is stored ({TOKEN_PATH}). Replace it?", default=False, tag="chat_replace_credential")):
         secret = check_secret(ask_secret(secret_prompt, "chat_secret"))
     cap = _ask_valid(ask, parse_cap, f"Soft cap of the chats' work folder in GiB (1-{CAP_MAX_GIB})", previous.get("work_cap_gib", DEFAULT_CAP_GIB), tag="chat_work_cap")
 
+    replaced = secret is not None
     with _chat_folder(root, create=True) as chat_fd:
         for name in SUBFOLDERS:
             os.close(_subfolder(chat_fd, name, os.path.join(CHAT_FOLDER, name), create=True))
-        try:
-            files.replace_file(chat_fd, CONFIG_NAME, config_payload(backend, upstream, model, cap))
+        with _agent_files(chat_fd) as (credential, agents, prompt):
+            if previous != _previous(chat_fd):
+                raise Refused("Chat settings changed during setup. Start setup again")
+            if previous.get("backend") != backend or secret is None:
+                _seed_legacy(credential, agents, previous)
+            if backend == OPENAI_COMPATIBLE and secret is None:
+                existing = _read_json(agents, "compatible.json")
+                if not existing or existing["upstream"] != upstream:
+                    raise Refused("The stored key belongs to a different endpoint. Supply a new key")
+                if existing["model"] != model:
+                    existing["model"] = model
+                    _write_json(agents, "compatible.json", existing)
+            # Never leave a previous token bound to a different endpoint, even if a write fails halfway through setup.
+            if secret is not None or backend == PI:
+                _remove(credential, TOKEN_NAME, TOKEN_PATH, folder=False)
+            files.replace_file(chat_fd, CONFIG_NAME, config_payload(backend, upstream, model, cap, previous))
             if secret is not None:
-                credential_fd = _subfolder(chat_fd, CREDENTIAL_NAME, os.path.join(CHAT_FOLDER, CREDENTIAL_NAME), create=True)
-                try:
-                    files.replace_file(credential_fd, TOKEN_NAME, secret.encode("ascii"))
-                finally:
-                    os.close(credential_fd)
-        except files.BrokerFileError as error:
-            raise Refused(f"{CHAT_FOLDER}: {error.message}") from None
-        finally:
-            replaced, secret = secret is not None, None
+                files.replace_file(credential, TOKEN_NAME, secret.encode("ascii"))
+            if backend == OPENAI_COMPATIBLE and secret is not None:
+                _write_json(agents, "compatible.json", {"upstream": upstream, "model": model, "token": secret})
+            elif backend == CLAUDE_CODE and secret is not None:
+                _write_json(agents, "claude.json", {"token": secret})
+            secret = None
+            _publish(agents, prompt, _previous(chat_fd))
 
     _build_images(root, "The settings are saved: run `python sdp.py chat setup` again")
 
@@ -381,7 +575,8 @@ def _setup(root, ask, ask_choice, ask_bool, ask_secret):
         print(f"  Address: {upstream}")
         print(f"  Model: {model}")
     print(f"  Soft cap of the work folder: {cap} GiB")
-    print(f"  Credential: {'saved' if replaced else 'kept'} in {TOKEN_PATH}, readable by you only")
+    if backend != PI:
+        print(f"  Credential: {'saved' if replaced else 'kept'} in {TOKEN_PATH}, readable by you only")
     print(f"  {NOT_STARTED}")
     print(f"  {CHAT_WINDOW}")
     return 0
@@ -567,6 +762,16 @@ def cmd_unsetup(root, confirm, confirm_work):
                         failed = True
                 if _sweep(chat_fd, _CONFIG_LEFTOVER):
                     print(f"  Removed leftover temporary files of an interrupted setup in {CHAT_FOLDER}.")
+                try:
+                    prompt = _prompt_folder(chat_fd, create=False)
+                    if prompt is not None:
+                        try:
+                            _remove(prompt, CATALOG, CATALOG, folder=False)
+                        finally:
+                            os.close(prompt)
+                except Refused as refusal:
+                    print(f"  Error: {refusal.message}")
+                    failed = True
                 # The folder of the saved starting prompt goes only when it is empty (no prompt was saved): a saved prompt stays, like the chats.
                 with contextlib.suppress(OSError):
                     os.rmdir(PROMPT_NAME, dir_fd=chat_fd)
@@ -756,15 +961,19 @@ def gateway_address(subnet, network_gateway=""):
 
 
 def gateway_config(listen, settings, databases, queue_port=None):
-    """The gateway's config as a dict: it listens on `listen`; the model on port 8080 by the back end of `settings` (the saved settings; for Claude Code only the model ids of the allow-list, for an OpenAI-compatible one only its model), one MCP listener per database of `databases`, which reaches its server by the alias it is attached under, and with `queue_port` (the scheduler's own port) one on port 8004 for the scheduler's assistant endpoint, which sends the secret of its copy in the gateway's folder."""
-    if settings["backend"] == CLAUDE_CODE:
-        model = {"port": MODEL_PORT, "kind": gateway_table.MODEL_ANTHROPIC, "beta_allowed": list(BETA_ALLOWED), "tool_types_allowed": [], "models": [CLAUDE_MODEL_IDS[name] for name in CLAUDE_MODELS]}
-    else:
-        model = {"port": MODEL_PORT, "kind": gateway_table.MODEL_OPENAI, "upstream": settings["upstream"], "model": settings["model"]}
-    listeners = [model] + [{"port": db.port, "kind": gateway_table.MCP, "upstream": f"http://{db.alias}:{db.server_port}", "paths": list(db.paths)} for db in databases]
+    """Model listeners use separate credentials. The optional compatible route is fixed to its configured upstream and model."""
+    listeners = [
+        {"port": MODEL_PORT, "kind": gateway_table.MODEL_ANTHROPIC, "beta_allowed": list(BETA_ALLOWED), "tool_types_allowed": [], "models": [CLAUDE_MODEL_IDS[name] for name in CLAUDE_MODELS]},
+        {"port": 8081, "kind": "codex"},
+        {"port": 8082, "kind": "openai-responses"},
+    ]
+    compatible = settings if settings["backend"] == OPENAI_COMPATIBLE else settings.get("compatible")
+    if compatible:
+        listeners.append({"port": 8083, "kind": gateway_table.MODEL_OPENAI, "upstream": compatible["upstream"], "model": compatible["model"]})
+    listeners.extend({"port": db.port, "kind": gateway_table.MCP, "upstream": f"http://{db.alias}:{db.server_port}", "paths": list(db.paths)} for db in databases)
     if queue_port is not None:
         listeners.append({"port": QUEUE_PORT, "kind": gateway_table.MCP, "upstream": f"http://{QUEUE_ALIAS}:{queue_port}", "paths": list(QUEUE_PATHS), "secret_file": f"{GATEWAY_MOUNT}/{QUEUE_SECRET_NAME}"})
-    return {"listen": listen, "credential_file": f"{CREDENTIAL_MOUNT}/{TOKEN_NAME}", "listeners": listeners}
+    return {"listen": listen, "agents_dir": f"{CREDENTIAL_MOUNT}/{AGENTS}", "listeners": listeners}
 
 
 def _confined(name, root, uid, gid):
@@ -775,19 +984,19 @@ def _confined(name, root, uid, gid):
 
 
 def gateway_arguments(root, uid, gid, address):
-    """The `docker create` argument list of the gateway: on `sdp-chat` at `address` (it is connected to `sdp-chat-up` before it starts), its config folder and the credential's folder mounted read-only, no published port, no environment."""
+    """The `docker create` argument list of the gateway: on `sdp-chat` at `address` (it is connected to `sdp-chat-up` before it starts), its config folder read-only and only the agents folder writable for token refresh, no published port, no environment."""
     return [
         *_confined(GATEWAY_CONTAINER, root, uid, gid),
         "--pids-limit", "128", "--memory", "256m", "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=16m",
         "--network", NETWORK, "--ip", address,
         "--mount", f"type=bind,source={os.path.join(root, GATEWAY_FOLDER)},target={GATEWAY_MOUNT},readonly",
-        "--mount", f"type=bind,source={os.path.join(root, CHAT_FOLDER, CREDENTIAL_NAME)},target={CREDENTIAL_MOUNT},readonly",
+        "--mount", f"type=bind,source={os.path.join(root, CHAT_FOLDER, CREDENTIAL_NAME, AGENTS)},target={CREDENTIAL_MOUNT}/{AGENTS}",
         GATEWAY_IMAGE,
     ]
 
 
-def sandbox_arguments(root, uid, gid, address, backend, databases, cap, model=None, queue=False, query_seconds=None, auto_title=True):
-    """The `docker create` argument list of the sandbox: on `sdp-chat` only, the work folder and the chat's socket folder mounted read-write, the folder of the saved starting prompt (`.sdp/chat/prompt`, the folder and not its file, so a replaced file is seen at once) read-only at PROMPT_MOUNT, for `claude-code` the folder of the installed Claude Code (`.sdp/chat/claude-code`, likewise the folder, so an install is used from the next turn on; the container runs as the operator's uid, which owns it) read-only at CLAUDE_CODE_MOUNT, and nothing else, no published port; its environment is the gateway's address, `HOME`, and for the runner the back end, the names of the attached databases (`databases`), the work folder's soft cap in GiB, for `openai-compatible` the model's name (`model`), the models a chat may be given (`SDP_CHAT_MODELS`: `CLAUDE_MODELS`, or the one model of an OpenAI-compatible back end), with `queue` `SDP_CHAT_QUEUE=1` (the gateway's port 8004 reaches the query scheduler) with `query_seconds` `SDP_CHAT_QUERY_SECONDS` (the query time limit of the chat's MongoDB and StarRocks servers), and always `SDP_CHAT_AUTO_TITLE` (`on` or `off` from `auto_title`: whether a new chat gets a title made by the model), none of them a secret. Docker's init runs as its first process, so that what a turn's processes leave behind is reaped."""
+def sandbox_arguments(root, uid, gid, address, backend, databases, cap, model=None, queue=False, query_seconds=None, auto_title=True, legacy_model=None):
+    """The `docker create` argument list of the sandbox: on `sdp-chat` only, the work folder and the chat's socket folder mounted read-write, the folder of the saved starting prompt (`.sdp/chat/prompt`, the folder and not its file, so a replaced file is seen at once) read-only at PROMPT_MOUNT, the folder of the installed Claude Code (`.sdp/chat/claude-code`, likewise the folder, so an install is used from the next turn on; the container runs as the operator's uid, which owns it) read-only at CLAUDE_CODE_MOUNT, and nothing else, no published port; its environment is the gateway's address, `HOME`, and for the runner the back end, the names of the attached databases (`databases`), the work folder's soft cap in GiB, for `openai-compatible` the model's name (`model`), the models a chat may be given (`SDP_CHAT_MODELS`: `CLAUDE_MODELS`, or the one model of an OpenAI-compatible back end), with `queue` `SDP_CHAT_QUEUE=1` (the gateway's port 8004 reaches the query scheduler) with `query_seconds` `SDP_CHAT_QUERY_SECONDS` (the query time limit of the chat's MongoDB and StarRocks servers), and always `SDP_CHAT_AUTO_TITLE` (`on` or `off` from `auto_title`: whether a new chat gets a title made by the model), none of them a secret. Docker's init runs as its first process, so that what a turn's processes leave behind is reaped."""
     return [
         *_confined(SANDBOX_CONTAINER, root, uid, gid),
         "--init", "--pids-limit", "512", "--memory", "4g", "--tmpfs", "/tmp:rw,nosuid,nodev,size=1g",
@@ -795,11 +1004,13 @@ def sandbox_arguments(root, uid, gid, address, backend, databases, cap, model=No
         "--mount", f"type=bind,source={os.path.join(root, CHAT_FOLDER, WORK_NAME)},target={WORK_MOUNT}",
         "--mount", f"type=bind,source={os.path.join(root, CHAT_FOLDER, SOCKET_NAME)},target={SOCKET_MOUNT}",
         "--mount", f"type=bind,source={os.path.join(root, PROMPT_FOLDER)},target={PROMPT_MOUNT},readonly",
-        *(["--mount", f"type=bind,source={os.path.join(root, CLAUDE_CODE_FOLDER)},target={CLAUDE_CODE_MOUNT},readonly"] if backend == CLAUDE_CODE else []),
+        "--mount", f"type=bind,source={os.path.join(root, CLAUDE_CODE_FOLDER)},target={CLAUDE_CODE_MOUNT},readonly",
+        "-e", "SDP_CHAT_AGENTS=1",
+        *(["-e", f"SDP_CHAT_LEGACY_MODEL={legacy_model}"] if legacy_model is not None else []),
         "-e", f"{GATEWAY_ENV}={address}", "-e", f"HOME={WORK_MOUNT}",
         "-e", f"SDP_CHAT_BACKEND={backend}", "-e", f"SDP_CHAT_DATABASES={','.join(databases)}", "-e", f"SDP_CHAT_CAP_GIB={cap}",
         *(["-e", f"SDP_CHAT_MODEL={model}"] if backend == OPENAI_COMPATIBLE else []),
-        "-e", f"SDP_CHAT_MODELS={model if backend == OPENAI_COMPATIBLE else ','.join(CLAUDE_MODELS)}",
+        "-e", f"SDP_CHAT_MODELS={model if backend == OPENAI_COMPATIBLE else ','.join(CLAUDE_MODELS) if backend == CLAUDE_CODE else ''}",
         *(["-e", f"{QUEUE_ENV}=1"] if queue else []),
         *(["-e", f"{QUERY_ENV}={query_seconds}"] if query_seconds is not None else []),
         "-e", f"{AUTO_TITLE_ENV}={'on' if auto_title else 'off'}",
@@ -961,8 +1172,11 @@ def _settings_or_refuse(root):
         settings = _previous(chat_fd)
         if settings.get("backend") is None or "work_cap_gib" not in settings or (settings["backend"] == OPENAI_COMPATIBLE and not {"upstream", "model"} <= settings.keys()):
             raise Refused(f"the chat is not set up ({os.path.join(CHAT_FOLDER, CONFIG_NAME)} is missing or cannot be used).\n{SETUP_FIRST}")
-        if not _token_present(chat_fd):
-            raise Refused(f"no credential is stored ({TOKEN_PATH}).\n{SETUP_FIRST}")
+        with _agent_files(chat_fd) as (credential, agents, prompt):
+            if settings["backend"] != PI and not _token_present(chat_fd) and not _present(prompt, CATALOG):
+                raise Refused(f"no credential is stored ({TOKEN_PATH}).\n{SETUP_FIRST}")
+            _seed_legacy(credential, agents, settings)
+            _publish(agents, prompt, settings)
         for name in (WORK_NAME, SOCKET_NAME):
             fd = _subfolder(chat_fd, name, os.path.join(CHAT_FOLDER, name), create=False)
             if fd is None:
@@ -1593,11 +1807,9 @@ def _gateway_config_removed(root):
 def _start(root, uid, gid):
     _check_root(root)
     settings = _settings_or_refuse(root)
-    # Deployments set up before the starting prompt have no folder for it, and none has a folder of Claude Code before its first install; the sandbox's read-only mounts need both. A `claude-code` chat starts with no Claude Code installed: its turns then say how to install it in the web UI.
+    # Agent settings can install Claude Code after start, including on a Pi-only deployment.
     with _chat_folder(root, create=False) as chat_fd:
-        os.close(_prompt_folder(chat_fd, create=True))
-        if settings["backend"] == CLAUDE_CODE:
-            os.close(_claude_code_folder(chat_fd, create=True))
+        os.close(_claude_code_folder(chat_fd, create=True))
     seconds = query_seconds(root)
     titles = auto_title(root)
     for image in (GATEWAY_IMAGE, SANDBOX_IMAGE):
@@ -1642,12 +1854,13 @@ def _start(root, uid, gid):
         if queue is not None:
             _write_gateway_secret(root, secret)
         secret = None
-        _write_gateway_config(root, gateway_config(address, settings, [db for db, _ in attached], queue[1] if queue is not None else None))
+        config = gateway_config(address, settings, [db for db, _ in attached], queue[1] if queue is not None else None)
+        _write_gateway_config(root, config)
         _step(gateway_arguments(root, uid, gid, address), "the gateway's container could not be created")
         made.append(GATEWAY_CONTAINER)
         _step(["docker", "network", "connect", UP_NETWORK, GATEWAY_CONTAINER], f"the gateway could not be connected to the network {UP_NETWORK}")
         _step(["docker", "start", GATEWAY_CONTAINER], "the gateway did not start")
-        _wait_for_gateway(1 + len(attached) + (queue is not None))
+        _wait_for_gateway(len(config["listeners"]))
         for db, container in attached:
             if db.chat_service:
                 made.append(db.chat_service)
@@ -1655,7 +1868,7 @@ def _start(root, uid, gid):
             _step(["docker", "network", "connect", "--alias", db.alias, UP_NETWORK, container], f"the MCP server of {db.name} could not be attached")
         if queue is not None:
             _step(["docker", "network", "connect", "--alias", QUEUE_ALIAS, UP_NETWORK, queue[0]], "the query scheduler could not be attached")
-        _step(sandbox_arguments(root, uid, gid, address, settings["backend"], [db.name for db, _ in attached], settings["work_cap_gib"], settings.get("model"), queue=queue is not None, query_seconds=seconds, auto_title=titles), "the sandbox's container could not be created")
+        _step(sandbox_arguments(root, uid, gid, address, settings["backend"], [db.name for db, _ in attached], settings["work_cap_gib"], settings.get("model"), queue=queue is not None, query_seconds=seconds, auto_title=titles, legacy_model=settings.get("legacy_model")), "the sandbox's container could not be created")
         made.append(SANDBOX_CONTAINER)
         _step(["docker", "start", SANDBOX_CONTAINER], "the sandbox did not start")
         after = _state(SANDBOX_CONTAINER)

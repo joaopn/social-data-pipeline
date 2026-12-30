@@ -276,21 +276,21 @@ def made_calls(docker):
 
 
 def test_the_gateway_argument_list_is_pinned():
-    """Bug class: a published port, a writable mount, a secret in an environment, a missing confinement flag, or the gateway on another network than the internal one."""
+    """Bug class: a published port, a writable mount outside the dedicated agents folder, a secret in an environment, a missing confinement flag, or the gateway on another network than the internal one."""
     assert host.gateway_arguments("/srv/d", UID, GID, "10.201.0.2") == [
         "docker", "create", "--name", "sdp-gateway", "--label", "sdp.chat.root=/srv/d", "--restart", "no",
         "--user", "1000:1000", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
         "--pids-limit", "128", "--memory", "256m", "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=16m",
         "--network", "sdp-chat", "--ip", "10.201.0.2",
         "--mount", "type=bind,source=/srv/d/.sdp/chat/gateway,target=/run/sdp-gateway,readonly",
-        "--mount", "type=bind,source=/srv/d/.sdp/chat/credential,target=/run/sdp-credential,readonly",
+        "--mount", "type=bind,source=/srv/d/.sdp/chat/credential/agents,target=/run/sdp-credential/agents",
         "sdp-gateway",
     ]
 
 
-@pytest.mark.parametrize("backend, model, extra", [("claude-code", None, ["-e", "SDP_CHAT_MODELS=opus,sonnet,haiku"]), ("openai-compatible", "vendor/model-1:free", ["-e", "SDP_CHAT_MODEL=vendor/model-1:free", "-e", "SDP_CHAT_MODELS=vendor/model-1:free"])])
+@pytest.mark.parametrize("backend, model, extra", [("pi", None, ["-e", "SDP_CHAT_MODELS="]), ("claude-code", None, ["-e", "SDP_CHAT_MODELS=opus,sonnet,haiku"]), ("openai-compatible", "vendor/model-1:free", ["-e", "SDP_CHAT_MODEL=vendor/model-1:free", "-e", "SDP_CHAT_MODELS=vendor/model-1:free"])])
 def test_the_sandbox_argument_list_is_pinned(backend, model, extra):
-    """Bug class: the sandbox given the credential, the broker's or Docker's socket, the data folder, a second network, a published port, or a secret in its environment; the OpenAI-compatible agent not told its model; the saved starting prompt mounted writable (the sandbox could change the prompt of every new chat) or as its file (a replaced file would not be seen), or at another place than the runner reads; the installed Claude Code mounted writable (the sandbox could replace the binary every later turn runs) or for a back end that does not use it."""
+    """Bug class: the sandbox given the credential, the broker's or Docker's socket, the data folder, a second network, a published port, or a secret in its environment; the OpenAI-compatible agent not told its model; the saved starting prompt mounted writable (the sandbox could change the prompt of every new chat) or as its file (a replaced file would not be seen), or at another place than the runner reads; the installed Claude Code mounted writable (the sandbox could replace the binary every later turn runs) or missing in a deployment initially set up for Pi."""
     assert host.PROMPT_MOUNT == runner.PROMPT_DEFAULT and host.CLAUDE_CODE_MOUNT == "/run/sdp-claude-code"
     assert host.sandbox_arguments("/srv/d", UID, GID, "10.201.0.2", backend, ["mongo", "starrocks"], 7, model) == [
         "docker", "create", "--name", "sdp-sandbox", "--label", "sdp.chat.root=/srv/d", "--restart", "no",
@@ -300,7 +300,8 @@ def test_the_sandbox_argument_list_is_pinned(backend, model, extra):
         "--mount", "type=bind,source=/srv/d/.sdp/chat/work,target=/work",
         "--mount", "type=bind,source=/srv/d/.sdp/chat/socket,target=/run/sdp-chat",
         "--mount", "type=bind,source=/srv/d/.sdp/chat/prompt,target=/run/sdp-chat-prompt,readonly",
-        *(["--mount", "type=bind,source=/srv/d/.sdp/chat/claude-code,target=/run/sdp-claude-code,readonly"] if backend == "claude-code" else []),
+        "--mount", "type=bind,source=/srv/d/.sdp/chat/claude-code,target=/run/sdp-claude-code,readonly",
+        "-e", "SDP_CHAT_AGENTS=1",
         "-e", "SDP_CHAT_GATEWAY=10.201.0.2", "-e", "HOME=/work",
         "-e", f"SDP_CHAT_BACKEND={backend}", "-e", "SDP_CHAT_DATABASES=mongo,starrocks", "-e", "SDP_CHAT_CAP_GIB=7", *extra,
         "-e", "SDP_CHAT_AUTO_TITLE=on",
@@ -344,18 +345,21 @@ def test_the_gateway_config_loads_with_the_gateways_own_loader(tmp_path, backend
     path = tmp_path / "config.json"
     path.write_text(json.dumps(host.gateway_config("10.201.0.2", settings, databases)))
     table = gateway_table.load(str(path))
-    assert table.listen == "10.201.0.2" and table.credential_file == "/run/sdp-credential/model.token"
+    assert table.listen == "10.201.0.2" and table.agents_dir == "/run/sdp-credential/agents"
+    assert "credential_file" not in json.loads(path.read_text())
     model = table.listeners[0]
     assert model.port == 8080
-    if backend == "claude-code":
-        assert model.kind == "model-anthropic" and model.beta_allowed == frozenset(host.BETA_ALLOWED) and model.tool_types_allowed == frozenset()
-        assert len(host.BETA_ALLOWED) == 10 and "oauth-2025-04-20" in host.BETA_ALLOWED
-        assert model.models == frozenset({"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"})
-    else:
-        assert model.kind == "model-openai" and model.model == "vendor/model-1" and (model.upstream.host, model.upstream.base) == ("openrouter.ai", "/api/v1")
+    assert model.kind == "model-anthropic" and model.beta_allowed == frozenset(host.BETA_ALLOWED) and model.tool_types_allowed == frozenset()
+    assert len(host.BETA_ALLOWED) == 10 and "oauth-2025-04-20" in host.BETA_ALLOWED
+    assert model.models == frozenset({"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"})
+    assert [(lst.port, lst.kind) for lst in table.listeners[1:3]] == [(8081, "codex"), (8082, "openai-responses")]
+    if backend == "openai-compatible":
+        model = table.listeners[3]
+        assert model.port == 8083 and model.kind == "model-openai" and model.model == "vendor/model-1" and (model.upstream.host, model.upstream.base) == ("openrouter.ai", "/api/v1")
+    tools = table.listeners[4 if backend == "openai-compatible" else 3:]
     expected = {"postgres": (8001, "sdp-chat-postgres-mcp", 8000, ("/sse", "/messages/")), "mongo": (8002, "sdp-chat-mongo-mcp", 3000, ("/mcp",)), "starrocks": (8003, "sdp-chat-starrocks-mcp", 9000, ("/mcp",))}
-    assert [(lst.port, lst.upstream.host, lst.upstream.port, lst.paths) for lst in table.listeners[1:]] == [expected[name] for name in names]
-    assert all(lst.kind == "mcp" and lst.upstream.scheme == "http" for lst in table.listeners[1:])
+    assert [(lst.port, lst.upstream.host, lst.upstream.port, lst.paths) for lst in tools] == [expected[name] for name in names]
+    assert all(lst.kind == "mcp" and lst.upstream.scheme == "http" for lst in tools)
 
 
 @pytest.mark.parametrize(("subnet", "gateway", "expected"), [("10.201.0.0/24", "", "10.201.0.2"), ("10.201.0.0/24", "10.201.0.1", "10.201.0.2"), ("172.30.0.0/16", "172.30.0.2", "172.30.0.3")])
@@ -387,7 +391,7 @@ def test_start_attaches_the_database_with_a_read_only_user(root, docker, capsys)
     config = root / CHAT / "gateway" / "config.json"
     assert oct(config.stat().st_mode & 0o777) == "0o600" and oct(config.parent.stat().st_mode & 0o777) == "0o700"
     table = gateway_table.load(str(config))
-    assert table.listen == address and [lst.port for lst in table.listeners] == [8080, 8002]
+    assert table.listen == address and [lst.port for lst in table.listeners] == [8080, 8081, 8082, 8002]
     assert made_calls(docker) == [
         ["docker", "network", "create", "--driver", "bridge", "--label", f"{host.ROOT_LABEL}={root}", "sdp-chat-up"],
         host.internal_network_arguments(str(root)),
@@ -427,7 +431,7 @@ def test_a_database_without_the_read_only_user_key_is_never_attached(root, docke
     connected = [call[-1] for call in docker.calls if call[1:3] == ["network", "connect"]]
     assert connected == ["sdp-gateway", MONGO_COPY]
     assert [call[-1] for call in docker.calls if call[1] == "compose"] == ["chat-mongo-mcp"]
-    assert [lst.port for lst in gateway_table.load(str(root / CHAT / "gateway" / "config.json")).listeners] == [8080, 8002]
+    assert [lst.port for lst in gateway_table.load(str(root / CHAT / "gateway" / "config.json")).listeners] == [8080, 8081, 8082, 8002]
 
 
 def test_with_no_attachable_database_start_refuses_and_makes_nothing(root, docker, tmp_path, capsys):
@@ -1047,7 +1051,7 @@ def test_without_a_usable_scheduler_start_goes_on_without_the_queue(root, docker
     why = {"not running": "the query scheduler does not run", "no control folder": "data/jobs/control is missing", "open control folder": "open to the group or to others", "control folder link": "is a link or not a folder of yours", "secret link": "is a link or not a regular file of yours", "secret fifo": "is a link or not a regular file of yours", "bad port": "JOBS_PORT in the deployment's .env is not a port number"}[case]
     line = [text for text in out.splitlines() if "cannot use the query queue" in text]
     assert len(line) == 1 and why in line[0]
-    assert [lst.port for lst in gateway_table.load(str(root / CHAT / "gateway" / "config.json")).listeners] == [8080, 8002]
+    assert [lst.port for lst in gateway_table.load(str(root / CHAT / "gateway" / "config.json")).listeners] == [8080, 8081, 8082, 8002]
     assert not (root / CHAT / "gateway" / "assistant.secret").exists()
     assert not any("SDP_CHAT_QUEUE=1" in word for call in docker.calls for word in call)
     assert not any(JOBS_ID in call for call in docker.calls if call[1:3] == ["network", "connect"])

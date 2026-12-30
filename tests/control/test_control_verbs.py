@@ -45,6 +45,7 @@ WIDE_INPUTS = {
     ("chat.prompt", "instructions"), ("chat.prompt", "queue"),
     # `config set`: the new text of an override file under config/, free text with line breaks (the terminal reads it from a file).
     ("config.set", "text"),
+    ("chat.connect", "models"),
     # `worker add`: the shared folder as mounted here (the action refuses one that is missing, not writable or holds a character a mount line cannot take).
     ("worker.add", "shared_folder"),
     # `worker add --gpu-shared-folder`: the GPU machine's path of the shared folder, only printed into the start line (the action refuses one that is not absolute or holds a character a mount line cannot take).
@@ -90,6 +91,7 @@ CLASSIFICATION = {
     "db.restart_needed": ("read", True),
     "db.llm_settings": ("read", True),
     "chat.settings": ("read", True),
+    "chat.connect": ("step_up", True),
     "chat.query_limit": ("step_up", True),
     "chat.auto_title": ("write", True),
     "chat.prompt": ("write", True),
@@ -110,7 +112,7 @@ ENABLED_VERBS = [name for name in ALL_VERBS if verbs.VERBS[name].socket_enabled]
 DISABLED_VERBS = [name for name in ALL_VERBS if not verbs.VERBS[name].socket_enabled]
 
 # Other fields a request needs so that a given field is admissible (a cross-field rule would refuse it otherwise).
-COMPANIONS = {("run.start", "classifier"): {"profile": "ml"}, ("run.start", "worker"): {"profile": "ml"}, ("source.add", "hf_dataset"): {"hf_groups": []}, ("source.add", "hf_groups"): {"hf_dataset": "org/dataset"}, ("chat.prompt", "instructions"): {"queue": "x"}, ("chat.prompt", "queue"): {"instructions": "x"}}
+COMPANIONS = {("chat.connect", "secret"): {"operation": "claude"}, ("chat.connect", "models"): {"operation": "api", "secret": "sample"}, ("run.start", "classifier"): {"profile": "ml"}, ("run.start", "worker"): {"profile": "ml"}, ("source.add", "hf_dataset"): {"hf_groups": []}, ("source.add", "hf_groups"): {"hf_dataset": "org/dataset"}, ("chat.prompt", "instructions"): {"queue": "x"}, ("chat.prompt", "queue"): {"instructions": "x"}}
 # The fields every request of a verb carries so that its cross-field rules take it, and the ones a given field cannot go with.
 BASES = {"chat.prompt": {"reset": True}, "db.setup": {"databases": ["postgres", "mongo", "starrocks"], "auth": True, "new_password": "correct horse", "new_password_confirm": "correct horse", "ro_user": True, "ro_password_mode": "typed", "ro_password": "correct-horse", "ro_password_confirm": "correct-horse"}}
 WITHOUT = {("db.setup", "add"): {"databases"}, ("db.setup", "ro_password_mode"): {"ro_password", "ro_password_confirm"}, ("chat.prompt", "instructions"): {"reset"}, ("chat.prompt", "queue"): {"reset"}}
@@ -727,3 +729,13 @@ def test_the_chat_prompt_takes_both_texts_or_a_reset_and_nothing_between(fields,
     with pytest.raises(errors.InputError) as exc:
         verbs.validate_request("chat.prompt", dict(fields))
     assert exc.value.field == refused
+
+
+def test_chat_connections_require_step_up_and_take_a_secret_only_for_credential_changes():
+    """Bug class: a browser changing credentials without step-up, or a callback or provider key treated as an ordinary text input."""
+    assert verbs.VERBS["chat.connect"].cls == "step_up"
+    request = verbs.validate_request("chat.connect", {"operation": "finish", "secret": "made-up-callback"})
+    assert isinstance(request["secret"], types.SecretValue)
+    for fields in ({"operation": "login", "secret": "x"}, {"operation": "finish"}, {"operation": "api", "secret": "x"}, {"operation": "claude", "secret": "x", "models": "x"}):
+        with pytest.raises(errors.InputError):
+            verbs.validate_request("chat.connect", fields)

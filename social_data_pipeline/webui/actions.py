@@ -250,6 +250,18 @@ def _check_setup_jobs(fields):
             seen.add(fields[key]["name"])
 
 
+def _check_connection(fields):
+    if ("secret" in fields) != (fields["operation"] in ("api", "claude", "finish")):
+        raise Refused("secret")
+    if ("models" in fields) != (fields["operation"] == "api"):
+        raise Refused("models")
+
+
+def _connection_command(fields):
+    command = _command("chat", "connect", fields["operation"])
+    return command + " --models=" + _q(fields["models"]) if "models" in fields else command
+
+
 def _check_run_start(fields):
     """The cross-field rules of `run.start`, the registry's: no file filter with the StarRocks profiles, `skip_lingua_files` and `reparse_lingua_files` only with `parse`, a classifier only with `ml`, `lingua` and `sr_ml`, a GPU worker only with `ml` and never with `build` (the worker builds its GPU image itself)."""
     profile = fields["profile"]
@@ -825,6 +837,16 @@ TABLE = _table(
         form="python sdp.py db create-indexes --source=<name>", command=lambda fields: _command("db", "create-indexes", "--source=" + _q(fields["source"])),
         terminal_asks="In a terminal this command asks which database, the tables, the fields of each, BITMAP or bloom filter for StarRocks, whether to save them, and the database admin password where it needs one; the command shown holds none of these answers.",
         check=_check_create_indexes, also=_indexes_also,
+    ),
+    Action(
+        "chat.connect", "step_up", "Change a chat connection",
+        {
+            "operation": Input("enum", "Operation", required=True, choices=("login", "finish", "api", "claude", "remove-codex", "remove-api", "remove-claude")),
+            "secret": Input("secret", "Credential or return URL"),
+            "models": Input("text", "OpenAI models", max_bytes=3400),
+        },
+        form="python sdp.py chat connect <operation> [--models=<models>]", command=_connection_command, check=_check_connection,
+        also=lambda fields: "Continue in Configure agent to finish signing in to ChatGPT." if fields["operation"] == "login" else "This changes the connection for everyone using this deployment.",
     ),
     Action(
         "chat.query_limit", "step_up", "Change the read-only query limit for chats",

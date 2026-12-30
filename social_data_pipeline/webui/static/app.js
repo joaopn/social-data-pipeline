@@ -788,29 +788,111 @@ var sdpTabStore = {
   });
 })();
 
-// The new-chat forms (input.default-model) send this browser's default model for new chats (localStorage `sdp.defaultModel`, written by the settings box), only when it is one of the models the sandbox offers (`data-models`); otherwise the field stays empty and the chat starts on the back end's default.
-(function () {
-  function storedModel() {
-    try {
-      return window.localStorage.getItem("sdp.defaultModel");
-    } catch (error) {
-      return null;
-    }
+// A chat opens on its own saved model. Only an explicit change updates both this page's next turn and the browser preference. A disconnected choice must not turn into a different (possibly paid) one.
+document.addEventListener("DOMContentLoaded", function () {
+  var box = document.getElementById("agent-settings");
+  if (!box) return;
+  var multiple = box.dataset.backend === "agents";
+  var offered = box.dataset.models.split(" ").filter(Boolean);
+  var send = document.querySelector("#chat-send input[name=model]");
+  var preferred = sdpStore.get("sdp.defaultModel") || box.dataset.default;
+  var selected = send ? send.value : preferred;
+  var warning = document.getElementById("model-warning");
+  var trigger = document.querySelector(".configure-agent");
+  var choosingNew = false;
+  var resume = location.hash.match(/^#agent-(pi|claude|settings)$/);
+
+  function agent(model) {
+    return model && model.indexOf(":") === -1 ? "claude" : "pi";
   }
 
-  document.addEventListener("DOMContentLoaded", function () {
-    var model = storedModel();
-    if (!model) {
-      return;
-    }
+  function apply() {
     document.querySelectorAll("input.default-model").forEach(function (input) {
-      var offered = (input.getAttribute("data-models") || "").split(" ");
-      if (offered.indexOf(model) !== -1) {
-        input.value = model;
+      input.value = offered.includes(preferred) ? preferred : "";
+    });
+    if (send) send.value = selected;
+    if (multiple) {
+      warning.hidden = offered.includes(selected);
+      document.querySelectorAll("[data-agent-name]").forEach(function (name) {
+        name.textContent = !selected ? "Not selected" : agent(selected) === "pi" ? "Pi" : "Claude Code";
+      });
+    }
+  }
+  apply();
+  document.addEventListener("submit", function (event) {
+    var form = event.target;
+    if (!multiple || !form.matches("#chat-send, form[action='/chat/new']")) return;
+    if (!offered.includes(form.elements.model.value)) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      warning.hidden = false;
+      choosingNew = form.action.endsWith("/chat/new");
+      if (choosingNew) {
+        box.querySelectorAll("select[data-model]").forEach(function (picker) { picker.value = ""; });
+      }
+      if (!box.matches(":popover-open")) trigger.click();
+    }
+  }, true);
+
+  box.addEventListener("htmx:afterSwap", function (event) {
+    if (event.detail.target.id !== "settings-deployment") return;
+    var active = resume && resume[1] !== "settings" ? resume[1] : agent(selected);
+    if (box.dataset.backend === "claude-code") active = "claude";
+    if (box.dataset.backend === "openai-compatible") active = "pi";
+    box.querySelector("#" + active).checked = true;
+    box.querySelectorAll("select[data-model]").forEach(function (picker) {
+      var tab = picker.dataset.model;
+      if (!multiple && box.dataset.backend) {
+        picker.replaceChildren();
+        if (tab === "claude" && box.dataset.backend === "claude-code") {
+          picker.add(new Option("Backend default", ""));
+          offered.forEach(function (model) { picker.add(new Option(model, model)); });
+        } else if (tab === "pi" && box.dataset.backend === "openai-compatible") {
+          picker.add(new Option(box.dataset.default, box.dataset.default));
+          picker.disabled = true;
+        }
+      }
+      var model = tab === agent(selected) ? selected : sdpStore.get("sdp.defaultModel." + tab);
+      // Resuming a login on a different tab must not make its remembered model look selected for this chat.
+      if (multiple && (choosingNew || (tab === active && tab !== agent(selected)))) model = "";
+      picker.value = model || "";
+      if (picker.selectedIndex < 0) picker.selectedIndex = 0;
+      if (multiple && picker.options.length === 1) {
+        picker.options[0].text = "No connection";
+        picker.disabled = true;
       }
     });
   });
-})();
+  box.addEventListener("change", function (event) {
+    var field = event.target;
+    if (field.id === "setting-auto-title") {
+      field.form.elements.value.value = field.checked ? "on" : "off";
+      field.form.requestSubmit();
+    } else if (field.matches("[name=agent], select[data-model]")) {
+      var tab = box.querySelector("[name=agent]:checked").value;
+      var picker = box.querySelector('select[data-model="' + tab + '"]');
+      if (!multiple && field.name === "agent") return;
+      choosingNew = false;
+      selected = preferred = picker.value;
+      if (selected || !multiple) {
+        sdpStore.set("sdp.defaultModel", selected);
+        sdpStore.set("sdp.defaultModel." + tab, selected);
+      }
+      apply();
+    }
+  });
+  box.addEventListener("click", function (event) {
+    var button = event.target.closest("button[aria-controls]");
+    if (!button) return;
+    var fields = document.getElementById(button.getAttribute("aria-controls"));
+    fields.hidden = !fields.hidden;
+    button.setAttribute("aria-expanded", String(!fields.hidden));
+  });
+  if (resume) {
+    history.replaceState(null, "", location.pathname + location.search);
+    trigger.click();
+  }
+});
 
 // The floating box of the starting prompt (frame.html's #prompt-box, filled by "Edit starting prompt…" of the settings box): Discard (data-prompt-close) and Escape empty it, which hides it (app.css: .prompt-box:empty).
 (function () {

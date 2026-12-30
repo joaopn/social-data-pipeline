@@ -149,7 +149,8 @@ See [Web UI](webui.md).
 
 | Command | What it does |
 |---|---|
-| `python sdp.py chat setup` | Ask the back end (Claude Code on your own Claude subscription login, or an OpenAI-compatible endpoint with its address and model), the secret (asked without echo, stored in `.sdp/chat/credential/model.token`, mode 0600) and the work folder's soft cap; build the images `sdp-gateway` and `sdp-sandbox` |
+| `python sdp.py chat setup` | Choose Pi to connect later, or supply a Claude subscription token or an OpenAI-compatible endpoint, model and key (secrets asked without echo); set the work folder's soft cap; build the images `sdp-gateway` and `sdp-sandbox` |
+| `python sdp.py chat connect <operation> [--models <ids>]` | [Connect or disconnect an account](chat.md#connect-an-agent) for the deployment: `login`, open the link in **Configure agent → Pi**, then `finish` for ChatGPT, `api` with `--models` for OpenAI, `claude` for Claude, or `remove-codex`, `remove-api`, `remove-claude`. Enter secrets only at the hidden prompt. |
 | `python sdp.py chat start` | Start the gateway and the sandbox, and attach the running MCP server of each database that is on a read-only user; refuses when no database can be read, saying why for each |
 | `python sdp.py chat stop` | Stop and remove both containers and the chat's two networks, and detach the databases (exit code 1 when it does not run) |
 | `python sdp.py chat rebuild` | Rebuild the images `sdp-gateway` and `sdp-sandbox` from the saved settings, with no questions, then stop the chat (when it runs) and start it. A failed build leaves the running chat as it was (exit code 1). Use it to pick up new code; run `chat setup` only to change the settings. At a release tag the published images are pulled instead and each built only when its pull fails (see [Install steps](install.md#install-steps)). |
@@ -159,7 +160,7 @@ See [Web UI](webui.md).
 | `python sdp.py chat auto-title [on\|off]` | Show whether a new chat gets a short title made from its first question by the chat's model (`CHAT_AUTO_TITLE`, on by default), or set it: written to `.env`, taken by the chat at its next start (`chat stop`, then `chat start`); nothing is restarted |
 | `python sdp.py chat claude-code [--install <version>]` | Show the installed Claude Code version and the version the deployment was tested with, or install `stable`, `latest` or an exact version: downloaded on this machine, checked against the release manifest (size and SHA-256), stored under `.sdp/chat/claude-code/` and used by the chat from its next turn on; a failure installs nothing |
 | `python sdp.py chat prompt [--instructions-file=<path>] [--queue-file=<path>] [--reset]` | Show the starting prompt of new chats (its instructions and queue instructions; the deployment's facts are always added), set a part from a UTF-8 file (the other part is kept), or go back to the built-in prompt; written to `.sdp/chat/prompt/prompt.json`, used at once by chats made afterwards, while each chat keeps its own |
-| `python sdp.py chat unsetup` | After a confirmation, remove the two images, the chat's settings and credential and the installed Claude Code; after a second one, also all chats and their files (`.sdp/chat/work`). Refused while the chat's containers exist |
+| `python sdp.py chat unsetup` | After a confirmation, remove the two images, the chat's settings and credentials and the installed Claude Code; after a second one, also all chats and their files (`.sdp/chat/work`). Refused while the chat's containers exist |
 
 You ask the chat in the web UI's Chat window (start the web UI after `chat start`). See [Chat](chat.md).
 

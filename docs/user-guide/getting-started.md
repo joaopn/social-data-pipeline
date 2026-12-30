@@ -85,16 +85,16 @@ Agents submit heavy queries over the scheduler's MCP endpoint. Approve or reject
 
 ## Ask the chat
 
-The chat is set up and started in a terminal: it asks the back end and its secret, which a browser never sees. Then stop and start the web UI, so that it finds the chat:
+Set up and start the chat in a terminal. To connect Pi to ChatGPT or the OpenAI API in the browser, choose Pi at setup. Then stop and start the web UI, so that it finds the chat:
 
 ```bash
-python sdp.py chat setup                    # back end, credential (not echoed), work folder's cap
+python sdp.py chat setup                    # initial connection and work folder's cap
 python sdp.py chat start                    # gateway and sandbox; attaches the databases
 python sdp.py webui stop
 python sdp.py webui start
 ```
 
-Open **Chat** and ask a question about your data. The assistant reads each database through its read-only MCP server, and draws its plots in the page. A heavy query goes to the queue instead: it waits in **Queue** until you approve it, and the assistant fetches the result in a later turn.
+Open **Chat** and use the sliders at the bottom left of the message box to [connect an agent](chat.md#connect-an-agent) and choose **Model**. Ask a question about your data. The assistant reads each database through its read-only MCP server, and draws its plots in the page. A heavy query goes to the queue instead: it waits in **Queue** until you approve it, and the assistant fetches the result in a later turn.
 
 ![A chat where the assistant put a heavy query in the queue, and the side column shows it waiting for approval](../assets/webui/chat.png)
 

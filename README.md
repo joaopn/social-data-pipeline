@@ -28,7 +28,7 @@ This is the web UI, which you run on your own Linux machine (the Codespaces demo
 
 ## What it does
 
-- **Web UI and chat.** A page in the browser to run and follow the pipeline, start and stop the databases, approve queries, and ask an AI assistant in a sandbox about your data.
+- **Web UI and chat.** A page in the browser to run and follow the pipeline, start and stop the databases, approve queries, and ask Pi or Claude Code about your data in a sandbox.
 - **Sources.** The [Reddit dumps](https://github.com/ArthurHeitmann/arctic_shift) from Arctic Shift (with Reddit-specific deletion detection, id deduplication, base-36 ids and schema conversion across years), [Hugging Face](https://huggingface.co/datasets) datasets, or any JSON, CSV or Parquet records of your own.
 - **Parsing.** Detects and decompresses `.zst`, `.gz`, `.xz` and `.tar.gz` dumps and parses them into typed Parquet or CSV files with the fields you choose; a file with a value that does not match its declared type is not written.
 - **Classifiers.** Language detection on CPU (Lingua) and transformer classifiers on GPU, with multi-GPU parallelization and language filtering; add your own through YAML or Python.
@@ -134,7 +134,7 @@ python sdp.py webui start
 | [FastAPI](https://fastapi.tiangolo.com/), Jinja2, [htmx](https://htmx.org/) 2.0.4 | The query scheduler's page and the web UI |
 | [Pico CSS](https://picocss.com/) 2 | The query scheduler's page |
 | [Vega](https://vega.github.io/vega/) 6.4.0, [Vega-Lite](https://vega.github.io/vega-lite/) 6.5.0 and [vega-embed](https://github.com/vega/vega-embed) 7.3.0 (BSD-3-Clause), [Altair](https://altair-viz.github.io/) and vl-convert | The Chat window's interactive charts (Altair and vl-convert in the chat's sandbox) |
-| [Claude Code](https://docs.anthropic.com/en/docs/claude-code) or an OpenAI-compatible endpoint | The chat's assistant |
+| Pi (Codex through ChatGPT, the OpenAI API or an OpenAI-compatible endpoint) and [Claude Code](https://docs.anthropic.com/en/docs/claude-code) (Claude subscription) | The [chat](https://joaopn.github.io/social-data-pipeline/user-guide/chat.html)'s agents |
 
 ## Documentation
 

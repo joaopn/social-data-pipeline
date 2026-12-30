@@ -88,11 +88,13 @@ python sdp.py db verify                     # checks config, credentials, mounts
 ```bash
 python sdp.py broker passwd                 # set the management password
 python sdp.py broker start                  # start the broker
-python sdp.py chat setup                    # back end, credential (not echoed), work folder's cap
+python sdp.py chat setup                    # initial connection and work folder's cap
 python sdp.py chat start                    # start its gateway and sandbox
 python sdp.py webui setup                   # port, addresses, names, certificate; builds its image
 python sdp.py webui start                   # start the page
 ```
+
+In **Chat**, use the sliders in the message box to [connect Pi or Claude Code](chat.md#connect-an-agent) and choose **Model**.
 
 ## Profiles
 

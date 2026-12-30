@@ -1,5 +1,9 @@
 # The chat's sandbox (sdp chat setup builds it as sdp-sandbox).
 # The Chat window's assistant works in it: Python with the analysis packages of requirements-sandbox.txt (it is to run as the operator's uid with a read-only root). Claude Code is not in the image: the operator installs a version (python sdp.py chat claude-code --install stable), which sdp chat start mounts read-only at /run/sdp-claude-code.
+FROM node:24-trixie-slim AS pi
+WORKDIR /app
+RUN npm install --ignore-scripts --no-audit --no-fund --no-save @earendil-works/pi-coding-agent@1.12.0
+
 FROM python:3.13-slim
 ENV DEBIAN_FRONTEND=noninteractive
 ENV PYTHONUNBUFFERED=1
@@ -12,12 +16,15 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 COPY docker/requirements-sandbox.txt /tmp/requirements-sandbox.txt
 RUN pip install --no-cache-dir -r /tmp/requirements-sandbox.txt && rm /tmp/requirements-sandbox.txt
 
-# The chat's runner (standard library only), the agent of its OpenAI-compatible back end (which uses the mcp package of requirements-sandbox.txt), and the two modules of the control package the runner uses for the frames of its socket.
+COPY --from=pi /usr/local/bin/node /usr/local/bin/node
+COPY --from=pi /app/node_modules /app/node_modules
+
+# The runner, Pi bridge (including the Python MCP client) and socket framing modules.
 WORKDIR /app
 COPY social_data_pipeline/__init__.py /app/social_data_pipeline/__init__.py
 COPY social_data_pipeline/control/__init__.py social_data_pipeline/control/errors.py social_data_pipeline/control/framing.py /app/social_data_pipeline/control/
 COPY social_data_pipeline/chat/ /app/social_data_pipeline/chat/
-RUN chmod -R a+rX /app
+RUN chmod -R a+rX /app/social_data_pipeline && node -e "import('@earendil-works/pi-coding-agent')"
 # sdp_data, with which the assistant's scripts query the attached databases through the gateway (chat/sdp_data.py, which imports nothing of the package), as a top-level module in the interpreter's own site-packages: `python3 -I` ignores PYTHONPATH and imports it there too.
 RUN install -m 0644 /app/social_data_pipeline/chat/sdp_data.py "$(python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')/sdp_data.py" \
     && python -I -c "import sdp_data, mcp"

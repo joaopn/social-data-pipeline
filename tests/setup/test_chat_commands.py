@@ -484,7 +484,7 @@ def test_each_build_context_holds_only_what_its_dockerfile_copies(dockerfile):
     lines = [line for line in (REPO_ROOT / f"{dockerfile}.dockerignore").read_text().splitlines() if line and not line.startswith("#")]
     assert lines[0] == "*"
     included = {line[1:].rstrip("/") for line in lines if line.startswith("!")}
-    copied = {source.rstrip("/") for line in (REPO_ROOT / dockerfile).read_text().splitlines() if line.startswith("COPY ") for source in line.split()[1:-1]}
+    copied = {source.rstrip("/") for line in (REPO_ROOT / dockerfile).read_text().splitlines() if line.startswith("COPY ") and not line.startswith("COPY --from=") for source in line.split()[1:-1]}
     assert included == copied and not any(name.startswith(".sdp") for name in included)
 
 

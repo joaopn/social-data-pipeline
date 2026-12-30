@@ -6,7 +6,7 @@ import pytest
 from chat_helpers import INIT, result
 
 from social_data_pipeline.chat import __main__ as main
-from social_data_pipeline.chat import claude, openai
+from social_data_pipeline.chat import agents, claude, openai
 
 BASE = {"SDP_CHAT_BACKEND": "claude-code", "SDP_CHAT_CAP_GIB": "10", "SDP_CHAT_GATEWAY": "10.0.0.2"}
 
@@ -105,6 +105,7 @@ def test_claude_codes_command_line_gets_the_model_only_when_one_is_set():
 @pytest.mark.parametrize("environ, models", [
     ({**BASE, "SDP_CHAT_MODELS": "opus,sonnet,haiku"}, ["opus", "sonnet", "haiku"]),
     ({**BASE, "SDP_CHAT_MODELS": "haiku"}, ["haiku"]),
+    ({**BASE, "SDP_CHAT_BACKEND": "pi", "SDP_CHAT_AGENTS": "1", "SDP_CHAT_MODELS": ""}, []),
     ({**BASE, "SDP_CHAT_BACKEND": "openai-compatible", "SDP_CHAT_MODEL": "vendor/m-1", "SDP_CHAT_MODELS": "vendor/m-1"}, ["vendor/m-1"]),
 ])
 def test_the_setting_gives_the_allow_list(environ, models):
@@ -120,3 +121,93 @@ def test_a_missing_or_wrong_allow_list_refuses_the_start(environ):
     """Bug class: a sandbox started without its allow-list (every model taken, or none), or with names its back end does not know."""
     with pytest.raises(main.SettingError, match="SDP_CHAT_MODELS"):
         main.settings(environ)
+
+
+def test_a_disconnected_chat_cannot_fall_back_to_a_paid_model_after_restart(chat_runner, tmp_path):
+    """The catalog is live, but a saved choice is not reinterpreted when the deployment default changes."""
+    folder = tmp_path / "prompt"
+    folder.mkdir()
+    catalog = folder / "agents.json"
+    subscription, paid = "codex:gpt-6.3-astra", "api:gpt-6.3-astra"
+    backend = agents.Agents("127.0.0.1", [], folder, None)
+    r = chat_runner(backend=backend)
+    assert r.call("hello")["result"]["models"] == []
+    catalog.write_text(json.dumps({"models": [subscription, paid], "default": subscription}))
+    chat = r.new()
+    assert listed(r, chat)["model"] == subscription
+    catalog.write_text(json.dumps({"models": [paid], "default": paid}))
+    assert r.call("hello")["result"]["models"] == [paid]
+    assert error_of(r.call("chat.send", chat=chat, text="test")) == "model_not_allowed"
+    r.server.close()
+    r.runner.close()
+    r = chat_runner(backend=backend)
+    assert listed(r, chat)["model"] == subscription
+    assert error_of(r.call("chat.send", chat=chat, text="test", model=None)) == "model_not_allowed"
+    assert error_of(r.call("chat.new", model=subscription)) == "model_not_allowed"
+    assert listed(r, r.new())["model"] == paid
+
+
+def test_legacy_api_default_maps_to_pi_without_splitting_or_reinterpreting_the_id(chat_runner, tmp_path):
+    """A compatible id can start with another provider's prefix, contain commas and use all 200 characters."""
+    raw = "api:," + "x" * 195
+    r = chat_runner(backend=openai.OpenAICompatible("127.0.0.1", raw, []))
+    chats = [r.new(), r.call("chat.new", model=raw)["result"]["chat"]]
+    r.server.close()
+    r.runner.close()
+    chat = chats[0]
+    path = r.work / chat
+    meta = path / "meta.json"
+    meta.write_text(json.dumps({**json.loads(meta.read_text()), "turns": 1}))
+    (path / "events.jsonl").write_text('{"n":0,"t":1,"type":"text","text":"Earlier Pi answer"}\n')
+    (path / "home" / "openai-session.json").write_text("[]")
+    folder = tmp_path / "prompt"
+    folder.mkdir()
+    model = "compatible:" + raw
+    (folder / "agents.json").write_text(json.dumps({"models": ["sonnet", model], "default": "sonnet"}))
+    r = chat_runner(backend=agents.Agents("127.0.0.1", [], folder, None))
+    assert listed(r, chat)["model"] is None
+    assert error_of(r.call("chat.send", chat=chat, text="test")) == "model_not_allowed"
+    r.server.close()
+    r.runner.close()
+    backend = agents.Agents("127.0.0.1", [], folder, raw)
+    r = chat_runner(backend=backend)
+    assert r.call("hello")["result"]["models"] == ["sonnet", model]
+    assert all(listed(r, chat)["model"] == model for chat in chats)
+    assert isinstance(backend.select(model), agents.Pi)
+    backend.claude.install_folder = str(tmp_path / "missing")
+    assert r.call("chat.send", chat=chat, text="switch", model="sonnet")["ok"]
+    assert r.wait(chat)[-1]["is_error"]
+    r.server.close()
+    r.runner.close()
+    backend.claude.executable = str(tmp_path / "claude")
+    r = chat_runner(backend=backend)
+    assert listed(r, chat)["model"] == "sonnet"
+    assert r.call("chat.send", chat=chat, text="retry")["ok"]
+    r.wait(chat)
+    assert "Earlier Pi answer" in r.records()[-1]["stdin"]
+    assert r.call("chat.send", chat=chat, text="continue")["ok"]
+    r.wait(chat)
+    assert "Earlier Pi answer" not in r.records()[-1]["stdin"]
+
+
+def test_legacy_claude_session_resumes_on_its_own_model(chat_runner, tmp_path):
+    """A new Pi default must not replace the old Claude session or start a fresh one."""
+    r = chat_runner()
+    chat = r.new()
+    r.call("chat.send", chat=chat, text="before")
+    r.wait(chat)
+    argv = r.records()[-1]["argv"]
+    session = argv[argv.index("--session-id") + 1]
+    r.server.close()
+    r.runner.close()
+    folder = tmp_path / "prompt"
+    folder.mkdir()
+    (folder / "agents.json").write_text(json.dumps({"models": ["sonnet", "codex:gpt-6.3-astra"], "default": "codex:gpt-6.3-astra"}))
+    backend = agents.Agents("127.0.0.1", [], folder, "vendor/other")
+    backend.claude.executable = str(tmp_path / "claude")
+    r = chat_runner(backend=backend)
+    assert r.call("chat.send", chat=chat, text="after")["ok"]
+    r.wait(chat)
+    argv = r.records()[-1]["argv"]
+    assert argv[argv.index("--resume") + 1] == session
+    assert model_flags(r.records()[-1]) == ["--model", "sonnet"]

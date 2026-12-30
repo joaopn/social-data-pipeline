@@ -1,6 +1,8 @@
-"""The agent of the OpenAI-compatible back end: one process per turn, `python -P -s -m social_data_pipeline.chat.agent --home <chat's home/> --files <chat's files/> [--prompt-file <chat's prompt.json>]`, started by `chat.openai`.
+"""The Pi bridge and the original OpenAI-compatible agent: one process per turn, `python -P -s -m social_data_pipeline.chat.agent --home <chat's home/> --files <chat's files/> [--prompt-file <chat's prompt.json>]`, started by `chat.openai`.
 
-It reads the user's text as one stream-json line on standard input and prints its progress as stream-json lines that `claude.Translator` understands (an `assistant` line with `text` and `tool_use` blocks, a `user` line with a `tool_result` block, a last `result` line without a cost). The loop: the role text of `claude.role` (the chat's starting prompt, read from `--prompt-file` and checked with `chat.prompt.load`, or without it the built-in one, around the deployment's fixed facts; a file that cannot be read or is not a starting prompt ends the turn before any request), the chat's history and the question go to the gateway's model port (`http://<SDP_CHAT_GATEWAY>:8080/chat/completions`, no streaming, no credential: the gateway puts it in) with the tools `run_shell` and `<db>__<tool>` of each attached database's MCP server (`SDP_CHAT_DATABASES`, reached through the gateway's port for it), and with the query queue (`SDP_CHAT_QUEUE=1`) `jobs__<tool>` of the scheduler's assistant endpoint (`claude.queue_url`) and the role text's queue facts and instructions; with the query time limit (`SDP_CHAT_QUERY_SECONDS`) the role text names it and a tool's answer is waited for that plus a margin when that is longer than 120 seconds; each reply's tool calls are run in order and answered, a reply without tool calls is the answer; at most 40 model calls a turn. Every reply is untrusted: its size, its types, the tool names and the arguments are checked, and what cannot be used ends the turn or is answered to the model as a tool error; a refusal (any status but 200) ends the turn with a message naming the status only, never the body.
+With SDP_CHAT_PI=1, PiAgent starts the Pi SDK on a pipe with only the requested model, prompt, saved history and offered tool specs. Pi owns the model loop. This process runs its tool requests and translates the assistant messages and results for the runner and the same history file as before. Only the gateway holds the provider credentials.
+
+The original agent reads the user's text as one stream-json line on standard input and prints its progress as stream-json lines that `claude.Translator` understands (an `assistant` line with `text` and `tool_use` blocks, a `user` line with a `tool_result` block, a last `result` line without a cost). The loop: the role text of `claude.role` (the chat's starting prompt, read from `--prompt-file` and checked with `chat.prompt.load`, or without it the built-in one, around the deployment's fixed facts; a file that cannot be read or is not a starting prompt ends the turn before any request), the chat's history and the question go to the gateway's model port (`http://<SDP_CHAT_GATEWAY>:8080/chat/completions`, no streaming, no credential: the gateway puts it in) with the tools `run_shell` and `<db>__<tool>` of each attached database's MCP server (`SDP_CHAT_DATABASES`, reached through the gateway's port for it), and with the query queue (`SDP_CHAT_QUEUE=1`) `jobs__<tool>` of the scheduler's assistant endpoint (`claude.queue_url`) and the role text's queue facts and instructions; with the query time limit (`SDP_CHAT_QUERY_SECONDS`) the role text names it and a tool's answer is waited for that plus a margin when that is longer than 120 seconds; each reply's tool calls are run in order and answered, a reply without tool calls is the answer; at most 40 model calls a turn. Every reply is untrusted: its size, its types, the tool names and the arguments are checked, and what cannot be used ends the turn or is answered to the model as a tool error; a refusal (any status but 200) ends the turn with a message naming the status only, never the body.
 
 The history is kept in `<home>/openai-session.json` (0600, replaced whole): the messages of the earlier turns, tool outputs cut, cut to a character budget by dropping the oldest turns whole (the newest is always kept, cut further when it alone is over). A file of another shape is taken as empty. Within a turn the request is budgeted too (`squeezed`), and an endpoint that refuses a request with earlier turns as too large (400, 413) is asked once more without them. On SIGTERM the running shell command's process group is killed and the agent ends at once (the turn is not added to the history).
 """
@@ -24,6 +26,7 @@ import time
 
 from . import claude
 from . import prompt as chat_prompt
+from .agents import PI_COMMAND, PI_MODEL, pi_request
 
 MODEL_PATH = "/chat/completions"
 CALLS_MAX = 40
@@ -785,6 +788,56 @@ class Agent:
         return to_keep(earlier, current), {**result, "num_turns": calls}
 
 
+class PiAgent(Agent):
+    """Pi runs the model/tool loop. Only the tools offered by this process can execute here; their results return on Pi's stdin."""
+
+    async def turn(self, earlier, question):
+        current = [{"role": "user", "content": question}]
+        kept = within_budget(earlier, current, fixed=_size([self.system]))
+        data = pi_request(self.host, self.model, question, self.system["content"], tools=[spec["function"] for spec in self.specs], history=[m for turn in kept for m in turn], limit=self.calls_max)
+        proc = await asyncio.create_subprocess_exec(*PI_COMMAND, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env={**self.env, "PI_OFFLINE": "1"}, limit=REPLY_MAX_BYTES)
+        try:
+            proc.stdin.write(data)
+            await proc.stdin.drain()
+            while line := await proc.stdout.readline():
+                event = scrub(json.loads(line))
+                if event["type"] == "result":
+                    if event["is_error"]:
+                        event["api_error_status"] = "unavailable"
+                    return to_keep(earlier, current), event
+                if event["type"] == "execute":
+                    args = event["args"]
+                    if event["name"] not in self.offered or not isinstance(args, dict) or len(json.dumps(args)) > ARGUMENTS_MAX:
+                        output, error = TOOL_FAILED, True
+                    else:
+                        output, error = await self.run_tool({"name": event["name"], "input": args, "problem": None})
+                    proc.stdin.write((json.dumps({"text": cut(clean(output), OUTPUT_CUT), "error": error}) + "\n").encode("ascii"))
+                    await proc.stdin.drain()
+                elif event["type"] == "assistant":
+                    text, tools = cut(event["text"], TEXT_CUT), event["tools"]
+                    blocks = [{"type": "text", "text": text}] if text else []
+                    message = {"role": "assistant", "content": text}
+                    if tools:
+                        message["tool_calls"] = [{"id": t["id"], "type": "function", "function": {"name": t["name"], "arguments": json.dumps(t["arguments"])}} for t in tools]
+                        blocks.extend({"type": "tool_use", "name": t["name"], "id": t["id"], "input": t["arguments"]} for t in tools)
+                    if not _message_ok(message, set()):
+                        raise BadReply("invalid tool calls")
+                    current.append(message)
+                    self.emit({"type": "assistant", "message": {"role": "assistant", "content": blocks}})
+                elif event["type"] == "tool":
+                    text = cut(event["text"], OUTPUT_CUT)
+                    current.append({"role": "tool", "tool_call_id": event["id"], "content": text})
+                    self.emit({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": event["id"], "content": text, "is_error": event["error"]}]}})
+        except (BadReply, ValueError, OSError, KeyError, TypeError, RecursionError) as error:
+            _log(f"Pi turn failed ({kind_of(error)})")
+        finally:
+            if proc.returncode is None:
+                with contextlib.suppress(ProcessLookupError):
+                    proc.kill()
+            await proc.wait()
+        return earlier, {"is_error": True, "result": TURN_FAILED, "api_error_status": "unavailable"}
+
+
 class _Ended(Exception):
     pass
 
@@ -799,7 +852,7 @@ def settings(environ):
     except ValueError:
         raise ValueError("SDP_CHAT_GATEWAY must be an IPv4 address") from None
     model = environ.get("SDP_CHAT_MODEL", "")
-    if not MODEL_NAME.fullmatch(model):
+    if not (PI_MODEL if environ.get("SDP_CHAT_PI") == "1" else MODEL_NAME).fullmatch(model):
         raise ValueError("SDP_CHAT_MODEL must be a model name")
     databases = [name for name in environ.get("SDP_CHAT_DATABASES", "").split(",") if name]
     if any(name not in claude.DATABASES for name in databases) or len(set(databases)) != len(databases):
@@ -835,7 +888,8 @@ async def _run(gateway, model, databases, home, files, question, queue=False, qu
     started = time.monotonic()
     servers = await open_servers(databases, gateway, queue)
     try:
-        agent = Agent(gateway, claude.MODEL_PORT, model, files, dict(os.environ), servers, queue=queue, query_seconds=query_seconds, prompt=prompt)
+        backend = PiAgent if os.environ.get("SDP_CHAT_PI") == "1" else Agent
+        agent = backend(gateway, claude.MODEL_PORT, model, files, dict(os.environ), servers, queue=queue, query_seconds=query_seconds, prompt=prompt)
         turns, result = await agent.turn(load_history(home), question)
     finally:
         for server in servers:

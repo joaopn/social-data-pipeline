@@ -161,10 +161,10 @@ def command(executable, home, session, resume, databases, queue=False, model=Non
     ]
 
 
-def title_command(executable):
-    """The argument list of a title run (measured, see the module's text): `haiku`, no tools, no MCP server, no setting source but `SETTINGS`, no skills or commands, no session kept, low effort, the instruction as the whole system prompt, one JSON result; the question comes on standard input."""
+def title_command(executable, model=TITLE_MODEL):
+    """The argument list of a title run (measured, see the module's text): the chosen model (formerly always `haiku`), no tools, no MCP server, no setting source but `SETTINGS`, no skills or commands, no session kept, low effort, the instruction as the whole system prompt, one JSON result; the question comes on standard input."""
     return [
-        executable, "-p", "--model", TITLE_MODEL, "--tools", "", "--strict-mcp-config",
+        executable, "-p", "--model", model, "--tools", "", "--strict-mcp-config",
         "--setting-sources", "", "--settings", SETTINGS, "--disable-slash-commands", "--no-session-persistence",
         "--effort", "low", "--system-prompt", TITLE_INSTRUCTION, "--output-format", "json",
     ]
@@ -564,7 +564,7 @@ class ClaudeCode:
         """The binary of this turn or title: the fixed `executable`, else `installed_binary`. Raises BackendUnavailable."""
         return self.executable if self.executable is not None else installed_binary(self.install_folder)
 
-    def title(self, text, seconds=TITLE_SECONDS):
+    def title(self, text, seconds=TITLE_SECONDS, model=TITLE_MODEL):
         """A title for a chat that starts with `text`: one `claude -p` run of `title_command` with the environment of a turn (the gateway, no databases), in a new folder of its own under the system's temporary folder (its `HOME`, `CLAUDE_CONFIG_DIR`, scratch and working folders; never a chat's), removed afterwards; within `seconds`. Returns (text, cost in USD or None); raises TitleFailed, BackendUnavailable (no Claude Code installed) or OSError."""
         executable = self.binary()
         folder = tempfile.mkdtemp(prefix="sdp-title-")
@@ -572,7 +572,7 @@ class ClaudeCode:
             home, config, tmp, cwd = (os.path.join(folder, name) for name in ("home", "config", "tmp", "cwd"))
             for path in (home, config, tmp, cwd):
                 os.mkdir(path, 0o700)
-            data = run_bounded(title_command(executable), environment(home, config, tmp, self.gateway), cwd, text.encode("utf-8"), seconds)
+            data = run_bounded(title_command(executable, model), environment(home, config, tmp, self.gateway), cwd, text.encode("utf-8"), seconds)
         finally:
             shutil.rmtree(folder, ignore_errors=True)
         return title_of(data)

@@ -631,6 +631,7 @@ class _Chat:
         self.turns = meta.get("turns", 0)
         self.resume = meta.get("resume") is True and "session" in meta
         self.model = meta.get("model")
+        self.handoff = meta.get("handoff") is True
         self.lock = threading.Lock()
         self.offsets = None
         self.size = 0
@@ -685,7 +686,7 @@ def clean_cost(value):
     return value if 0 <= value <= TITLE_COST_MAX else None
 
 
-def _checked_meta(data, title_max, models=()):
+def _checked_meta(data, title_max, models=(), agents=None):
     """The fields of a `meta.json` that have the right types; others are dropped (a title that cannot be sent too, a model that is not one of `models`); `title_by` is `question` unless it is one of TITLE_BY."""
     try:
         doc = framing.decode(data)
@@ -704,7 +705,13 @@ def _checked_meta(data, title_max, models=()):
         meta["turns"] = doc["turns"]
     if doc.get("resume") is True:
         meta["resume"] = True
-    if isinstance(doc.get("model"), str) and doc["model"] in models:
+    if agents:
+        if doc.get("agents") is True:
+            meta["model"] = agents.saved_model(doc.get("model"), True)
+            meta["handoff"] = doc.get("handoff") is True
+        else:
+            meta["legacy"] = doc.get("model")
+    elif isinstance(doc.get("model"), str) and doc["model"] in models:
         meta["model"] = doc["model"]
     return meta
 
@@ -719,8 +726,8 @@ class Runner:
         self.tmp = tmp
         self.backend = backend
         self.backend_name = backend_name
-        self.models = tuple(backend.models)
-        self.model_default = backend.model_default
+        self.agents = backend if backend_name == "agents" else None
+        self.models, self.model_default = ((), None) if self.agents else (tuple(backend.models), backend.model_default)
         self.databases = list(databases)
         self.queue = bool(queue)
         self.auto_title = bool(auto_title)
@@ -778,12 +785,23 @@ class Runner:
                 with contextlib.suppress(OSError):
                     fd = _open_regular(chat_fd, META_NAME, os.O_RDONLY)
                     try:
-                        meta = _checked_meta(_read_at_most(fd, META_MAX_BYTES), self.limits.title_max, self.models)
+                        meta = _checked_meta(_read_at_most(fd, META_MAX_BYTES), self.limits.title_max, self.models, self.agents)
                     finally:
                         os.close(fd)
+                chat = _Chat(name, meta)
+                if "legacy" in meta:
+                    transcript = self._open_transcript(chat_fd, chat)
+                    if transcript is not None:
+                        os.close(transcript)
+                        chat.resume = True
+                    history = False
+                    with contextlib.suppress(OSError), _folder_of(chat_fd, "home/openai-session.json") as (home, filename):
+                        os.close(_open_regular(home, filename, os.O_RDONLY))
+                        history = True
+                    chat.model = self.agents.saved_model(meta["legacy"], False, resume=chat.resume, history=history)
             finally:
                 os.close(chat_fd)
-            self._chats[name] = _Chat(name, meta)
+            self._chats[name] = chat
 
     @contextlib.contextmanager
     def _chat_fd(self, chat):
@@ -798,7 +816,11 @@ class Runner:
 
     def _save_meta(self, chat, chat_fd):
         """Write the chat's `meta.json` from its fields, replaced whole. A chat that is listed is written under its lock (the caller holds it), with the field it changes set under the same lock, so that a rename and a turn's own writes never put back an older title."""
-        _replace(chat_fd, META_NAME, (json.dumps(chat.meta(), ensure_ascii=False) + "\n").encode("utf-8"))
+        meta = chat.meta()
+        if self.agents:
+            meta["agents"] = True
+            meta["handoff"] = chat.handoff
+        _replace(chat_fd, META_NAME, (json.dumps(meta, ensure_ascii=False) + "\n").encode("utf-8"))
 
     # ── the log ───────────────────────────────────────────────────────────
 
@@ -1086,7 +1108,8 @@ class Runner:
                     return
                 before = self._snapshot(chat_fd)
                 tmp = self._fresh_scratch(chat.id)
-                process, translator = self.backend.turn(chat_fd, os.path.join(self.work, chat.id, "home"), os.path.join(tmp, "home"), os.path.join(self.work, chat.id, "files"), tmp, text, chat.session, chat.resume, model, prompt=prompt)
+                backend = self.agents.select(model) if self.agents else self.backend
+                process, translator = backend.turn(chat_fd, os.path.join(self.work, chat.id, "home"), os.path.join(tmp, "home"), os.path.join(self.work, chat.id, "files"), tmp, text, chat.session, chat.resume, model, prompt=prompt)
                 with self._lock:
                     chat.process = process
                     if chat.stop_asked:
@@ -1240,6 +1263,10 @@ class Runner:
                 self._append(chat, "error", {"message": ended_with(process.returncode if process.returncode is not None else -1)})
             if end is None or reason is not None:
                 end = {"is_error": True, "cost_usd": end["cost_usd"] if end else None, "duration_ms": int((time.monotonic() - started) * 1000), "turns": end["turns"] if end else None}
+            if chat.handoff and not end["is_error"]:
+                with contextlib.suppress(OSError, _Refusal), self._chat_fd(chat) as meta_fd, chat.lock:
+                    chat.handoff = False
+                    self._save_meta(chat, meta_fd)
             self._append(chat, "end", end, last=True, ending=token)
         finally:
             with chat.lock:
@@ -1282,14 +1309,21 @@ class Runner:
             raise _Refusal("not_found")
         return chat
 
-    def _model_of(self, request):
+    def _model_of(self, request, chat=None):
         """The request's `model`: a name of the allow-list or None (the back end's default); refused `bad_request` when it is not text or null, `model_not_allowed` when it is not in the list."""
-        value = request["model"]
+        models, default = self.agents.catalog() if self.agents else (self.models, None)
+        value = request.get("model")
         if value is None:
-            return None
+            if not self.agents:
+                return None
+            value = chat.model if chat else default
+            if value is None and not chat:
+                return None
+            if value is None:
+                raise _Refusal("model_not_allowed")
         if not isinstance(value, str):
             raise _Refusal("bad_request")
-        if value not in self.models:
+        if value not in models:
             raise _Refusal("model_not_allowed")
         return value
 
@@ -1300,7 +1334,8 @@ class Runner:
         return value
 
     def _op_hello(self, request):
-        return {"version": PROTOCOL, "backend": self.backend_name, "databases": list(self.databases), "queue": self.queue, "models": list(self.models), "model_default": self.model_default}
+        models, default = self.agents.catalog() if self.agents else (self.models, self.model_default)
+        return {"version": PROTOCOL, "backend": self.backend_name, "databases": list(self.databases), "queue": self.queue, "models": list(models), "model_default": default}
 
     def _op_chat_list(self, request):
         with self._lock:
@@ -1332,7 +1367,7 @@ class Runner:
             raise ValueError("not readable") from None
 
     def _op_chat_new(self, request):
-        model = self._model_of(request) if "model" in request else None
+        model = self._model_of(request)
         prompt = self._deployment_prompt()
         with self._lock:
             if self._stopping:
@@ -1358,6 +1393,20 @@ class Runner:
             self._chats[chat_id] = chat
         return {"chat": chat_id}
 
+    def _handoff(self, chat):
+        """On an explicit agent change share recent visible conversation, not the other agent's private session or tool output."""
+        offset = max(0, len(chat.offsets) - self.limits.events_limit_max)
+        lines = []
+        while offset < len(chat.offsets):
+            page = self._read_events(chat, offset, self.limits.events_limit_max)
+            for event in page["events"]:
+                if event.get("type") in ("user", "text") and isinstance(event.get("text"), str):
+                    role = "User" if event["type"] == "user" else "Assistant"
+                    lines.append(f"{role}: {event['text']}")
+            offset = page["next"]
+        recent = "\n".join(lines)[-self.limits.text_max:]
+        return f"Recent conversation before switching agents:\n{recent}\n\nCurrent question:\n" if recent else ""
+
     def _op_chat_send(self, request):
         chat = self._chat_of(request)
         text = request["text"]
@@ -1367,8 +1416,7 @@ class Runner:
             text.encode("utf-8")
         except UnicodeEncodeError:
             raise _Refusal("bad_request") from None
-        changed = "model" in request
-        model = self._model_of(request) if changed else None
+        model = self._model_of(request, chat) if self.agents or "model" in request else chat.model
         with self._lock:
             if self._stopping:
                 raise _Refusal("unavailable")
@@ -1390,6 +1438,11 @@ class Runner:
                 full = chat.full
             if full:
                 raise _Refusal("chat_full")
+            # A failed switch still selects the new model, but the history remains with the previous agent until a successful turn. Switching back cancels the pending handoff.
+            handoff = chat.handoff
+            if self.agents and chat.turns and (chat.model is None or (":" in model) != (":" in chat.model)):
+                handoff = not handoff
+            turn_text = self._handoff(chat) + text if handoff else text
             offset = self._append(chat, "user", {"text": text})
             if offset is None:
                 raise _Refusal("chat_full")
@@ -1399,12 +1452,12 @@ class Runner:
                     chat.title = " ".join(text.split())[: self.limits.title_max]
                     chat.title_by = "question"
                 chat.turns += 1
-                if changed:
-                    chat.model = model
+                chat.model = model
+                chat.handoff = handoff
                 with contextlib.suppress(OSError):
                     self._save_meta(chat, chat_fd)
             token = chat.token = object()
-            chat.thread = threading.Thread(target=self._turn, args=(chat, text, token, offset, chat.model), name=f"turn-{chat.id}", daemon=True)
+            chat.thread = threading.Thread(target=self._turn, args=(chat, turn_text, token, offset, model), name=f"turn-{chat.id}", daemon=True)
             chat.thread.start()
         except BaseException:
             with self._lock:
@@ -1412,12 +1465,12 @@ class Runner:
                 self._running -= 1
             raise
         if titled and self.auto_title:
-            self._title_later(chat, text)
+            self._title_later(chat, text, model)
         return {"offset": offset}
 
     # ── generated titles ──────────────────────────────────────────────────
 
-    def _title_later(self, chat, text):
+    def _title_later(self, chat, text, model):
         """Start a title job for the chat's first question, when fewer than `titles_max` run; else it is skipped and the question's title stays."""
         with self._lock:
             if self._stopping:
@@ -1426,7 +1479,7 @@ class Runner:
                 _log("a title was not made: as many titles as may run at once are being made")
                 return
             self._titling += 1
-        thread = threading.Thread(target=self._title_job, args=(chat, text[: self.limits.title_text_max]), name=f"title-{chat.id}", daemon=True)
+        thread = threading.Thread(target=self._title_job, args=(chat, text[: self.limits.title_text_max], model), name=f"title-{chat.id}", daemon=True)
         try:
             thread.start()
         except RuntimeError:
@@ -1434,12 +1487,15 @@ class Runner:
             with self._lock:
                 self._titling -= 1
 
-    def _title_job(self, chat, text):
+    def _title_job(self, chat, text, model):
         """Ask the back end for a title and store it (`_store_title`); whatever fails is logged by its kind only and the question's title stays."""
         try:
             started = time.monotonic()
             try:
-                answer = self.backend.title(text, self.limits.title_seconds)
+                if self.agents:
+                    answer = self.agents.title(text, self.limits.title_seconds, model)
+                else:
+                    answer = self.backend.title(text, self.limits.title_seconds)
             except Exception as error:
                 _log(f"a title could not be made ({type(error).__name__})")
                 return

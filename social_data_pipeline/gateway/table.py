@@ -13,7 +13,10 @@ from dataclasses import dataclass, field, fields
 MODEL_ANTHROPIC = "model-anthropic"
 MODEL_OPENAI = "model-openai"
 MCP = "mcp"
-MODEL_KINDS = (MODEL_ANTHROPIC, MODEL_OPENAI)
+CODEX = "codex"
+OPENAI_RESPONSES = "openai-responses"
+RESPONSES = (CODEX, OPENAI_RESPONSES)
+MODEL_KINDS = (MODEL_ANTHROPIC, MODEL_OPENAI, *RESPONSES)
 
 _HOST = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?")
 _BASE = re.compile(r"(?:/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)*")
@@ -81,9 +84,12 @@ class Table:
     listeners: tuple
     credential_file: str = ""
     limits: Limits = field(default_factory=Limits)
+    agents_dir: str = ""
 
 
 _KIND_KEYS = {
+    CODEX: ({"port", "kind"}, set()),
+    OPENAI_RESPONSES: ({"port", "kind"}, set()),
     MODEL_ANTHROPIC: ({"port", "kind", "beta_allowed", "models"}, {"tool_types_allowed"}),
     MODEL_OPENAI: ({"port", "kind", "upstream", "model"}, set()),
     MCP: ({"port", "kind", "upstream", "paths"}, {"secret_file"}),
@@ -144,6 +150,10 @@ def _listener(doc, i):
         raise ConfigError(f"{where}.kind: must be one of {', '.join(_KIND_KEYS)}")
     _keys(doc, where, *_KIND_KEYS[kind])
     port = _int(doc["port"], f"{where}.port", 1, 65535)
+    if kind == CODEX:
+        return Listener(port, kind, Upstream("https", "chatgpt.com", 443, "/backend-api"))
+    if kind == OPENAI_RESPONSES:
+        return Listener(port, kind, Upstream("https", "api.openai.com", 443, "/v1"))
     if kind == MODEL_ANTHROPIC:
         models = _tokens(doc["models"], f"{where}.models")
         if not models:
@@ -178,7 +188,7 @@ def _limits(doc):
 
 def parse(doc):
     """Return the `Table` of a decoded config document, or raise `ConfigError` naming the key."""
-    _keys(doc, "", {"listen", "listeners"}, {"credential_file", "limits"})
+    _keys(doc, "", {"listen", "listeners"}, {"credential_file", "agents_dir", "limits"})
     listen = doc["listen"]
     try:
         address = ipaddress.ip_address(listen) if isinstance(listen, str) else None
@@ -196,9 +206,15 @@ def parse(doc):
     credential_file = doc.get("credential_file", "")
     if not isinstance(credential_file, str):
         raise ConfigError("credential_file: must be a path")
-    if not credential_file and any(lst.kind in MODEL_KINDS for lst in parsed):
+    agents_dir = doc.get("agents_dir", "")
+    if "agents_dir" in doc:
+        if not isinstance(agents_dir, str) or not agents_dir.startswith("/") or "\0" in agents_dir or "credential_file" in doc:
+            raise ConfigError("agents_dir: use an absolute path instead of credential_file")
+    elif any(lst.kind in RESPONSES for lst in parsed):
+        raise ConfigError("agents_dir: required for Responses listeners")
+    if not agents_dir and not credential_file and any(lst.kind in MODEL_KINDS for lst in parsed):
         raise ConfigError("credential_file: required when a model listener exists")
-    return Table(str(address), parsed, credential_file, _limits(doc.get("limits", {})))
+    return Table(str(address), parsed, credential_file, _limits(doc.get("limits", {})), agents_dir)
 
 
 def load(path):

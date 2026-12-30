@@ -165,5 +165,5 @@ def test_the_package_imports_only_the_standard_library():
     code = "import sys, social_data_pipeline.gateway.__main__; print(' '.join(sorted(sys.modules)))"
     loaded = subprocess.run([sys.executable, "-S", "-c", code], cwd=REPO, capture_output=True, text=True, check=True, timeout=WAIT).stdout.split()
     ours = {m for m in loaded if m.split(".")[0] == "social_data_pipeline"}
-    assert ours == {"social_data_pipeline", "social_data_pipeline.gateway", "social_data_pipeline.gateway.__main__", "social_data_pipeline.gateway.server", "social_data_pipeline.gateway.rules", "social_data_pipeline.gateway.table"}
+    assert ours == {"social_data_pipeline", "social_data_pipeline.gateway", "social_data_pipeline.gateway.__main__", "social_data_pipeline.gateway.server", "social_data_pipeline.gateway.rules", "social_data_pipeline.gateway.table", "social_data_pipeline.gateway.connections", "social_data_pipeline.gateway.codex"}
     assert {m.split(".")[0] for m in loaded} - {"social_data_pipeline"} <= set(sys.stdlib_module_names) | {"__main__"}

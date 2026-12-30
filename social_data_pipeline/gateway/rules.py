@@ -7,7 +7,7 @@ import json
 import re
 from dataclasses import dataclass
 
-from .table import MCP, MODEL_ANTHROPIC, MODEL_OPENAI
+from .table import CODEX, MCP, MODEL_ANTHROPIC, MODEL_OPENAI, OPENAI_RESPONSES, RESPONSES
 
 MAX_HEADER_LINES = 64
 MAX_HEADER_BYTES = 16 * 1024
@@ -21,6 +21,8 @@ MAX_ELEMENTS = 1_000_000  # commas outside strings
 # The top-level keys of a model body. Anthropic: the keys measured from the requests of the pinned Claude Code, plus `tool_choice`, `temperature` and `stop_sequences`.
 ANTHROPIC_KEYS = frozenset({"model", "messages", "system", "tools", "tool_choice", "max_tokens", "stream", "metadata", "thinking", "output_config", "context_management", "temperature", "stop_sequences"})
 OPENAI_KEYS = frozenset({"model", "messages", "tools", "tool_choice", "parallel_tool_calls", "stream", "stream_options", "temperature", "top_p", "max_tokens", "max_completion_tokens", "stop", "seed", "presence_penalty", "frequency_penalty", "response_format", "reasoning_effort", "user"})
+RESPONSES_KEYS = frozenset({"model", "input", "instructions", "store", "stream", "tools", "tool_choice", "parallel_tool_calls", "reasoning", "text", "include", "prompt_cache_key", "prompt_cache_retention", "prompt_cache_options", "temperature", "top_p", "max_output_tokens"})
+_MODEL_PATHS = {MODEL_OPENAI: "/chat/completions", CODEX: "/codex/responses", OPENAI_RESPONSES: "/responses"}
 _SOURCE_TYPES = ("base64", "text", "content")
 
 _METHOD = re.compile(rb"[A-Z]{1,16}")
@@ -129,8 +131,8 @@ def route(listener, head):
         if head.method != "POST" or head.path not in _ANTHROPIC_PATHS or head.query not in (None, "beta=true"):
             raise Refused("not_in_table", 404)
         return Route("POST", head.path + ("" if head.query is None else "?beta=true"), head.path)
-    if listener.kind == MODEL_OPENAI:
-        if head.method != "POST" or head.path != "/chat/completions" or head.query is not None:
+    if listener.kind in _MODEL_PATHS:
+        if head.method != "POST" or head.path != _MODEL_PATHS[listener.kind] or head.query is not None:
             raise Refused("not_in_table", 404)
         return Route("POST", listener.upstream.base + head.path, head.path)
     if head.method not in ("GET", "POST", "DELETE"):
@@ -191,15 +193,24 @@ def check_body(listener, body):
         return
     doc = _load_object(body)
     anthropic = listener.kind == MODEL_ANTHROPIC
-    if not doc.keys() <= (ANTHROPIC_KEYS if anthropic else OPENAI_KEYS):
+    responses = listener.kind in RESPONSES
+    keys = ANTHROPIC_KEYS if anthropic else RESPONSES_KEYS if responses else OPENAI_KEYS
+    if listener.kind == MODEL_OPENAI and doc.get("store") is False:
+        keys = keys | {"store"}
+    if not doc.keys() <= keys:
         raise Refused("top_level_key", 403)
     model = doc.get("model")
-    if not isinstance(model, str) or model not in (listener.models if anthropic else (listener.model,)):
+    if not isinstance(model, str) or (not responses and model not in (listener.models if anthropic else (listener.model,))):
         raise Refused("model", 403)
     tools = doc.get("tools")
     allowed = _anthropic_tool if anthropic else _openai_tool
     if "tools" in doc and (not isinstance(tools, list) or not all(allowed(listener, t) for t in tools)):
         raise Refused("tool_type", 403)
+    if responses:
+        if doc.get("store") is not False or doc.get("stream") is not True or not _responses_content_ok(doc):
+            raise Refused("content_source", 403)
+        # The model list lives with the credential and must be checked against the same snapshot used for forwarding.
+        return model
     if not (_anthropic_content_ok(doc) if anthropic else _openai_content_ok(doc)):
         raise Refused("content_source", 403)
 
@@ -246,18 +257,56 @@ def _openai_content_ok(doc):
     return True
 
 
+def _responses_content_ok(doc):
+    """Only inline messages and Pi's replayed reasoning, function calls and results. No file IDs, item references or hosted tools."""
+    choice = doc.get("tool_choice", "auto")
+    if choice not in ("auto", "none", "required") and not (isinstance(choice, dict) and choice.get("type") == "function"):
+        return False
+    items = doc.get("input")
+    if not isinstance(items, list):
+        return False
+    for item in items:
+        if not isinstance(item, dict):
+            return False
+        kind = item.get("type", "message")
+        if kind in ("reasoning", "function_call"):
+            continue
+        if kind not in ("message", "function_call_output"):
+            return False
+        content = item.get("content" if kind == "message" else "output")
+        if isinstance(content, str):
+            continue
+        if not isinstance(content, list):
+            return False
+        for part in content:
+            if not isinstance(part, dict) or "file_id" in part:
+                return False
+            if part.get("type") in ("input_text", "output_text"):
+                continue
+            url = part.get("image_url")
+            if part.get("type") != "input_image" or not isinstance(url, str) or not url.startswith("data:"):
+                return False
+    return True
+
+
 def _clean(value):
     return value if len(value) <= MAX_VALUE and value.isascii() and not any(c in value for c in "\r\n\0") else None
 
 
-def upstream_headers(listener, head, credential, length, secret=""):
+def upstream_headers(listener, head, credential, length, secret="", account_id=""):
     """The headers of the upstream request, built from the table: `Host`, the gateway's `Authorization` for a model kind, the listener's secret as `x-sdp-assistant` for an `mcp` listener that has one, a computed `Content-Length` and the allow-listed client headers."""
     out = [("Host", listener.upstream.host_header)]
     if listener.kind != MCP:
         out.append(("Authorization", f"Bearer {credential}"))
     elif secret:
         out.append((SECRET_HEADER, secret))
-    names = _PASS_ALL + _PASS_KIND[listener.kind]
+    if listener.kind == CODEX:
+        out.extend([("chatgpt-account-id", account_id), ("originator", "pi"), ("OpenAI-Beta", "responses=experimental")])
+    if listener.kind in RESPONSES:
+        out.extend([("content-type", "application/json"), ("accept", "text/event-stream")])
+        names = ()
+    else:
+        names = _PASS_ALL + _PASS_KIND[listener.kind]
     seen = set()
     for name, value in head.headers:
         if name in names and name not in seen and _clean(value) is not None:

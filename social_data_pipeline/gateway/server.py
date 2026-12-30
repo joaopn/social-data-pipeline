@@ -18,8 +18,8 @@ import threading
 import time
 from collections import deque
 
-from . import rules
-from .table import MCP, MODEL_ANTHROPIC, MODEL_KINDS, ConfigError
+from . import connections, rules
+from .table import MCP, MODEL_ANTHROPIC, MODEL_KINDS, RESPONSES, ConfigError
 
 _LOOPBACK = ("127.0.0.1", "::1", "localhost")
 BODY_CHECKS = 2  # model bodies parsed and checked at the same time
@@ -87,7 +87,7 @@ class Gateway:
 
     `secrets` holds, by the listeners' order, the secret read from each `mcp` listener's `secret_file` ('' for one without); it is sent only on that listener.
 
-    `test_upstream` (tests only, never reached from the config file or the command line) is a loopback `http://` `Upstream` that replaces the fixed `model-anthropic` upstream and allows `http://` for `model-openai`.
+    `test_upstream` (tests only, never reached from the config file or the command line) is a loopback `http://` `Upstream` that replaces the fixed `model-anthropic` upstream and allows `http://` for `model-openai`. With `agents_dir` it replaces the connection destination of every model listener, keeping each configured path and host header.
     """
 
     def __init__(self, table, credential, *, secrets=None, log=_stdout, clock=time.monotonic, sleep=time.sleep, test_upstream=None):
@@ -95,12 +95,16 @@ class Gateway:
             raise ValueError("test_upstream must be a loopback http:// address")
         listeners = []
         for i, lst in enumerate(table.listeners):
-            if lst.kind == MODEL_ANTHROPIC and test_upstream is not None:
+            if lst.kind == MODEL_ANTHROPIC and test_upstream is not None and not table.agents_dir:
                 lst = dataclasses.replace(lst, upstream=test_upstream)
             if lst.kind in MODEL_KINDS and lst.upstream.scheme != "https" and test_upstream is None:
                 raise ConfigError(f"listeners[{i}].upstream: must be https://")
             listeners.append(lst)
-        if any(lst.kind in MODEL_KINDS for lst in listeners) and not credential:
+        self._agents_dir = table.agents_dir
+        self._test_upstream = test_upstream if self._agents_dir else None
+        if not self._agents_dir and any(lst.kind in RESPONSES for lst in listeners):
+            raise ConfigError("agents_dir: required for Responses listeners")
+        if any(lst.kind in MODEL_KINDS for lst in listeners) and not credential and not self._agents_dir:
             raise ConfigError("credential_file: required when a model listener exists")
         secrets = tuple(secrets) if secrets is not None else ("",) * len(listeners)
         if len(secrets) != len(listeners):
@@ -252,22 +256,24 @@ class Gateway:
             if not self._checks.acquire(timeout=max(0.0, body_deadline - time.monotonic())):
                 raise _Limited(1)
             try:
-                rules.check_body(lst, body)
+                model = rules.check_body(lst, body)
             finally:
                 self._checks.release()
-        headers = rules.upstream_headers(lst, head, self._credential, len(body), self._secrets[index])
         if lst.kind == MCP:
+            headers = rules.upstream_headers(lst, head, "", len(body), self._secrets[index])
             idle = limits.mcp_stream_idle_timeout if route.stream else limits.mcp_idle_timeout
             return self._forward(client, lst, route, headers, body, idle, rec)
         if not self._streams[index].take():
             raise _Limited(1)
         try:
+            credential, account = connections.credentials(self._agents_dir, lst, model) if self._agents_dir else (self._credential, "")
+            headers = rules.upstream_headers(lst, head, credential, len(body), account_id=account)
             self._forward(client, lst, route, headers, body, limits.model_idle_timeout, rec)
         finally:
             self._streams[index].give()
 
     def _forward(self, client, lst, route, headers, body, idle, rec):
-        up = lst.upstream
+        up = self._test_upstream if self._test_upstream and lst.kind in MODEL_KINDS else lst.upstream
         timeout = self._limits.connect_timeout
         if up.scheme == "https":
             conn = http.client.HTTPSConnection(up.host, up.port, timeout=timeout, context=self._tls)
@@ -291,6 +297,9 @@ class Gateway:
                 raise rules.Refused("upstream_redirect", 502)
             if not (200 <= resp.status < 300 or 400 <= resp.status < 600):
                 raise rules.Refused("upstream_status", 502)
+            if self._agents_dir and lst.kind in MODEL_KINDS and resp.status >= 400:
+                # Provider diagnostics can echo part of an API key or account identifier.
+                raise rules.Refused("provider_error", resp.status)
             lines = [f"HTTP/1.1 {resp.status} {_phrase(resp.status)}\r\n"]
             lines += [f"{name}: {value}\r\n" for name, value in rules.response_headers(resp.getheaders())]
             no_body = resp.status in (204, 205)

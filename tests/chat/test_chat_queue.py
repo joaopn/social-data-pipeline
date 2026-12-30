@@ -135,7 +135,7 @@ def test_claude_codes_command_line_and_mcp_config_with_the_queue_are_pinned():
         "--mcp-config", "/work/c_0123456789ab/home/mcp.json", "--strict-mcp-config", "--tools", "Bash,Read,Write,Edit,Glob,Grep",
         "--permission-mode", "dontAsk", "--allowedTools", "Bash,Read,Write,Edit,Glob,Grep,mcp__postgres,mcp__jobs",
         "--setting-sources", "", "--settings", '{"disableAllHooks":true,"enabledPlugins":{"cc-plugin-agents-md@builtin":false,"cc-plugin-privacy@builtin":false,"cc-plugin-plugin-authoring@builtin":false}}',
-        "--append-system-prompt", ROLE + "\n\n" + QUEUE_PARAGRAPH, "--session-id", SESSION,
+        "--append-system-prompt", ROLE + "\n\n" + QUEUE_PARAGRAPH, "--system-prompt-snapshot", "off", "--session-id", SESSION,
     ]
     without = claude.command("/usr/local/bin/claude", HOME, SESSION, False, ["postgres"])
     assert without[without.index("--allowedTools") + 1] == "Bash,Read,Write,Edit,Glob,Grep,mcp__postgres" and without[without.index("--append-system-prompt") + 1] == ROLE

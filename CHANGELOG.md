@@ -28,6 +28,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Chat: with `claude-code`, a chat made before an update gets the assistant's current instructions. It kept those of its first question, so asking it to build the document wrote an ordinary file. Run `python sdp.py chat rebuild` to pick it up.
 - Web UI: while Docker cannot be asked, a run started in a terminal stays in the Management window's left column, in the list and in the number beside **Runs**; it was taken out as soon as the page had loaded. Run `python sdp.py webui rebuild` to pick it up.
 - Web UI: after an update the browser takes the new scripts and stylesheets with the next page; it could use the old ones for up to an hour. Run `python sdp.py webui rebuild` to pick it up.
 

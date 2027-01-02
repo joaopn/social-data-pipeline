@@ -496,8 +496,8 @@ def install(api, ctx, queue_hooks):
                 if kind == "error" and session_ends(value):
                     return {"error": value}
                 runs = pages.build({"runs": (kind, value)}, {"runs": pages.runs_block})["runs"]
-                # The runs of this deployment's record: a run followed in a terminal is recorded nowhere here.
-                recorded = {row["raw_id"]: row for row in runs["rows"] if row["raw_id"] and row["kind"] != "terminal"} if runs["ok"] else {}
+                # The runs of this deployment's record: a run sent to a worker from a terminal is recorded nowhere here.
+                recorded = {row["raw_id"]: row for row in runs["rows"] if row["raw_id"] and not row["raw_id"].startswith("live-")} if runs["ok"] else {}
             return {"workers": workers, "rows": [dict(row, recorded=recorded.get(row["run_id"])) for row in workers["rows"]]}
 
         made = await worker_states.run(work)
@@ -1104,9 +1104,9 @@ def health_rows(blocks, services, claude):
     if not runs["ok"]:
         rows.append(_not_read("Docker", runs))
     elif runs["docker_available"]:
-        rows.append(_part("ok", "can be asked", "Docker", ["runs started in a terminal are listed"]))
+        rows.append(_part("ok", "can be asked", "Docker", ["runs started in a terminal without a record are listed"]))
     else:
-        rows.append(_part("bad", "cannot be asked", "Docker", ["runs started in a terminal are not listed, and what still runs may not be known"]))
+        rows.append(_part("bad", "cannot be asked", "Docker", ["runs started in a terminal without a record are not listed, and what still runs may not be known"]))
 
     queue_link = ("/queue", "Queue")
     pill, jobs, pending = services["scheduler"], databases["jobs"] if databases["ok"] else None, services["pending"]

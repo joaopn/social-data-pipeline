@@ -38,7 +38,7 @@ LIMIT_NOT_VALID = "the limit is not a whole number in the accepted range"
 OFFSET_NOT_VALID = "the offset is not a whole number in the accepted range"
 NOT_REACHABLE = "Docker cannot be reached"
 NOT_A_FOLDER = "the run state folder is not a real folder (a symbolic link or a file is in its place)"
-DOCKER_NOTE = "  Note: Docker cannot be reached. Runs started in a terminal are not listed, and a recorded run that has not ended and has no live supervisor shows as unknown.\n\n"
+DOCKER_NOTE = "  Note: Docker cannot be reached. Runs started in a terminal without a record are not listed, and a recorded run that has not ended and has no live supervisor shows as unknown.\n\n"
 
 RUN_A = "r20261121T101500-0a1b2c"
 RUN_B = "r20261121T101600-ffffff"

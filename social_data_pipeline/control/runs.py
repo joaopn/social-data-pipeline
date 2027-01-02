@@ -1,6 +1,6 @@
 """Starting a recorded pipeline run: `start_run` checks the request, refuses a second run of the same profile for the same source, creates the run in the run store and starts the process that supervises it (`control.supervise`), which lives on by itself.
 
-Nothing in the terminal starts a recorded run: `sdp run` records nothing. A run started here shows in `sdp runs list` as kind `web`, its output is read with `sdp runs logs` and it is stopped with `sdp runs cancel`.
+A run started with `sdp run` in a terminal is recorded too, but not here: the command creates the run and follows it itself (`runstore.run_attached`), and it shows as kind `terminal`. A run started here shows in `sdp runs list` as kind `web`, its output is read with `sdp runs logs` and it is stopped with `sdp runs cancel`.
 
 What a caller (the host process that serves a browser session) must know:
 
@@ -8,7 +8,7 @@ What a caller (the host process that serves a browser session) must know:
 - The supervisor and, through it, the child and `docker compose` inherit the environment of the process that calls `start_run`, unchanged: keeping that environment free of anything a run must not see is the caller's job.
 - The supervisor's standard output and standard error are the run's log, so a supervisor that cannot even be loaded leaves the interpreter's error text there, and the run then reads as `lost`.
 - The supervisor is started in a session of its own and is not waited for. It ends when the run has ended; a caller that lives long calls `reap_supervisors` now and then (every `start_run` does), so that ended supervisors do not stay in the process table. A service manager that kills every process of the caller's control group when the caller stops ends the supervisors with it; their runs then read as `detached` or `lost`.
-- What stays open: the pipeline's `mongo_ingest` step asks a question inside its container when it meets a truncated file, which a recorded run cannot answer (the question gets end-of-file). A run started with `sdp run` in a terminal that is still in its checks or its image build has no container yet, so the refusal of a second run cannot see it. A supervisor that dies before it has recorded anything (killed, or unable to start in a damaged installation) leaves the run as the store then reports it, `lost` or `detached`.
+- What stays open: the pipeline's `mongo_ingest` step asks a question inside its container when it meets a truncated file, which a recorded run cannot answer (the question gets end-of-file). A run started with `sdp run` in a terminal that is still in its checks has no record yet, so the refusal of a second run cannot see it. A supervisor that dies before it has recorded anything (killed, or unable to start in a damaged installation) leaves the run as the store then reports it, `lost` or `detached`.
 
 `start_task` starts a task the same way: a verb of the allow-list `control.tasks.TASKS` (a CLI action that is not a pipeline profile, such as a download), recorded with kind `task` and the task's label in place of a profile. Its action runs in the supervisor's child; the supervisor never asks Docker about it. What the caller must know is the same as for `start_run`, with every secret field of the request in place of the admin password.
 
@@ -63,8 +63,13 @@ def reap_supervisors():
         return len(_supervisors)
 
 
+def _is_alive_run_of(run, source):
+    """Whether an entry of a listing is alive and belongs to the source. The source of a run started in a terminal without a record may be None (Docker did not hand it over): it then counts for every source."""
+    return run["state"] in _ALIVE_STATES and (run["source"] == source or (run["source"] is None and run["kind"] == runstore.KIND_TERMINAL))
+
+
 def _refuse_a_second_run(root, service_profiles, profile, source):
-    """Raise RunNotStarted when a run of the profile for the source is alive: a recorded run that has not ended and is not lost, or one started in a terminal whose container lives. A terminal run of the profile whose source Docker did not hand over counts: it cannot be told apart. With Docker out of reach nothing can be told, and the run is refused."""
+    """Raise RunNotStarted when a run of the profile for the source is alive: a recorded run that has not ended and is not lost, or one without a record whose container lives. Such a terminal run of the profile whose source Docker did not hand over counts: it cannot be told apart. With Docker out of reach nothing can be told, and the run is refused."""
     listing = runstore.list_runs(root, service_profiles, _EVERY_RUN)
     if not listing["docker_available"]:
         raise errors.RunNotStarted(DOCKER_NOT_REACHABLE, "docker_not_reachable")
@@ -73,11 +78,7 @@ def _refuse_a_second_run(root, service_profiles, profile, source):
             raise errors.RunNotStarted(SOURCE_TASK_ACTIVE, "source_task_active")
         if run["profile"] != profile:
             continue
-        if run["kind"] == runstore.KIND_TERMINAL:
-            active = run["source"] in (source, None)
-        else:
-            active = run["source"] == source and run["state"] in _ALIVE_STATES
-        if active:
+        if _is_alive_run_of(run, source):
             raise errors.RunNotStarted(RUN_ACTIVE, "run_active")
 
 
@@ -196,21 +197,14 @@ def _refuse_beside_a_run_of_the_source(root, service_profiles, source):
     for run in listing["runs"]:
         if run["kind"] == runstore.KIND_TASK:
             continue
-        if run["kind"] == runstore.KIND_TERMINAL:
-            active = run["source"] in (source, None)
-        else:
-            active = run["source"] == source and run["state"] in _ALIVE_STATES
-        if active:
+        if _is_alive_run_of(run, source):
             raise errors.RunNotStarted(SOURCE_RUN_ACTIVE, "source_run_active")
 
 
 def alive_run_of_source(listing, source):
     """The first run of `listing` (`runstore.list_runs`, Docker reachable) that is alive and belongs to the source `source`: a recorded run of it, a pipeline run or a task (a download, an index build), that has not ended and is not lost, or a run started in a terminal whose container lives, its source the same or not handed over by Docker (it cannot be told apart). None when there is none. What the broker refuses `source.configure` and `source.add_classifiers` by: a run reads the files they rewrite."""
     for run in listing["runs"]:
-        if run["kind"] == runstore.KIND_TERMINAL:
-            if run["source"] in (source, None):
-                return run
-        elif run["source"] == source and run["state"] in _ALIVE_STATES:
+        if _is_alive_run_of(run, source):
             return run
     return None
 

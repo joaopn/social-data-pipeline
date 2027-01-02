@@ -45,6 +45,8 @@ LIVE_TIME_OUT = "Not asked: the time for the figures ran out."
 PLATFORM_TITLES = {"reddit": "Reddit", "hf": "Hugging Face", "custom": "Custom"}
 # The profile whose run writes each kind of stage of a `source.progress` answer.
 STAGE_PROFILES = {"parse": "parse", "lingua": "lingua", "classifier": "ml"}
+# The profiles whose name and "failed" are wider than the Problems column, as it names them.
+SHORT_PROFILES = {"mongo_ingest": "MongoDB", "postgres_ingest": "PG ingest", "postgres_ml": "PG ML"}
 # A source's size on disk (`source.size`): the units above bytes, each 1000 times the one before (a literal copy of the CLI's, `sdp source size`), and the size from which the text no longer counts (a million million PB: no disk holds it, and the digits of a larger whole number could raise when written).
 SIZE_UNITS = ("kB", "MB", "GB", "TB", "PB")
 SIZE_SHOWN_MAX = 10 ** 27
@@ -220,7 +222,7 @@ def unfinished_words(count, writing):
 
 
 def writing_of(runs, source):
-    """A function of a profile (`parse`, `lingua`, `ml`) that says whether a run may be writing that stage's files of the source `source` now: True while a pipeline run of that profile on the source, or a task of the source, is alive; None when that cannot be told (the runs were not read; Docker cannot be asked, so runs started in a terminal are not listed; a terminal run of that profile whose source Docker does not hand over); False otherwise. `runs` is a runs block (`ok`, `docker_available`, `rows`) whose rows are the runs alive, with `kind`, `profile` and `source` as text (`-` for none)."""
+    """A function of a profile (`parse`, `lingua`, `ml`) that says whether a run may be writing that stage's files of the source `source` now: True while a pipeline run of that profile on the source, or a task of the source, is alive; None when that cannot be told (the runs were not read; Docker cannot be asked, so runs started in a terminal without a record are not listed; a terminal run of that profile whose source Docker does not hand over); False otherwise. `runs` is a runs block (`ok`, `docker_available`, `rows`) whose rows are the runs alive, with `kind`, `profile` and `source` as text (`-` for none)."""
 
     def writing(profile):
         if not runs.get("ok"):
@@ -375,7 +377,7 @@ def _time(value):
 
 
 def newest_first(runs):
-    """The runs of a runs block by their start, the newest first (`run.list` puts the runs started in a terminal after the recorded ones); a run without one comes last."""
+    """The runs of a runs block by their start, the newest first (`run.list` puts the runs without a record after the recorded ones); a run without one comes last."""
     earliest = datetime.min.replace(tzinfo=timezone.utc)
     return sorted(runs["rows"], key=lambda row: _time(row["started"]) or earliest, reverse=True)
 
@@ -432,6 +434,21 @@ def last_run(runs, name):
     return {"look": run["cls"], "what": "running" if run["cls"] == "run" else what, "when": when, "at": at, "title": exact}
 
 
+def failed_run(runs, name):
+    """The newest pipeline run of the source `name` that failed (it ended with an exit code other than 0) and after which no run of the same profile, classifier and file filter succeeded, a row of `management.runs_rows`; None without one, and when the runs were not read. A task, a cancelled run and a lost one neither fail nor succeed here."""
+    from social_data_pipeline.webui import management  # here, not at the top: it imports this module
+
+    succeeded = []  # a list: a recorded value can be of any JSON shape, and a set takes no list
+    for run in management.runs_rows([row for row in newest_first(runs) if row["source"] == name and row["label"] is None], time.time()) if runs["ok"] else []:
+        # The values as recorded, not as shown: a shown one is cut, and "-" there is also no value.
+        attempt = (run["profile"], run["raw_choice"])
+        if run["cls"] == "ok":
+            succeeded.append(attempt)
+        elif run["cls"] == "bad" and attempt not in succeeded:
+            return run
+    return None
+
+
 def run_files(run, nodes, states):
     """The files done by the step a run alive works on, "30/36", from the steps of its source's graph and their states; None when they are not known, or the run has no step (a task)."""
     steps = [states[node["id"]] for node in nodes if node["profile"] == run["profile"] and node["id"] in states and run_flag(run, "classifier") in (None, node["classifier"])]
@@ -450,7 +467,7 @@ def running_rows(runs, rows):
 
 
 def source_row(row, answers, runs):
-    """One source's row of the Overview: `name`, `href`, `key` (None for a name that is not plain: no link, no figures), `platform` and `detail` (`origin_parts`, None when not known), `size` (`size_figure`, or None), `dumps` (the files in its dumps folder, or None), `steps` (`step_cells`), `left` (the files left to run in all its steps, None when no step's were read), `last` (`last_run`), `run_files` (per id of a run alive on it, `run_files`) and `problems` (each `text`, `title`, `look`: `bad`, `warn` or none, and `href` or None): its failed loads, files that cannot be read, unfinished files that no run writes, and each read that failed. `row` is a row of `sources_block`, `runs` a block of `run.list` (`ok`, `docker_available`, `rows`), `answers` what is known of the source: `settings`, `pending`, `progress`, `status` and `size`, each the answer of its verb, or left out."""
+    """One source's row of the Overview: `name`, `href`, `key` (None for a name that is not plain: no link, no figures), `platform` and `detail` (`origin_parts`, None when not known), `size` (`size_figure`, or None), `dumps` (the files in its dumps folder, or None), `steps` (`step_cells`), `left` (the files left to run in all its steps, None when no step's were read), `last` (`last_run`), `run_files` (per id of a run alive on it, `run_files`) and `problems` (each `text`, `title`, `look`: `bad`, `warn` or none, and `href` or None): its failed loads, its failed run (`failed_run`, with the way to its log), files that cannot be read, unfinished files that no run writes, and each read that failed. `row` is a row of `sources_block`, `runs` a block of `run.list` (`ok`, `docker_available`, `rows`), `answers` what is known of the source: `settings`, `pending`, `progress`, `status` and `size`, each the answer of its verb, or left out."""
     from social_data_pipeline.webui import graph, management, pages  # here, not at the top: two of them import this module
 
     name, problems, unread = row["name"], [], []
@@ -495,6 +512,9 @@ def source_row(row, answers, runs):
         line = f"{failed} failed load{'s' if failed != 1 else ''}"
         loads = [profile for profile in pages.LOAD_VIEWS if (pages.load_figure(status, profile) or {}).get("failed")]
         problems.append({"text": line, "title": line, "look": "bad", "href": f"{row['href']}?tab={management.failed_tab(loads)}" if row["href"] else None})
+    run = failed_run(runs, name)
+    if run:
+        problems.append({"text": f"{SHORT_PROFILES.get(run['profile'], run['profile'])} failed", "title": f"{run['profile']} {run['word']}", "look": "bad", "href": f"{run['href']}#output-title" if run["href"] else None})
     for node in nodes:
         state = states.get(node["id"])
         # A step that failed without a failed load: its files, its state files or its config cannot be read.

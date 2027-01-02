@@ -249,8 +249,9 @@ def databases_verify_block(result):
 
 
 def run_row(run):
-    """One run of a `run.list` answer as a row: every value as text, the id a link when it has the form of a run id, the source a link when it is a plain name. A task (kind `task`: a CLI action started as a run) has `label` and `task` (its verb), shown where a pipeline run shows its profile; both are None for any other run. Raises ShapeError."""
+    """One run of a `run.list` answer as a row: every value as text, the id a link when it has the form of a run id, the source a link when it is a plain name. A task (kind `task`: a CLI action started as a run) has `label` and `task` (its verb), shown where a pipeline run shows its profile; both are None for any other run. `raw_choice` is its classifier and its file filter as recorded (an empty one is None), only to compare runs by (`overview.failed_run`): never shown. Raises ShapeError."""
     _dict(run)
+    flags = run["flags"] if isinstance(run.get("flags"), dict) else {}
     run_id, source, state, kind = run.get("id"), run.get("source"), run.get("state"), run.get("kind")
     return {
         "id": value_text(run_id),
@@ -267,8 +268,9 @@ def run_row(run):
         "ended": value_text(run.get("ended")),
         "exit_code": value_text(run.get("exit_code")),
         "started_by": value_text(run.get("started_by")),
-        "flags": [(text(key), value_text(value)) for key, value in run["flags"].items() if isinstance(key, str)] if isinstance(run.get("flags"), dict) else [],
-        "alive": kind == "terminal" or state in ALIVE_STATES,
+        "flags": [(text(key), value_text(value)) for key, value in flags.items() if isinstance(key, str)],
+        "raw_choice": [None if flags.get(key) == "" else flags.get(key) for key in ("classifier", "filter")],
+        "alive": state in ALIVE_STATES,
     }
 
 

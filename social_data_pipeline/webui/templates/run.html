@@ -10,7 +10,7 @@
   <div class="mt">{% include "_failure.html" %}</div>
   {%- elif block.run is none %}
   <h1 id="facts-title">Run <span class="mono">{{ run_id }}</span></h1>
-  <p class="muted mt">The list of runs does not hold this run: it is not among the newest 1000 recorded runs, or it was started in a terminal and has ended.</p>
+  <p class="muted mt">The list of runs does not hold this run: it is not among the newest 1000 recorded runs, or it was started in a terminal without a record and has ended.</p>
   {%- else %}
   {%- set run = block.run %}
   {%- set state %}<span class="st{{ ' ' ~ run.cls if run.cls }}"{% if run.hint %} title="{{ run.hint }}"{% endif %}><i></i>{{ run.word }}</span>{% endset %}
@@ -27,7 +27,9 @@
     {%- endif %}
     <dt>Source</dt><dd>{% if run.source_href %}<a href="{{ run.source_href }}">{{ run.source }}</a>{% else %}{{ run.source }}{% endif %}</dd>
     <dt>Fields</dt><dd>{% for key, value in run.flags %}<span class="tag">{{ key }}={{ value }}</span> {% else %}<span class="muted">none</span>{% endfor %}</dd>
+    {%- if run.started_by != run.kind %}
     <dt>Started by</dt><dd>{{ run.started_by }}</dd>
+    {%- endif %}
     <dt>State</dt><dd>{{ state }}</dd>
     <dt>Started</dt><dd>{{ run.started }}</dd>
     <dt>Ended</dt><dd>{{ run.ended }}</dd>

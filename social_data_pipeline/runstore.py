@@ -1,10 +1,10 @@
-"""The pipeline runs of one deployment, as the host sees them: runs recorded in a state folder under the deployment root, and runs alive right now that were started in a terminal, found through Docker.
+"""The pipeline runs of one deployment, as the host sees them: runs recorded in a state folder under the deployment root, and runs alive right now that were started in a terminal and have no record, found through Docker.
 
-A recorded run has an id of the form `r<UTC date>T<UTC time>-<6 hex>` and a folder `<root>/.sdp/runs/<id>/` that holds `record.json`, `log`, `lock` and, once a cancel was asked, `cancel`. A terminal run has no folder: it is a container that `docker compose run` started from this deployment's folder for one of the pipeline services, and its id is `live-` plus the first 12 characters of the container id. Every path, the container name and the container label of a run are computed from its id, which is checked against its pattern before it reaches a path or a Docker argument; nothing of that kind is ever read from a record.
+A recorded run has an id of the form `r<UTC date>T<UTC time>-<6 hex>` and a folder `<root>/.sdp/runs/<id>/` that holds `record.json`, `log`, `lock` and, once a cancel was asked, `cancel`. It was started from the web UI or, on Linux, with `sdp run` in a terminal, which creates the run and follows it itself (`run_attached`). A terminal run without a record (its record could not be made, or it was started by an older version) has no folder: it is a container that `docker compose run` started from this deployment's folder for one of the pipeline services, and its id is `live-` plus the first 12 characters of the container id. Every path, the container name and the container label of a run are computed from its id, which is checked against its pattern before it reaches a path or a Docker argument; nothing of that kind is ever read from a record.
 
 The state folder is private to the operator (folders 0700, files 0600) and is created by the first write only: reading never creates anything. No folder or file of the store is reached through a symbolic link: each folder is opened by its own name relative to its parent with O_NOFOLLOW, each file relative to its folder. The state folder and its runs folder must belong to the user who runs the command (one made by a single run as another user, root for instance, is refused), and a file that is written must be a regular file.
 
-Every function takes the deployment root as an argument and the module keeps no state. It uses the standard library only and imports neither the CLI nor the control package. Docker is run through one function, `_docker`, always with a timeout, with two exceptions: following a log on a terminal, and the two commands that last as long as a container lives (waiting for its end, following its output into a descriptor), which the caller ends through a function that is asked about twice a second. A container's environment holds database passwords and is never read, except for the one variable `SOURCE`, which the inspect template below picks out inside Docker.
+Every function takes the deployment root as an argument and the module keeps no state. It uses the standard library only and imports neither the CLI nor the control package. Docker is run through one function, `_docker`, always with a timeout, with two exceptions: following a log on a terminal, and the two commands that last as long as a container lives (waiting for its end, following its output into a descriptor), which the caller ends through a function that is asked about twice a second. The one other command it runs is the one `run_attached` is given. A container's environment holds database passwords and is never read, except for the one variable `SOURCE`, which the inspect template below picks out inside Docker.
 
 Linux is assumed: the locks are `flock` locks, which belong to an open file and are passed on to a child process together with the descriptor.
 """
@@ -12,14 +12,21 @@ Linux is assumed: the locks are `flock` locks, which belong to an open file and 
 import contextlib
 import errno
 import fcntl
+import glob
 import json
 import os
 import re
 import secrets
+import select
+import signal
 import stat
 import subprocess
+import termios
+import threading
 import time
+import tty
 from datetime import datetime, timezone
+from urllib.parse import quote, quote_plus
 
 # Both are checked with re.fullmatch: re.match with a trailing "$" would accept an id that ends in a newline.
 RUN_ID_PATTERN = r"r[0-9]{8}T[0-9]{6}-[0-9a-f]{6}"
@@ -27,6 +34,8 @@ LIVE_ID_PATTERN = r"live-[0-9a-f]{12}"
 
 KIND_RECORDED = "web"
 KIND_TERMINAL = "terminal"
+# The `started_by` of a run that `sdp run` records. Its entry in a listing has the kind KIND_TERMINAL, like that of a run found through Docker alone; its id has the form of any recorded run's, so `run_id_kind` answers KIND_RECORDED for it.
+STARTED_IN_TERMINAL = "terminal"
 # The kind of a recorded run whose record names a task (a CLI action that is not a pipeline profile, `control.tasks`) instead of a profile. Its id has the form of any recorded run's, so `run_id_kind` answers KIND_RECORDED for it; its entry in a listing has this kind.
 KIND_TASK = "task"
 
@@ -68,6 +77,10 @@ RECORD_NOT_WRITTEN = "the run has no running container any more, but its record 
 STORE_NOT_A_FOLDER = "the run state folder is not a real folder (a symbolic link or a file is in its place)"
 STORE_NOT_USABLE = "the run state folder cannot be used"
 DOCKER_NOT_REACHABLE = "Docker cannot be reached"
+# What a run followed in a terminal warns about. The run itself goes on.
+OUTPUT_NOT_SAVED = "the output of this run is not saved in full"
+STATE_NOT_SAVED = "the record of this run could not be written"
+END_NOT_KNOWN = "the end of this run could not be established (its container lives on, or Docker does not answer), so none is recorded"
 
 DOCKER_READ_TIMEOUT = 15
 DOCKER_STOP_TIMEOUT = 45
@@ -77,6 +90,14 @@ STOP_GRACE_SECONDS = 30
 # How often a command that lasts as long as a container lives asks its caller whether to go on.
 DOCKER_WATCH_SECONDS = 0.5
 LOG_TAIL_LINES = 500
+# A run followed in a terminal: how long its command is given to end by itself once its container was stopped, how long after the command's end new output is waited for from a process that it left behind (and the reader of a cancelled run's output is waited for), and how often the run's containers are looked for before its end is given up on.
+COMMAND_GRACE_SECONDS = 10
+OUTPUT_DRAIN_SECONDS = 5
+# More than a pipe or a terminal holds: what is still read after that time, so that all the command wrote is read however late, and a process left behind that never stops writing is not followed for ever.
+_LATE_OUTPUT_BYTES = 131072
+ENDED_LOOKS = 10
+# The exit code of a program that the interrupt signal ended, which is how Ctrl-C reaches a container that has the terminal.
+INTERRUPTED_EXIT_CODE = 128 + signal.SIGINT
 
 # One line per container: its id and three of its labels, each as a JSON string, so that no label value can forge a second line or a field.
 PS_FORMAT = '[{{json .ID}},{{json (.Label "com.docker.compose.project.working_dir")}},{{json (.Label "com.docker.compose.service")}},{{json (.Label "sdp.run")}}]'
@@ -778,6 +799,270 @@ def follow_run_output(root, run_id, fd, since, until):
     return code == 0
 
 
+# ── a run that is started and followed in a terminal ────────────────────────
+
+
+def _secret_forms(secrets_known):
+    """The byte strings overwritten in the saved output: each secret that is not empty, however short, as it is and percent-encoded, as it stands in a connection string."""
+    return {form.encode("utf-8", "surrogateescape") for secret in secrets_known if secret for form in (secret, quote(secret, errors="surrogateescape"), quote_plus(secret, errors="surrogateescape"))}
+
+
+class _AttachedLog:
+    """The log of a run followed in a terminal. The first write that fails is warned about and ends the saving, never the run. The lock keeps a copy that is still at work from writing into a descriptor that was closed."""
+
+    def __init__(self, fd, warn):
+        self.fd = fd
+        self.warn = warn
+        self.lock = threading.Lock()
+
+    def write(self, data):
+        try:
+            with self.lock:
+                if self.fd is not None:
+                    _write_all(self.fd, data)
+        except OSError:
+            self.close()
+            self.warn(OUTPUT_NOT_SAVED)
+
+    def close(self):
+        with self.lock:
+            if self.fd is not None:
+                os.close(self.fd)
+                self.fd = None
+
+
+class _Copy(threading.Thread):
+    """Copies what the command writes to one of its streams to where that stream went before, byte for byte, and into the log with the secrets overwritten by `*`. When the destination is gone (`| head`), its own end is closed, so that the command finds it gone too."""
+
+    def __init__(self, source, target, log, forms):
+        super().__init__(daemon=True)
+        self.source, self.target, self.log, self.forms = source, target, log, forms
+        # The end of what was read: bytes that are in the log already, kept because a secret can begin in them, and from `written` on the bytes that are not.
+        self.tail, self.written = b"", 0
+        # Until when new output is waited for: set once the command has ended, because a process it left behind can hold the other end open.
+        self.deadline = float("inf")
+
+    def run(self):
+        late = _LATE_OUTPUT_BYTES
+        try:
+            data = True
+            while data:
+                data = self._read() if late > 0 else b""
+                if time.monotonic() > self.deadline:
+                    late -= len(data)
+                # Saved first: a reader that has stopped holds the other up.
+                self._save(data)
+                try:
+                    self._show(data)
+                except OSError:
+                    self._save(b"")
+                    data = b""
+        finally:
+            os.close(self.source)
+
+    def _read(self):
+        """What the command wrote next; nothing at the end of the stream, and when the deadline has passed and nothing is there."""
+        while not select.select([self.source], [], [], max(0, min(DOCKER_WATCH_SECONDS, self.deadline - time.monotonic())))[0]:
+            if time.monotonic() >= self.deadline:
+                return b""
+        try:
+            return os.read(self.source, 65536)
+        except OSError:
+            # How a terminal says that nobody holds its other end any more.
+            return b""
+
+    def _show(self, data):
+        while data:
+            try:
+                data = data[os.write(self.target, data):]
+            except BlockingIOError:
+                select.select([], [self.target], [])
+
+    def _save(self, data):
+        """Write data into the log. The end of it that may be the beginning of a secret waits for what follows; no data is the end of the stream."""
+        text = self.tail + data
+        end = len(text)
+        if data:
+            end -= max((size for form in self.forms for size in range(1, len(form)) if text.endswith(form[:size])), default=0)
+        masked = bytearray(text)
+        for form in self.forms:
+            at = text.find(form)
+            while at >= 0:
+                masked[at:at + len(form)] = b"*" * len(form)
+                at = text.find(form, at + 1)
+        self.log.write(masked[self.written:end])
+        start = max(0, end - max(map(len, self.forms), default=0))
+        self.tail, self.written = text[start:], end - start
+
+
+def _open_channel(target):
+    """What the command gets in place of this process's stream `target`: (the end to read from, the end for the command). A terminal is replaced by a terminal of the same size that passes every byte on unchanged, so that the command and its container see what they saw before; anything else by a pipe."""
+    if not os.isatty(target):
+        return os.pipe()
+    read_fd, write_fd = os.openpty()
+    try:
+        tty.setraw(write_fd)
+        termios.tcsetwinsize(write_fd, termios.tcgetwinsize(target))
+    except BaseException:
+        os.close(read_fd)
+        os.close(write_fd)
+        raise
+    return read_fd, write_fd
+
+
+def _signal_command(process, signum):
+    """Send a signal to the Docker client and to the processes it started: it runs compose as a process of its own."""
+    if process.poll() is not None:
+        return
+    pids = [process.pid]
+    for path in glob.glob(f"/proc/{process.pid}/task/*/children"):
+        with contextlib.suppress(OSError), open(path) as handle:
+            pids.extend(int(pid) for pid in handle.read().split())
+    for pid in pids:
+        with contextlib.suppress(OSError):
+            os.kill(pid, signum)
+
+
+@contextlib.contextmanager
+def _sizes_followed(process, terminals):
+    """Pass a change of a terminal's size on to the terminal the command has in its place (`terminals`: pairs of the two descriptors) for the length of a `with` block."""
+    def resized(signum, frame):
+        with contextlib.suppress(OSError, termios.error):
+            for source, target in terminals:
+                termios.tcsetwinsize(source, termios.tcgetwinsize(target))
+        # The command had the signal from the real terminal too, and may have looked before the size was passed on.
+        _signal_command(process, signal.SIGWINCH)
+
+    if not terminals or threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    previous = signal.signal(signal.SIGWINCH, resized)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGWINCH, signal.SIG_DFL if previous is None else previous)
+
+
+def _wait_attached(root, run_id, process):
+    """Wait for the command of a run followed in a terminal to end: (whether a cancel was asked, whether it was interrupted here). A cancel stops the run's container and lets the command end by itself; while there is no container (an image is being built) the command itself is ended. The first interrupt, which the command got from the terminal too, is waited out; a second one ends the command at once."""
+    cancelled = interrupted = False
+    while process.poll() is None:
+        try:
+            with contextlib.suppress(StoreError):
+                cancelled = cancelled or cancel_requested(root, run_id)
+            if cancelled:
+                with contextlib.suppress(DockerUnavailable):
+                    found, left = stop_run_containers(root, run_id)
+                    if not found:
+                        _signal_command(process, signal.SIGTERM)
+                    elif not left:
+                        process.wait(timeout=COMMAND_GRACE_SECONDS)
+            process.wait(timeout=DOCKER_WATCH_SECONDS)
+        except subprocess.TimeoutExpired:
+            continue
+        except KeyboardInterrupt:
+            if interrupted:
+                _signal_command(process, signal.SIGKILL)
+            interrupted = True
+    return cancelled, interrupted
+
+
+def _wait_copied(root, run_id, copies):
+    """Wait until all that the ended command wrote has been copied, however long the reader of it takes: (whether it has, whether the wait was interrupted). An interrupt ends the wait, and so does a cancel request once the time for the last output is over: a reader that has stopped must not keep a cancelled run from ending."""
+    deadline = time.monotonic() + OUTPUT_DRAIN_SECONDS
+    for copy in copies:
+        copy.deadline = deadline
+    interrupted = False
+    try:
+        while any(copy.is_alive() for copy in copies):
+            with contextlib.suppress(StoreError):
+                if time.monotonic() > deadline and cancel_requested(root, run_id):
+                    break
+            for copy in copies:
+                copy.join(timeout=DOCKER_WATCH_SECONDS)
+    except KeyboardInterrupt:
+        interrupted = True
+    return not any(copy.is_alive() for copy in copies), interrupted
+
+
+def _attached_ended(root, run_id, cancelled, stopped):
+    """Whether no container of the run is left in any state once its command has ended. One look settles it when the command ended by itself, two when it was `stopped`, because the container it was creating can show up after it is gone. False when a container lives on (the command was detached from it or killed), when one does not go away, and when Docker does not answer."""
+    empty = 0
+    for _ in range(ENDED_LOOKS):
+        try:
+            if clear_run_containers(root, run_id) == 0:
+                empty += 1
+                if empty == (2 if stopped else 1):
+                    return True
+            elif cancelled:
+                stop_run_containers(root, run_id)
+            elif not stopped and count_run_containers(root, run_id):
+                return False
+        except DockerUnavailable:
+            return False
+        time.sleep(DOCKER_WATCH_SECONDS)
+    return False
+
+
+def run_attached(root, run_id, command, *, env, secrets_known, warn):
+    """Run the command of a run that was created with `create_run_locked`, in the foreground of a terminal, and return its exit code. The caller holds the run's lock until this returns. `command` starts the run's container, with its label; it runs in the folder `root` with the environment `env` and this process's own standard input.
+
+    What the command writes goes where it went without a record, standard output and standard error apart, and into the run's log, there with every one of `secrets_known` overwritten; with None for `secrets_known` (the caller does not know them all) it is not saved at all. The record becomes `running`, then `finished` with the command's exit code, or `cancelled` after a cancel request, an interrupt here (KeyboardInterrupt is raised again once the end is recorded) or an exit code that says the program was interrupted. The end is written once all of the output was copied (`_wait_copied`); an interrupt that only ends that wait does not make the run `cancelled`, and is raised again too. An end that cannot be established (`_attached_ended`) is not written: the run then reads as `detached` or `lost`. Nothing that goes wrong with the record or the log stops the command or changes its exit code: `warn` is called with a constant line. Raises the OSError of a command that cannot be started."""
+    root = os.fspath(root)
+
+    def recorded(change, *args, **kwargs):
+        try:
+            change(root, run_id, *args, **kwargs)
+        except (StoreError, ValueError, OSError):
+            warn(STATE_NOT_SAVED)
+
+    log = _AttachedLog(None, warn)
+    channels = []
+    try:
+        try:
+            if secrets_known is not None:
+                log.fd = open_run_log(root, run_id)
+                for target in (1,) if os.path.sameopenfile(1, 2) else (1, 2):
+                    channels.append((*_open_channel(target), target))
+        except (StoreError, OSError, termios.error):
+            for read_fd, write_fd, _ in channels:
+                os.close(read_fd)
+                os.close(write_fd)
+            channels = []
+            warn(OUTPUT_NOT_SAVED)
+        try:
+            process = subprocess.Popen(command, cwd=root, env=env, stdout=channels[0][1] if channels else None, stderr=channels[-1][1] if channels else None)
+        except OSError:
+            for read_fd, _, _ in channels:
+                os.close(read_fd)
+            recorded(end_run, STATE_FINISHED, 1)
+            raise
+        finally:
+            for _, write_fd, _ in channels:
+                os.close(write_fd)
+        forms = _secret_forms(secrets_known or ())
+        copies = [_Copy(read_fd, target, log, forms) for read_fd, _, target in channels]
+        for copy in copies:
+            copy.start()
+        recorded(update_record, state=STATE_RUNNING)
+        with _sizes_followed(process, [(copy.source, copy.target) for copy in copies if os.isatty(copy.target)]):
+            cancelled, interrupted = _wait_attached(root, run_id, process)
+        copied, left = _wait_copied(root, run_id, copies)
+    finally:
+        log.close()
+    code = process.returncode
+    if _attached_ended(root, run_id, cancelled, cancelled or interrupted or code < 0):
+        recorded(end_run, STATE_CANCELLED if cancelled or interrupted or code == INTERRUPTED_EXIT_CODE else STATE_FINISHED, code)
+    else:
+        warn(END_NOT_KNOWN)
+    if not copied:
+        # After the end is recorded: standard error can be the stream whose reader has stopped.
+        warn(OUTPUT_NOT_SAVED)
+    if interrupted or left:
+        raise KeyboardInterrupt
+    return code
+
+
 # ── runs ────────────────────────────────────────────────────────────────────
 
 
@@ -802,7 +1087,7 @@ def _recorded_entry(run_fd, run_id, containers_of):
     if record is None:
         return _unreadable_entry(run_id)
     task = is_task(record)
-    entry = {"id": run_id, "kind": KIND_TASK if task else KIND_RECORDED, **{name: record[name] for name in RECORD_FIELDS[1:] + (TASK_FIELDS if task else ())}}
+    entry = {"id": run_id, "kind": KIND_TASK if task else KIND_TERMINAL if record["started_by"] == STARTED_IN_TERMINAL else KIND_RECORDED, **{name: record[name] for name in RECORD_FIELDS[1:] + (TASK_FIELDS if task else ())}}
     if record["state"] in FINAL_STATES:
         return entry
     try:
@@ -863,9 +1148,9 @@ def _recorded_runs(root, limit, containers_of):
 
 
 def list_runs(root, service_profiles, limit):
-    """The runs of the deployment: `{"docker_available": bool, "runs": [...]}`, recorded runs newest first and at most `limit` of them, then the runs started in a terminal that are alive now, oldest first. `service_profiles` maps the compose service of each pipeline profile to the profile.
+    """The runs of the deployment: `{"docker_available": bool, "runs": [...]}`, recorded runs newest first and at most `limit` of them, then the runs started in a terminal without a record that are alive now, oldest first. `service_profiles` maps the compose service of each pipeline profile to the profile.
 
-    Each run is a dict with `id`, `kind` (`web` for a recorded pipeline run, `task` for a recorded task, `terminal`), `profile`, `source`, `flags`, `started_by`, `state`, `started`, `ended` and `exit_code`; a task's entry also has `task` (the verb) and `label`, and its profile is None. A terminal run is `running`, its source is the container's `SOURCE` variable, and it has no flags, no starter, no end and no exit code; one whose container Docker lists but does not describe has no start time and no source. When Docker cannot be reached nothing is raised: `docker_available` is false, no terminal run is listed, and a recorded run that has not ended and has no live supervisor is `unknown`. A run folder that cannot be used is listed as `unreadable`. Raises StoreError only when the state folder itself is a link or cannot be opened.
+    Each run is a dict with `id`, `kind` (`web` for a recorded pipeline run, `terminal` for one started in a terminal, recorded or not, `task` for a recorded task), `profile`, `source`, `flags`, `started_by`, `state`, `started`, `ended` and `exit_code`; a task's entry also has `task` (the verb) and `label`, and its profile is None. A terminal run without a record is `running`, its source is the container's `SOURCE` variable, and it has no flags, no starter, no end and no exit code; one whose container Docker lists but does not describe has no start time and no source. When Docker cannot be reached nothing is raised: `docker_available` is false, no run without a record is listed, and a recorded run that has not ended and has no live supervisor is `unknown`. A run folder that cannot be used is listed as `unreadable`. Raises StoreError only when the state folder itself is a link or cannot be opened.
     """
     root = os.fspath(root)
     docker = {"available": True, "labelled": None}

@@ -54,7 +54,7 @@
   {%- endif %}
   {%- endif %}
   {%- if runs.ok and not runs.docker_available %}
-  {{ ov.notice("Docker", "it cannot be asked, so runs started in a terminal are not listed.") }}
+  {{ ov.notice("Docker", "it cannot be asked, so runs started in a terminal without a record are not listed.") }}
   {%- endif %}
   <p class="ov-quiet"{% if not quiet %} hidden{% endif %} hx-get="/overview/live{{ '?quiet=1' if quiet }}" hx-trigger="load" hx-swap="outerHTML">Checking the queue and the workers…</p>
 </section>

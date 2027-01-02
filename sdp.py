@@ -168,8 +168,71 @@ def load_env():
     return env
 
 
+# The settings that hold a credential a pipeline container is handed (docker-compose.yml).
+_RUN_SECRET_NAMES = ("POSTGRES_PASSWORD", "MONGO_ADMIN_PASSWORD", "STARROCKS_ROOT_PASSWORD", "HF_TOKEN")
+
+
+def _warn_run_not_saved(text):
+    """Say on standard error what of a run is not saved. A standard error that is gone does not stop the run."""
+    try:
+        print(f"  Warning: {text}.", file=sys.stderr, flush=True)
+    except OSError:
+        pass
+
+
+def _compose_hf_token():
+    """The HF_TOKEN that Compose takes from its own files for the container of an `ml` run, for when the environment does not set it: `.env` can hold it in forms that `load_env` does not read (a comment after the value, `export`, interpolation). None when Compose does not resolve it. Nothing of the answer is ever printed: Compose quotes the value in its message about a line it cannot read."""
+    service = {"image": "local", "environment": {"HF_TOKEN": "${HF_TOKEN:-}"}}
+    try:
+        answer = subprocess.run(["docker", "compose", "--project-directory", str(ROOT), "-f", "-", "config", "--format", "json"], cwd=ROOT, input=json.dumps({"name": "determine-ml", "services": {"ml-gpu": service}}).encode(), capture_output=True, timeout=15, check=True)
+        # `config` writes each `$` of a value as `$$`.
+        return json.loads(answer.stdout)["services"]["ml-gpu"]["environment"]["HF_TOKEN"].replace("$$", "$")
+    except (OSError, subprocess.SubprocessError, ValueError, LookupError, TypeError, AttributeError):
+        return None
+
+
+def _compose_reads_env_file():
+    """Whether Compose can read `.env`. Its message about a line it cannot read quotes the values there, so the answer is its exit code alone and what it writes is dropped."""
+    try:
+        return subprocess.run(["docker", "compose", "--project-directory", str(ROOT), "-f", "-", "config", "--quiet"], cwd=ROOT, input=json.dumps({"name": "local-probe", "services": {"test": {"image": "local"}}}).encode(), capture_output=True, timeout=15).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _record_terminal_run(args):
+    """Create the record of a pipeline run that `sdp run` is about to start, in state `starting`: (run id, descriptor that holds the run's lock, the credentials to overwrite in its log, None when its output must not be saved because Compose could not read its settings, which is warned about), or None when the run cannot be recorded, which is warned about and stops nothing. The source, the filter and the classifier are the ones compose is handed through the environment."""
+    runstore = _run_store()
+    profile = args[1]
+    flags = {"build": "--build" in args, "filter": os.environ.get("FILE_FILTER"), "classifier": os.environ.get("CLASSIFIER") if profile in ("ml", "lingua", "sr_ml") else None, "reparse_lingua_files": profile == "parse" and not os.environ["SKIP_LINGUA_FILES"]}
+    try:
+        # Compose takes `export` before a name of `.env`, and quotes the value in its message about a line it cannot read.
+        in_env_file = [value for key, value in load_env().items() if re.sub(r"^export\s+", "", key) in _RUN_SECRET_NAMES]
+        known = [os.environ.get(name, "") for name in _RUN_SECRET_NAMES] + in_env_file
+        # Compose takes the quotes around a value of `.env` away; a value of the environment is the credential as it is.
+        known += [value[1:-1] for value in in_env_file if value[:1] in ("'", '"') and value[-1:] == value[:1]]
+        # Compose takes what follows a `$` there for a variable, and names it in its warning when it is not set. Only the warning is overwritten, because the name can be any word; its quotes are escaped unless standard error is a terminal.
+        known += [f"The {mark}{name}{mark} variable" for value in in_env_file for name in re.findall(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)", value) for mark in ('"', '\\"')]
+        if profile == "ml" and "HF_TOKEN" not in os.environ:
+            token = _compose_hf_token()
+            known = None if token is None else [*known, token]
+        elif (ROOT / ".env").exists() and not _compose_reads_env_file():
+            known = None
+        run_id, lock_fd = runstore.create_run_locked(ROOT, {"profile": profile, "source": os.environ["SOURCE"], "flags": {name: value for name, value in flags.items() if value}, "started_by": runstore.STARTED_IN_TERMINAL})
+    except runstore.StoreError as e:
+        _warn_run_not_saved(f"this run is not recorded ({e.message})")
+    except (ValueError, OSError) as e:
+        _warn_run_not_saved(f"this run is not recorded ({type(e).__name__})")
+    else:
+        if known is None:
+            _warn_run_not_saved("the output of this run is not saved (docker compose could not read its settings, and the output could show a credential)")
+        return run_id, lock_fd, known
+    return None
+
+
 def docker_compose(*args):
     """Run docker compose with the given arguments.
+
+    On Linux the run of a pipeline service that no record belongs to yet (a container label of `do_run_start` says that one does) is recorded in the run store: its container gets the run's name and label, and its output goes to the terminal and into the run's log (`runstore.run_attached`).
 
     Ensures the password env vars exist (empty when auth is disabled) so
     Compose doesn't emit `WARN[0000] The "X" variable is not set` for
@@ -181,9 +244,27 @@ def docker_compose(*args):
 
     for var in ("POSTGRES_PASSWORD", "MONGO_ADMIN_PASSWORD", "STARROCKS_ROOT_PASSWORD"):
         os.environ.setdefault(var, "")
+    recorded = None
+    if sys.platform == "linux" and args[2:4] == ("run", "--rm") and args[1] in VALID_PROFILES and "-l" not in args:
+        recorded = _record_terminal_run(args)
+    if recorded:
+        run_id, lock_fd, known = recorded
+        print(f"  Run: {run_id}")
+        args = (*args[:-1], *_recorded_run_options(run_id), args[-1])
     cmd = ["docker", "compose"] + list(args)
     print(f"  $ {' '.join(cmd)}")
-    return subprocess.run(cmd, cwd=ROOT, env={**os.environ, images.TAG_VARIABLE: images.image_tag(str(ROOT))})
+    env = {**os.environ, images.TAG_VARIABLE: images.image_tag(str(ROOT))}
+    if not recorded:
+        return subprocess.run(cmd, cwd=ROOT, env=env)
+    try:
+        # The lines above come before the run's output also when standard output is a file or a pipe.
+        sys.stdout.flush()
+    except OSError:
+        pass
+    try:
+        return subprocess.CompletedProcess(cmd, _run_store().run_attached(ROOT, run_id, cmd, env=env, secrets_known=known, warn=_warn_run_not_saved))
+    finally:
+        os.close(lock_fd)
 
 
 def _delete_source_db_overrides(db_names):
@@ -7026,7 +7107,7 @@ def do_run_start(*, profile, source, build=False, filter=None, skip_lingua_files
     if _run_id is not None:
         runstore = _run_store()
         try:
-            _run_options = ["--name", runstore.container_name(_run_id), "-l", runstore.run_label(_run_id)]
+            _run_options = _recorded_run_options(_run_id)
         except runstore.StoreError as e:
             raise ActionError(e.message) from None
     _require_plain_password(admin_password)
@@ -7531,7 +7612,7 @@ _RUN_LOG_PIECE = 65536
 # The states in which a live process supervises a run, so its log file can still grow.
 _RUN_STATES_SUPERVISED = ("starting", "running")
 _RUN_LIST_COLUMNS = (("ID", "id"), ("KIND", "kind"), ("PROFILE", "profile"), ("SOURCE", "source"), ("STATE", "state"), ("STARTED", "started"), ("ENDED", "ended"), ("EXIT", "exit_code"))
-_RUN_DOCKER_NOTE = "  Note: Docker cannot be reached. Runs started in a terminal are not listed, and a recorded run that has not ended and has no live supervisor shows as unknown."
+_RUN_DOCKER_NOTE = "  Note: Docker cannot be reached. Runs started in a terminal without a record are not listed, and a recorded run that has not ended and has no live supervisor shows as unknown."
 # What `runs cancel` says it did, by the outcome the run store reports.
 _RUN_CANCEL_TEXT = {
     "stopped": "interrupt signal sent, the container has stopped",
@@ -7545,6 +7626,12 @@ def _run_store():
     from social_data_pipeline import runstore
 
     return runstore
+
+
+def _recorded_run_options(run_id):
+    """The options of `docker compose run` by which the run store finds the container of a recorded run. Raises the store's error for anything that is not the id of one."""
+    runstore = _run_store()
+    return ["--name", runstore.container_name(run_id), "-l", runstore.run_label(run_id)]
 
 
 def _run_service_profiles():
@@ -7579,7 +7666,7 @@ def _run_display_safe(value):
 
 
 def get_run_list(*, limit=50):
-    """List the pipeline runs of this deployment. Prints nothing and returns `{"docker_available": bool, "runs": [...]}` for `print_run_list`: the recorded runs, newest first and at most `limit` (1 to 1000) of them, then the runs started with `sdp run` in a terminal that are alive now, oldest first. Each run has `id`, `kind` (`web` for a recorded pipeline run, `task` for a recorded task, a CLI action that the web UI started as a run, `terminal`), `profile` (None for a task), `source`, `flags` (the non-secret fields of the request that started a recorded run; None for a terminal run), `started_by`, `state`, `started` and `ended` (ISO-8601 UTC times ending in Z, or None) and `exit_code`; a task also has `task` (its verb) and `label` (what is shown in place of a profile). The state of a recorded run is `starting`, `running`, `finished` or `cancelled` as recorded; `detached` when the process that supervised it is gone and its container is alive, `lost` when both are gone, `unknown` when Docker cannot be asked, `unreadable` when its record cannot be used (every other field of it is then None). A terminal run is `running`; its source is the container's `SOURCE` variable, the only part of a container's environment that is read. When Docker cannot be reached nothing is raised: `docker_available` is false and no terminal run is listed. Every string that comes from Docker or a record is display-safe. Raises ActionError for a limit out of range, and when the run state folder is a link or cannot be opened."""
+    """List the pipeline runs of this deployment. Prints nothing and returns `{"docker_available": bool, "runs": [...]}` for `print_run_list`: the recorded runs, newest first and at most `limit` (1 to 1000) of them, then the runs started in a terminal without a record that are alive now, oldest first. Each run has `id`, `kind` (`web` for a recorded pipeline run started from the web UI, `task` for a recorded task, a CLI action that the web UI started as a run, `terminal` for a run of `sdp run`, which is recorded on Linux), `profile` (None for a task), `source`, `flags` (the non-secret fields of the request that started a recorded run; None for a run without a record), `started_by`, `state`, `started` and `ended` (ISO-8601 UTC times ending in Z, or None) and `exit_code`; a task also has `task` (its verb) and `label` (what is shown in place of a profile). The state of a recorded run is `starting`, `running`, `finished` or `cancelled` as recorded; `detached` when the process that supervised it is gone and its container is alive, `lost` when both are gone, `unknown` when Docker cannot be asked, `unreadable` when its record cannot be used (every other field of it is then None). A terminal run without a record is `running`; its source is the container's `SOURCE` variable, the only part of a container's environment that is read. When Docker cannot be reached nothing is raised: `docker_available` is false and no run without a record is listed. Every string that comes from Docker or a record is display-safe. Raises ActionError for a limit out of range, and when the run state folder is a link or cannot be opened."""
     _require_whole_number(limit, 1, _RUN_LIST_LIMIT_MAX, _RUN_LIMIT_NOT_VALID)
     runstore = _run_store()
     try:
@@ -7590,7 +7677,7 @@ def get_run_list(*, limit=50):
 
 
 def get_run_logs(*, run_id, offset=0, limit=65536):
-    """Read a piece of the output of one run. Prints nothing and returns `id`, `kind`, `state`, `text`, `next_offset` and `complete`. For a recorded run the text is read from its log file: `offset` (0 to 2**53) and `limit` (1 to 1048576) are byte positions, the piece never ends inside a multi-byte character, bytes that are not UTF-8 become the replacement character, `next_offset` is the offset of the next piece (an offset at or past the end gives an empty text) and `complete` is true. For a terminal run, and for a recorded run that is `detached`, the text is the last 500 lines Docker has, standard output and standard error together, cut to their last `limit` bytes (the end is kept and the text begins with a whole character): `offset` does not apply, `next_offset` is None and `complete` is false. `text` is the one string that is NOT made display-safe: it is returned as decoded, with whatever control and format characters the program wrote, and the caller renders it. Raises ActionError with a constant message for a run id that has neither of the two forms (before any path or Docker use), for one that names no run, for a number out of range, and when the log or Docker cannot be read (Docker out of reach, or a container that is listed and whose output Docker does not hand over)."""
+    """Read a piece of the output of one run. Prints nothing and returns `id`, `kind`, `state`, `text`, `next_offset` and `complete`. For a recorded run the text is read from its log file: `offset` (0 to 2**53) and `limit` (1 to 1048576) are byte positions, the piece never ends inside a multi-byte character, bytes that are not UTF-8 become the replacement character, `next_offset` is the offset of the next piece (an offset at or past the end gives an empty text) and `complete` is true. For a terminal run without a record, and for a recorded run that is `detached`, the text is the last 500 lines Docker has, standard output and standard error together, cut to their last `limit` bytes (the end is kept and the text begins with a whole character): `offset` does not apply, `next_offset` is None and `complete` is false. `text` is the one string that is NOT made display-safe: it is returned as decoded, with whatever control and format characters the program wrote, and the caller renders it. Raises ActionError with a constant message for a run id that has neither of the two forms (before any path or Docker use), for one that names no run, for a number out of range, and when the log or Docker cannot be read (Docker out of reach, or a container that is listed and whose output Docker does not hand over)."""
     _require_run_id(run_id)
     _require_whole_number(offset, 0, _RUN_LOG_OFFSET_MAX, _RUN_OFFSET_NOT_VALID)
     _require_whole_number(limit, 1, _RUN_LOG_LIMIT_MAX, _RUN_LIMIT_NOT_VALID)
@@ -7603,7 +7690,7 @@ def get_run_logs(*, run_id, offset=0, limit=65536):
 
 
 def do_run_cancel(*, run_id):
-    """Cancel one run. Asks nothing; prints one line that says what was done and returns the exit code: 0 when the run's container was sent the interrupt signal (a terminal run, or a recorded run without a live supervisor, which is then recorded as cancelled), when such a recorded run had no container left and was recorded as cancelled without a signal, or when the cancel was left for the process that holds the run's lock (the one that supervises the run, or another cancel that is at work); 1 when the run is refused because it has ended, is lost or has no usable record, in which case nothing is stopped and neither a cancel request nor the record is written, and 1 when Docker could not stop the container, in which case the record stays as it was and the run can be cancelled again. A terminal run is looked up again in the current listing, so nothing but a listed run of this deployment is ever stopped. Raises ActionError with a constant message for a run id that has neither of the two forms (before any path or Docker use), for one that names no run, and when Docker is needed and cannot be reached. Two of these can come AFTER something was done to a recorded run without a live supervisor: when no container of the run is left (this call stopped it, or it had ended by itself) and the record then could not be written, and when Docker stops answering after the cancel request file was written or after the stop was sent; in both the cancel request file exists and the record still says the run is alive."""
+    """Cancel one run. Asks nothing; prints one line that says what was done and returns the exit code: 0 when the run's container was sent the interrupt signal (a terminal run without a record, or a recorded run without a live supervisor, which is then recorded as cancelled), when such a recorded run had no container left and was recorded as cancelled without a signal, or when the cancel was left for the process that holds the run's lock (the one that supervises the run, which for a run in a terminal is its `sdp run`, or another cancel that is at work); 1 when the run is refused because it has ended, is lost or has no usable record, in which case nothing is stopped and neither a cancel request nor the record is written, and 1 when Docker could not stop the container, in which case the record stays as it was and the run can be cancelled again. A terminal run is looked up again in the current listing, so nothing but a listed run of this deployment is ever stopped. Raises ActionError with a constant message for a run id that has neither of the two forms (before any path or Docker use), for one that names no run, and when Docker is needed and cannot be reached. Two of these can come AFTER something was done to a recorded run without a live supervisor: when no container of the run is left (this call stopped it, or it had ended by itself) and the record then could not be written, and when Docker stops answering after the cancel request file was written or after the stop was sent; in both the cancel request file exists and the record still says the run is alive."""
     _require_run_id(run_id)
     runstore = _run_store()
     try:
@@ -7684,7 +7771,7 @@ def _show_run_logs(*, run_id, offset, limit, tail, follow):
                 time.sleep(1)
         data = get_run_logs(run_id=run_id, offset=data["next_offset"], limit=_RUN_LOG_PIECE)
 
-    # The output is with Docker: the run was started in a terminal, or the process that wrote its log file is gone.
+    # The output is with Docker: the run was started in a terminal without a record, or the process that wrote its log file is gone.
     if kept:
         sys.stdout.write(kept)
     if not follow:

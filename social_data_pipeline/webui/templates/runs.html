@@ -8,7 +8,7 @@
 {%- include "_failure.html" %}
 {%- else %}
 {%- if not block.docker_available %}
-<p class="notice notice-warn">Docker cannot be asked: runs started in a terminal are not listed, and whether a run without an end still runs is unknown.</p>
+<p class="notice notice-warn">Docker cannot be asked: runs started in a terminal without a record are not listed, and whether a run without an end still runs is unknown.</p>
 {%- endif %}
 {%- if not rows %}
 <p class="muted">No runs. Start one from a source's page.</p>
@@ -24,7 +24,7 @@
       <td><b class="mono">{{ "–" if row.what == "-" else row.what }}</b>{% if row.source != "-" %}{{ row.joint }}{% if row.source_href %}<a href="{{ row.source_href }}">{{ row.source }}</a>{% else %}{{ row.source }}{% endif %}{% endif %}</td>
       <td class="ink2"{% if started.title %} title="{{ started.title }}"{% endif %}>{{ "–" if started.text == "-" else started.text }}</td>
       <td class="ink2"{% if ended.title %} title="Ended {{ ended.title }}"{% elif row.lasted %} title="So far"{% endif %}>{{ row.lasted or "–" }}</td>
-      <td class="muted">{{ "web" if row.kind == "task" else row.kind }}{% if row.started_by != "-" %} · {{ row.started_by | replace("web-", "session ", 1) }}{% endif %}</td>
+      <td class="muted">{{ "web" if row.kind == "task" else row.kind }}{% if row.started_by not in ("-", row.kind) %} · {{ row.started_by | replace("web-", "session ", 1) }}{% endif %}</td>
       <td class="mono muted">{{ row.id }}</td>
       <td class="act">{% if row.alive and row.raw_id %}{{ forms.button("run.cancel", "Cancel…", {"run_id": row.raw_id}, "", "Cancel this run") }}{% endif %}{% if row.href %}<a class="btn ghost sm" href="{{ row.href }}" title="The run's facts and output">Log</a>{% endif %}</td>
     </tr>

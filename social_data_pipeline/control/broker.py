@@ -1185,7 +1185,7 @@ class Broker:
         if not listing["docker_available"]:
             raise self._refuse(number, verb_name, "docker_unreachable")
         for run in listing["runs"]:
-            if run["kind"] == runstore.KIND_TERMINAL or run["state"] in ALIVE_STATES:
+            if run["state"] in ALIVE_STATES:
                 raise self._refuse(number, verb_name, "run_active")
 
     def _refuse_while_a_run_of_the_source_is_alive(self, number, verb_name, source):
@@ -1244,7 +1244,7 @@ class Broker:
             self._read_children.release()
 
     def _run_log_from_file(self, context):
-        """The piece of a recorded run's log, read here from the bytes of its file and overwritten as a stretch of the whole log, so that a secret cut by the piece's end is overwritten too; None when the output is Docker's (a run started in a terminal, a detached run), which the child reads.
+        """The piece of a recorded run's log, read here from the bytes of its file and overwritten as a stretch of the whole log, so that a secret cut by the piece's end is overwritten too; None when the output is Docker's (a run without a record, a detached run), which the child reads.
 
         While a run has not ended (any state but `finished` and `cancelled`), its log can still grow, and a secret it is writing can be half written: the last bytes of the file, as many as the longest form of a known secret less one, are held back. `next_offset` stops before them and `complete` is false; the log of an ended run is served to its end, with `complete` true."""
         from social_data_pipeline import runstore

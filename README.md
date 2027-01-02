@@ -117,7 +117,7 @@ python sdp.py webui start
 | `sr_ml` | Ingest ML outputs into StarRocks | Classifier output files | StarRocks tables |
 | `jobs` | Query scheduler: page + MCP for human-approved agent queries against PostgreSQL, MongoDB and StarRocks | SQL/aggregation submissions | `JOBS_RESULT_ROOT/<job_id>/` |
 
-`python sdp.py run` takes the eight pipeline profiles; the database servers and `jobs` start with `python sdp.py db start`.
+`python sdp.py run` takes the eight pipeline profiles; the database servers and `jobs` start with `python sdp.py db start`. On Linux every run on this machine keeps a record and its output after it ends: `python sdp.py runs list` and `runs logs <id>`, or **Management → Runs** in the web UI, which also links a failed run under Problems on the Overview.
 
 ## Built on
 
